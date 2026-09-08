@@ -1,0 +1,94 @@
+# forgetmenot · всё, что нужно серверу, в одном файле.
+# Запуск:  docker compose up -d
+# Логи:    docker compose logs -f api
+
+services:
+  db:
+    # Образ на Debian, а не alpine: в нём есть полноценные локали, поэтому
+    # русские названия категорий и тегов сортируются по алфавиту, а не по
+    # кодам символов.
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-fmn}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?задайте POSTGRES_PASSWORD в .env}
+      POSTGRES_DB: ${POSTGRES_DB:-fmn}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fmn} -d ${POSTGRES_DB:-fmn}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    # Порт наружу не публикуется: до базы дотягиваются только контейнеры.
+
+  api:
+    build: ./server
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-fmn}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-fmn}
+      PUBLIC_URL: ${PUBLIC_URL}
+      DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-Europe/Moscow}
+      LOGIN_MAX_FAILURES: ${LOGIN_MAX_FAILURES:-10}
+      LOGIN_WINDOW_MINUTES: ${LOGIN_WINDOW_MINUTES:-15}
+      TRASH_DAYS: ${TRASH_DAYS:-30}
+      TZ: ${DEFAULT_TIMEZONE:-Europe/Moscow}
+    volumes:
+      - attachments:/data/attachments
+
+  worker:
+    build: ./server
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-fmn}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-fmn}
+      DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-Europe/Moscow}
+      TRASH_DAYS: ${TRASH_DAYS:-30}
+      TZ: ${DEFAULT_TIMEZONE:-Europe/Moscow}
+    # Раз в час: чистка корзины, перевод задач в работу, забывание старых
+    # попыток входа. Отдельным контейнером, чтобы обслуживание не мешало
+    # запросам и было видно в логах отдельной строкой.
+    # При неудаче повтор через минуту, а не через час: иначе первая же ошибка
+    # при старте откладывала бы обслуживание на целый час.
+    command: >
+      sh -c "sleep 20;
+             while true; do
+               if python -m fmn.cli housekeeping; then
+                 sleep 3600;
+               else
+                 echo 'обслуживание не удалось, повторю через минуту';
+                 sleep 60;
+               fi;
+             done"
+
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+      - caddy-logs:/var/log/caddy
+
+volumes:
+  db-data:
+  attachments:
+  caddy-data:
+  caddy-config:
+  caddy-logs:

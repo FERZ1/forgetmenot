@@ -1,0 +1,93 @@
+name: Проверки
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: fmn
+          POSTGRES_PASSWORD: fmn
+          POSTGRES_DB: fmn_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fmn"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: fmn
+      PGPASSWORD: fmn
+      PGDATABASE: fmn_test
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Установить клиент PostgreSQL
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
+      - name: Проверки логики
+        working-directory: server
+        run: python3 -m unittest discover -s tests -t . -v
+
+      - name: Миграции накатываются
+        working-directory: server
+        run: psql -v ON_ERROR_STOP=1 -f fmn/migrations/0001_init.sql
+
+      - name: Проверки схемы на живой базе
+        working-directory: server
+        run: psql -v ON_ERROR_STOP=1 -f tests/schema_test.sql
+
+      - name: Каждый SQL-запрос из кода разбирается базой
+        working-directory: server
+        run: |
+          createdb fmn_sql
+          psql -q -v ON_ERROR_STOP=1 -d fmn_sql -f fmn/migrations/0001_init.sql
+          psql -q -d fmn_sql -c "create table if not exists schema_migrations (version text primary key, applied_at timestamptz not null default now());"
+          python3 tests/check_sql.py --out /tmp/queries.sql
+          psql -v ON_ERROR_STOP=1 -d fmn_sql -f /tmp/queries.sql
+
+      - name: Приложение импортируется со всеми зависимостями
+        working-directory: server
+        run: |
+          pip install -r requirements.txt
+          python3 -c "from fmn.main import app; print('маршрутов:', len(app.routes))"
+
+      - name: Накатчик миграций повторяем
+        working-directory: server
+        env:
+          DATABASE_URL: postgresql://fmn:fmn@localhost:5432/fmn_runner
+        run: |
+          createdb fmn_runner
+          python3 -m fmn.cli migrate
+          # Второй запуск обязан не найти работы: именно так сервер переживает
+          # каждый перезапуск контейнера.
+          python3 -m fmn.cli migrate | tee /tmp/second.txt
+          grep -q "нечего" /tmp/second.txt
+
+      - name: Команды обслуживания работают на живой базе
+        working-directory: server
+        env:
+          DATABASE_URL: postgresql://fmn:fmn@localhost:5432/fmn_runner
+        run: |
+          python3 -m fmn.cli create-user Проверка --password "пароль-подлиннее"
+          python3 -m fmn.cli list-users
+          python3 -m fmn.cli housekeeping
+
+      - name: Образ собирается
+        run: docker build -t forgetmenot-api ./server
