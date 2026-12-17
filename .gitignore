@@ -3,7 +3,8 @@
 __pycache__/
 .venv/
 venv/
-data/
+# Только папка data в корне: шаблон без «/» прятал и пакет data в Android-коде.
+/data/
 *.sqlite3
 .DS_Store
 .idea/

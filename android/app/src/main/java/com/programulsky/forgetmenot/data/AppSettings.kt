@@ -1,0 +1,109 @@
+package com.programulsky.forgetmenot.data
+
+import android.content.Context
+import com.programulsky.forgetmenot.domain.QuietHours
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.time.LocalTime
+
+enum class ThemeMode { SYSTEM, LIGHT, DARK }
+
+enum class SoundMode { DEFAULT, CUSTOM, VIBRATE_ONLY }
+
+data class SettingsState(
+    val theme: ThemeMode = ThemeMode.SYSTEM,
+    val soundMode: SoundMode = SoundMode.DEFAULT,
+    val soundUri: String? = null,
+    val soundTitle: String? = null,
+    val vibrate: Boolean = true,
+    /** Сколько звонит срок и повтор; предупреждения заранее звонят короче. */
+    val ringSeconds: Int = 60,
+    val quiet: QuietHours = QuietHours.DEFAULT,
+    /** Объяснение про разрешения показано при первой задаче со сроком. */
+    val permissionsIntroShown: Boolean = false,
+) {
+    /** Предупреждение заранее — короткий сигнал, срок — полный звонок: это и есть эскалация. */
+    fun ringSecondsFor(isDeadlineOrSnooze: Boolean): Int =
+        if (isDeadlineOrSnooze) ringSeconds else minOf(ringSeconds, PRE_REMINDER_SECONDS)
+
+    companion object {
+        const val PRE_REMINDER_SECONDS = 20
+        val RING_CHOICES = listOf(30, 60, 120, 300)
+    }
+}
+
+/**
+ * Настройки лежат в хранилище, доступном до первой разблокировки после
+ * перезагрузки: звонку нужны мелодия, вибрация и тихие часы ещё до того,
+ * как человек введёт PIN. Ничего личного здесь нет.
+ */
+class AppSettings(context: Context) {
+    private val prefs = context.createDeviceProtectedStorageContext()
+        .getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    private val _state = MutableStateFlow(read())
+    val state: StateFlow<SettingsState> = _state.asStateFlow()
+
+    val current: SettingsState get() = _state.value
+
+    @Synchronized
+    fun update(transform: (SettingsState) -> SettingsState) {
+        val next = transform(_state.value)
+        write(next)
+        _state.value = next
+    }
+
+    private fun read(): SettingsState {
+        val defaults = SettingsState()
+        return SettingsState(
+            theme = enumOr(prefs.getString(KEY_THEME, null), defaults.theme),
+            soundMode = enumOr(prefs.getString(KEY_SOUND_MODE, null), defaults.soundMode),
+            soundUri = prefs.getString(KEY_SOUND_URI, null),
+            soundTitle = prefs.getString(KEY_SOUND_TITLE, null),
+            vibrate = prefs.getBoolean(KEY_VIBRATE, defaults.vibrate),
+            ringSeconds = prefs.getInt(KEY_RING_SECONDS, defaults.ringSeconds),
+            quiet = QuietHours(
+                enabled = prefs.getBoolean(KEY_QUIET_ENABLED, defaults.quiet.enabled),
+                from = minutesToTime(prefs.getInt(KEY_QUIET_FROM, timeToMinutes(defaults.quiet.from))),
+                to = minutesToTime(prefs.getInt(KEY_QUIET_TO, timeToMinutes(defaults.quiet.to))),
+            ),
+            permissionsIntroShown = prefs.getBoolean(KEY_INTRO, defaults.permissionsIntroShown),
+        )
+    }
+
+    private fun write(s: SettingsState) {
+        prefs.edit()
+            .putString(KEY_THEME, s.theme.name)
+            .putString(KEY_SOUND_MODE, s.soundMode.name)
+            .putString(KEY_SOUND_URI, s.soundUri)
+            .putString(KEY_SOUND_TITLE, s.soundTitle)
+            .putBoolean(KEY_VIBRATE, s.vibrate)
+            .putInt(KEY_RING_SECONDS, s.ringSeconds)
+            .putBoolean(KEY_QUIET_ENABLED, s.quiet.enabled)
+            .putInt(KEY_QUIET_FROM, timeToMinutes(s.quiet.from))
+            .putInt(KEY_QUIET_TO, timeToMinutes(s.quiet.to))
+            .putBoolean(KEY_INTRO, s.permissionsIntroShown)
+            .apply()
+    }
+
+    private companion object {
+        const val KEY_THEME = "theme"
+        const val KEY_SOUND_MODE = "sound_mode"
+        const val KEY_SOUND_URI = "sound_uri"
+        const val KEY_SOUND_TITLE = "sound_title"
+        const val KEY_VIBRATE = "vibrate"
+        const val KEY_RING_SECONDS = "ring_seconds"
+        const val KEY_QUIET_ENABLED = "quiet_enabled"
+        const val KEY_QUIET_FROM = "quiet_from"
+        const val KEY_QUIET_TO = "quiet_to"
+        const val KEY_INTRO = "permissions_intro_shown"
+
+        inline fun <reified T : Enum<T>> enumOr(name: String?, fallback: T): T =
+            enumValues<T>().firstOrNull { it.name == name } ?: fallback
+
+        fun timeToMinutes(t: LocalTime): Int = t.hour * 60 + t.minute
+
+        fun minutesToTime(m: Int): LocalTime = LocalTime.of((m / 60).coerceIn(0, 23), (m % 60).coerceIn(0, 59))
+    }
+}
