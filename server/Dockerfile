@@ -13,7 +13,7 @@ COPY fmn ./fmn
 
 # Приложение работает не от root: если его когда-нибудь пробьют, внутри
 # окажется пользователь без прав. Номер зафиксирован — именно ему на хосте
-# отдаётся файл мастер-ключа (docs/deploy.md, шаг 6).
+# отдаётся файл мастер-ключа (docs/deploy.md, шаг 7).
 RUN groupadd --system --gid 10001 fmn \
  && useradd --system --uid 10001 --gid fmn --no-create-home --shell /usr/sbin/nologin fmn \
  && mkdir -p /data/attachments \

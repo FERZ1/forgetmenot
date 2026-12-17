@@ -152,7 +152,7 @@ class MasterKey:
             raise MasterKeyError(
                 f"не найден файл мастер-ключа {file}. Без него сервер не стартует: "
                 f"данные в базе зашифрованы, и работать с ними без ключа нельзя. "
-                f"Как создать ключ — docs/deploy.md, шаг 6"
+                f"Как создать ключ — docs/deploy.md, шаг 7"
             )
         try:
             text = file.read_text(encoding="ascii", errors="strict")
