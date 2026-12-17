@@ -13,6 +13,7 @@ import com.programulsky.forgetmenot.alarm.ReminderActions
 import com.programulsky.forgetmenot.container
 import com.programulsky.forgetmenot.ui.theme.ForgetMeNotTheme
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val openRequests = MutableStateFlow<String?>(null)
@@ -40,7 +41,15 @@ class MainActivity : ComponentActivity() {
     /** «Открыть задачу» из уведомления: звонок по ней замолкает, открывается карточка. */
     private fun handleOpen(intent: Intent?) {
         val id = intent?.getStringExtra(Intents.EXTRA_OPEN_ITEM) ?: return
-        ReminderActions.silence(this, id)
+        val ringing = ReminderActions.ringingFor(id)
+        val app = applicationContext
+        container().appScope.launch { ReminderActions.opened(app, id, ringing) }
         openRequests.value = id
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Открыли приложение — заодно свериться с сервером.
+        container().sync.requestSync(0)
     }
 }

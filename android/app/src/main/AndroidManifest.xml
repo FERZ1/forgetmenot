@@ -2,6 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Синхронизация с собственным сервером (этап 2). Только HTTPS: открытые
+         соединения Android запрещает приложению сам. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Фоновый обмен ждёт появления сети, а не стучится в пустоту. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Уведомления о напоминаниях (Android 13+ спрашивает разрешение). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Точные будильники: на Android 13+ выдаются сразу приложению-будильнику,
@@ -34,6 +39,7 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.ForgetMeNot"
+        android:usesCleartextTraffic="false"
         tools:targetApi="35">
 
         <activity

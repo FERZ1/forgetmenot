@@ -275,3 +275,11 @@ def test_validation(client, pair):
     assert client.post("/api/v1/sync", headers=phone, json={"changes": too_many}).status_code in (413, 422)
 
     assert client.post("/api/v1/sync", json={}).status_code == 401
+
+
+def test_quiet_hours_are_shared_between_devices(client, pair):
+    phone, pc, _ = pair
+    reply = sync(client, phone, settings={"quiet_enabled": True, "quiet_from": "22:30:00", "quiet_to": "07:15:00"})
+    assert reply["settings"]["quiet_from"] == "22:30:00"
+    seen = sync(client, pc)["settings"]
+    assert (seen["quiet_enabled"], seen["quiet_from"], seen["quiet_to"]) == (True, "22:30:00", "07:15:00")

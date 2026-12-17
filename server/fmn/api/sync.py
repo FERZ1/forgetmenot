@@ -339,13 +339,16 @@ def sync(body: SyncRequest, caller: Caller = Depends(current_caller)) -> SyncRes
             else encode_cursor(started - OVERLAP, ZERO_ID)
         )
 
-        user = caller.row
-        settings = SyncSettings(
-            timezone=user["timezone"],
-            quiet_enabled=user["quiet_enabled"],
-            quiet_from=user["quiet_from"],
-            quiet_to=user["quiet_to"],
-        )
+        if body.settings is not None and not reset:
+            conn.execute(
+                "update users set quiet_enabled = %s, quiet_from = %s, quiet_to = %s where id = %s",
+                (body.settings.quiet_enabled, body.settings.quiet_from, body.settings.quiet_to, caller.user_id),
+            )
+        user = conn.execute(
+            "select timezone, quiet_enabled, quiet_from, quiet_to from users where id = %s",
+            (caller.user_id,),
+        ).fetchone()
+        settings = SyncSettings(**user)
 
     return SyncResponse(
         instance_id=instance_id,

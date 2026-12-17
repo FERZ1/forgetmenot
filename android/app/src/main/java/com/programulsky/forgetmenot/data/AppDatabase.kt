@@ -69,6 +69,26 @@ interface ItemDao {
 
     @Query("SELECT id FROM items WHERE deletedAt IS NOT NULL")
     suspend fun trashIds(): List<String>
+
+    // ---------------------------------------------------- синхронизация (этап 2)
+
+    /** Изменённое здесь и ещё не отправленное, старое — первым. */
+    @Query("SELECT * FROM items WHERE dirty = 1 ORDER BY updatedAt LIMIT :limit")
+    suspend fun dirty(limit: Int): List<ItemEntity>
+
+    @Query("SELECT COUNT(*) FROM items WHERE dirty = 1")
+    fun observeDirtyCount(): Flow<Int>
+
+    /** Сервер принял правку. Если запись успели поменять ещё раз, она остаётся неотправленной. */
+    @Query("UPDATE items SET rev = :rev, dirty = 0 WHERE id = :id AND updatedAt = :updatedAt")
+    suspend fun markSynced(id: String, rev: Long, updatedAt: Long): Int
+
+    @Query("UPDATE items SET rev = :rev WHERE id = :id")
+    suspend fun setRev(id: String, rev: Long)
+
+    /** После сброса сервера: всё своё — заново на выгрузку. */
+    @Query("UPDATE items SET dirty = 1, rev = 0")
+    suspend fun markAllForUpload()
 }
 
 @Database(entities = [ItemEntity::class], version = 1, exportSchema = true)

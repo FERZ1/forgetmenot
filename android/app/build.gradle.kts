@@ -24,7 +24,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = buildNumber
-        versionName = "0.1.0"
+        versionName = "0.2.0"
     }
 
     signingConfigs {
@@ -97,9 +97,14 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
 
+    // Фоновая синхронизация раз в 15 минут и повтор, когда появится сеть.
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
+
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
 
     testImplementation("junit:junit:4.13.2")
+    // В обычных проверках на компьютере org.json из Android — пустышка; нужна настоящая.
+    testImplementation("org.json:json:20240303")
 }

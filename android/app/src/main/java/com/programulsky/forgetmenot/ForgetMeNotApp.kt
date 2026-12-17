@@ -6,9 +6,14 @@ import com.programulsky.forgetmenot.alarm.AlarmMirror
 import com.programulsky.forgetmenot.alarm.AlarmScheduler
 import com.programulsky.forgetmenot.alarm.Notifications
 import com.programulsky.forgetmenot.alarm.PendingQueue
+import com.programulsky.forgetmenot.data.Account
 import com.programulsky.forgetmenot.data.AppDatabase
 import com.programulsky.forgetmenot.data.AppSettings
 import com.programulsky.forgetmenot.data.ItemsRepository
+import com.programulsky.forgetmenot.sync.Api
+import com.programulsky.forgetmenot.sync.SyncDao
+import com.programulsky.forgetmenot.sync.SyncDatabase
+import com.programulsky.forgetmenot.sync.SyncEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,7 +42,17 @@ class AppContainer(app: Context) {
     val scheduler = AlarmScheduler(app, settings, mirror)
 
     private val database: AppDatabase by lazy { AppDatabase.create(app) }
-    val repository: ItemsRepository by lazy { ItemsRepository(app, database.items(), scheduler) }
+    val repository: ItemsRepository by lazy {
+        ItemsRepository(app, database.items(), scheduler).also { it.listener = sync }
+    }
+
+    // Синхронизация (этап 2). Вход хранится в обычном хранилище, поэтому всё это —
+    // только после разблокировки, как и база.
+    val account: Account by lazy { Account(app) }
+    val api = Api()
+    private val syncDatabase: SyncDatabase by lazy { SyncDatabase.create(app) }
+    val syncDao: SyncDao by lazy { syncDatabase.sync() }
+    val sync: SyncEngine by lazy { SyncEngine(app, this) }
 
     /** Для работы, которая должна пережить закрытие экрана: нажатия на звонке и т. п. */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

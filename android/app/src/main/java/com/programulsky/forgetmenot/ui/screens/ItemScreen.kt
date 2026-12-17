@@ -58,6 +58,7 @@ import com.programulsky.forgetmenot.domain.UrgencyScale
 import com.programulsky.forgetmenot.ui.Format
 import com.programulsky.forgetmenot.ui.MainViewModel
 import com.programulsky.forgetmenot.ui.Navigator
+import com.programulsky.forgetmenot.ui.components.ConflictBlock
 import com.programulsky.forgetmenot.ui.components.PriorityLabel
 import com.programulsky.forgetmenot.ui.components.ProgressLine
 import com.programulsky.forgetmenot.ui.theme.LocalPalette
@@ -72,9 +73,11 @@ fun ItemScreen(vm: MainViewModel, id: String, nav: Navigator) {
     val items by vm.items.collectAsStateWithLifecycle()
     val now by vm.now.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val conflicts by vm.conflicts.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val p = LocalPalette.current
     val item = items?.firstOrNull { it.id == id }
+    val conflict = conflicts.firstOrNull { it.id == id }
     var menu by remember { mutableStateOf(false) }
     var postponeMenu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -137,6 +140,21 @@ fun ItemScreen(vm: MainViewModel, id: String, nav: Navigator) {
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 8.dp),
             ) {
+                if (conflict != null) {
+                    // Запись поменяли и здесь, и на другом устройстве — сначала выбрать версию.
+                    ConflictBlock(
+                        local = item,
+                        conflict = conflict,
+                        now = now,
+                        onKeepMine = { vm.keepMine(item.id) },
+                        onTakeServer = {
+                            vm.takeServer(item.id)
+                            // Согласились с удалением на другом устройстве — карточки больше нет.
+                            if (conflict.serverJson == null) nav.back()
+                        },
+                    )
+                    Spacer(Modifier.height(16.dp))
+                }
                 SelectionContainer {
                     Text(item.title, style = MaterialTheme.typography.headlineSmall, color = p.ink)
                 }

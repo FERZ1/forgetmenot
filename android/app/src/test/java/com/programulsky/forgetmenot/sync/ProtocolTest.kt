@@ -1,0 +1,162 @@
+package com.programulsky.forgetmenot.sync
+
+import com.programulsky.forgetmenot.domain.Item
+import com.programulsky.forgetmenot.domain.Priority
+import com.programulsky.forgetmenot.domain.Status
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.Instant
+import java.time.LocalTime
+
+/**
+ * Формат обмена с сервером. Образец ответа снят с настоящего сервера
+ * (server/fmn/schemas.py: SyncResponse) — с кириллицей, кавычками,
+ * переносом строки, микросекундами во времени и пустыми полями.
+ */
+class ProtocolTest {
+    private val reply = """
+        {"instance_id": "7b057bde-f021-470f-8aef-b4f8d1fc5916", "reset": false,
+         "results": [
+           {"id": "abc2bb03-3977-44bb-b5a7-9c6f6136dca2", "result": "ok", "rev": 4, "item": null, "detail": null},
+           {"id": "11111111-2222-4333-8444-555555555555", "result": "conflict", "rev": 7,
+            "item": {"id": "11111111-2222-4333-8444-555555555555", "title": "Версия ПК", "body": "", "deadline_at": null,
+                     "status": "planned", "priority": "normal", "reminders": [], "created_at": "2026-12-17T10:00:00Z",
+                     "updated_at": "2026-12-17T11:00:00.500000Z", "completed_at": null, "deleted_at": null, "rev": 7, "updated_by": "ПК"},
+            "detail": "title"},
+           {"id": "99999999-2222-4333-8444-555555555555", "result": "conflict", "rev": null, "item": null,
+            "detail": "удалена навсегда на другом устройстве"}],
+         "deletion_results": [{"id": "5da42f30-d3fe-416f-83f3-3af7e0d7ff57", "result": "gone", "rev": null, "item": null, "detail": null}],
+         "items": [{"id": "abc2bb03-3977-44bb-b5a7-9c6f6136dca2", "title": "Сдать отчёт «Q4» / \"срочно\"",
+                    "body": "строка 1\nстрока 2", "deadline_at": "2026-12-18T09:00:00Z", "status": "active",
+                    "priority": "critical", "reminders": [60, 15, 0], "created_at": "2026-12-17T10:15:30.123000Z",
+                    "updated_at": "2026-12-17T23:35:43.438552Z", "completed_at": null, "deleted_at": null,
+                    "rev": 4, "updated_by": "Телефон"}],
+         "deleted": ["0e5b6c1a-1111-4222-8333-944455556666"],
+         "cursor": "2026-12-17T23:33:36.203917+00:00|00000000-0000-0000-0000-000000000000",
+         "more": false,
+         "settings": {"timezone": "Europe/Moscow", "quiet_enabled": true, "quiet_from": "23:30:00", "quiet_to": "06:45:00"}}
+    """.trimIndent()
+
+    @Test
+    fun replyIsParsedCompletely() {
+        val r = Protocol.parseReply(JSONObject(reply))
+        assertEquals("7b057bde-f021-470f-8aef-b4f8d1fc5916", r.instanceId)
+        assertFalse(r.reset)
+        assertFalse(r.more)
+        assertEquals(3, r.results.size)
+        assertEquals("ok", r.results[0].result)
+        assertEquals(4L, r.results[0].rev)
+        assertNull(r.results[0].item)
+        assertNull(r.results[0].detail)
+        assertEquals("Версия ПК", r.results[1].item?.title)
+        assertEquals("ПК", r.results[1].item?.updatedBy)
+        assertEquals("title", r.results[1].detail)
+        // Удалена навсегда на другом устройстве: ни ревизии, ни записи.
+        assertNull(r.results[2].rev)
+        assertNull(r.results[2].item)
+        assertEquals("gone", r.deletionResults.single().result)
+        assertEquals(listOf("0e5b6c1a-1111-4222-8333-944455556666"), r.deleted)
+        assertTrue(r.cursor.endsWith("|00000000-0000-0000-0000-000000000000"))
+        assertEquals(QuietSettings(true, LocalTime.of(23, 30), LocalTime.of(6, 45)), r.quiet)
+    }
+
+    @Test
+    fun serverItemKeepsTextAndTime() {
+        val item = Protocol.parseReply(JSONObject(reply)).items.single()
+        assertEquals("Сдать отчёт «Q4» / \"срочно\"", item.title)
+        assertEquals("строка 1\nстрока 2", item.body)
+        assertEquals(Instant.parse("2026-12-18T09:00:00Z"), item.deadlineAt)
+        assertEquals(Instant.parse("2026-12-17T10:15:30.123Z"), item.createdAt)
+        assertEquals(Status.ACTIVE, item.status)
+        assertEquals(Priority.CRITICAL, item.priority)
+        assertEquals(listOf(60, 15, 0), item.reminders)
+        assertEquals(4L, item.rev)
+        assertNull(item.completedAt)
+        // Исходный текст сохраняется: он станет базой следующей правки.
+        // (Порядок ключей в тексте у разных реализаций org.json разный — сравниваются поля.)
+        assertEquals(item.copy(json = ""), Protocol.parseItem(item.json).copy(json = ""))
+    }
+
+    @Test
+    fun phoneItemGoesOutInServerFormat() {
+        val item = Item(
+            id = "abc2bb03-3977-44bb-b5a7-9c6f6136dca2",
+            title = "Купить хлеб",
+            deadlineAt = Instant.parse("2026-12-18T09:00:00Z"),
+            priority = Priority.HIGH,
+            reminders = listOf(60, 0),
+            createdAt = Instant.parse("2026-12-17T10:15:30.123Z"),
+            snoozeAt = Instant.parse("2026-12-18T09:10:00Z"),
+        )
+        val json = Protocol.itemJson(item)
+        assertEquals("2026-12-18T09:00:00Z", json.getString("deadline_at"))
+        assertEquals("2026-12-17T10:15:30.123Z", json.getString("created_at"))
+        assertEquals("high", json.getString("priority"))
+        assertEquals("planned", json.getString("status"))
+        assertEquals(2, json.getJSONArray("reminders").length())
+        assertTrue(json.isNull("completed_at"))
+        assertTrue(json.isNull("deleted_at"))
+        // Повтор звонка — только на этом устройстве, на сервер не уходит.
+        assertFalse(json.has("snooze_at"))
+        assertFalse(json.has("snoozeAt"))
+    }
+
+    @Test
+    fun noteSendsNoReminders() {
+        val note = Item(id = "n", title = "Заметка", reminders = listOf(15), createdAt = Instant.EPOCH)
+        val json = Protocol.itemJson(note)
+        assertTrue(json.isNull("deadline_at"))
+        assertEquals(0, json.getJSONArray("reminders").length())
+    }
+
+    @Test
+    fun serverVersionKeepsLocalSnooze() {
+        val server = Protocol.parseReply(JSONObject(reply)).items.single()
+        val snooze = Instant.parse("2026-12-18T08:40:00Z")
+        val local = server.toItem(null).copy(snoozeAt = snooze)
+        assertEquals(snooze, server.toItem(local).snoozeAt)
+        assertNull(server.toItem(null).snoozeAt)
+    }
+
+    @Test
+    fun ringIsAnsweredElsewhereOnlyByRealAnswers() {
+        val open = AckState(gone = false, status = Status.PLANNED, deleted = false, acks = emptyList())
+        assertFalse(open.answeredElsewhere(knownToServer = true))
+        assertFalse(open.copy(acks = listOf(RemoteAck("shown", "ПК"))).answeredElsewhere(true))
+        assertTrue(open.copy(acks = listOf(RemoteAck("snooze", "ПК"))).answeredElsewhere(true))
+        assertTrue(open.copy(status = Status.DONE).answeredElsewhere(true))
+        assertTrue(open.copy(deleted = true).answeredElsewhere(true))
+        // Нет на сервере: гасит, только если сервер эту запись уже видел.
+        val gone = AckState(gone = true, status = null, deleted = false, acks = emptyList())
+        assertTrue(gone.answeredElsewhere(knownToServer = true))
+        assertFalse(gone.answeredElsewhere(knownToServer = false))
+    }
+
+    @Test
+    fun ackStateIsParsed() {
+        val state = Protocol.parseAckState(
+            JSONObject(
+                """{"gone": false, "status": "done", "deleted": false, "rev": 5,
+                   "acks": [{"action": "done", "acted_at": "2026-12-17T10:00:00Z", "snooze_until": null, "device": "ПК"}]}""",
+            ),
+        )
+        assertEquals(Status.DONE, state.status)
+        assertEquals(RemoteAck("done", "ПК"), state.acks.single())
+    }
+
+    @Test
+    fun serverAddressIsHttpsOnly() {
+        assertEquals("https://forgetmenot.programulsky.com", Api.normalizeServer(" forgetmenot.programulsky.com/ "))
+        assertEquals("https://example.com:8443", Api.normalizeServer("https://example.com:8443/"))
+        assertNull(Api.normalizeServer("http://example.com"))
+        assertNull(Api.normalizeServer(""))
+        assertNull(Api.normalizeServer("https://"))
+        assertEquals("https://example.com", Api.normalizeServer("HTTPS://Example.COM"))
+        assertNull(Api.normalizeServer("https://user:secret@example.com"))
+        assertNull(Api.normalizeServer("https://example.com/?x=1"))
+    }
+}

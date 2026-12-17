@@ -100,19 +100,24 @@ object ReminderEngine {
 
 /** Реакция на звонок — одна и та же из уведомления и из полноэкранного окна. */
 object ReminderActions {
-    suspend fun done(context: Context, itemId: String) {
+    /**
+     * [req] — звонок, на который ответили (если ответ пришёл со звонка). По нему
+     * сервер узнаёт, какой именно звонок погасить на остальных устройствах.
+     */
+    suspend fun done(context: Context, itemId: String, req: RingRequest? = null) {
         silence(context, itemId)
         if (itemId == RingRequest.TEST_ID) return
         val c = context.container()
         if (UserManagerCompat.isUserUnlocked(context)) {
             c.repository.markDone(itemId, Instant.now())
+            recordAck(context, req, "done", null)
         } else {
             c.pending.add(PendingQueue.Action.Done(itemId, System.currentTimeMillis()))
             c.scheduler.cancel(itemId)
         }
     }
 
-    suspend fun snooze(context: Context, itemId: String, minutes: Int) {
+    suspend fun snooze(context: Context, itemId: String, minutes: Int, req: RingRequest? = null) {
         silence(context, itemId)
         if (itemId == RingRequest.TEST_ID) return
         val minutesAllowed = if (minutes in Reminders.SNOOZE_CHOICES) minutes else Reminders.SNOOZE_CHOICES.first()
@@ -120,6 +125,7 @@ object ReminderActions {
         val c = context.container()
         if (UserManagerCompat.isUserUnlocked(context)) {
             c.repository.snooze(itemId, until)
+            recordAck(context, req, "snooze", until)
         } else {
             c.pending.add(PendingQueue.Action.Snooze(itemId, until.toEpochMilli()))
             c.scheduler.addSnoozeToMirror(itemId, Fire(until, 0, FireKind.SNOOZE, silent = false))
@@ -127,12 +133,27 @@ object ReminderActions {
     }
 
     /** Смахнули уведомление звонка: тишина, задача не меняется. */
-    fun dismiss(context: Context, itemId: String) {
+    suspend fun dismiss(context: Context, itemId: String, req: RingRequest? = null) {
         RingService.stop(context, itemId)
+        recordAck(context, req, "dismiss", null)
+    }
+
+    /** Открыли задачу со звонка — это тоже ответ: остальные устройства замолкают. */
+    suspend fun opened(context: Context, itemId: String, req: RingRequest? = null) {
+        silence(context, itemId)
+        recordAck(context, req, "open", null)
     }
 
     fun silence(context: Context, itemId: String) {
         RingService.stop(context, itemId)
         Notifications.cancel(context, itemId)
+    }
+
+    /** Звонок, который идёт прямо сейчас по этой задаче, — если он есть. */
+    fun ringingFor(itemId: String): RingRequest? = RingService.ringing.value?.takeIf { it.itemId == itemId }
+
+    private suspend fun recordAck(context: Context, req: RingRequest?, action: String, snoozeUntil: Instant?) {
+        if (req == null || req.isTest || !UserManagerCompat.isUserUnlocked(context)) return
+        context.container().sync.recordAck(req.itemId, req.firedAt, req.offsetMin, action, snoozeUntil?.toEpochMilli())
     }
 }

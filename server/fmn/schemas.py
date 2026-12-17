@@ -192,8 +192,10 @@ class SyncChange(BaseModel):
     base — запись в том виде, в каком устройство получило её от сервера
     последний раз (по ней сервер понимает, что именно поменяло устройство);
     base_rev — её ревизия, 0 для записи, которой сервер ещё не видел.
-    force — взять версию устройства целиком, без слияния: человек выбрал её
-    в конфликте, или устройство заново выгружает данные после сброса сервера.
+    force — взять версию устройства целиком, без слияния. Телефон им не
+    пользуется: «оставить эту» в конфликте он передаёт базой, равной нынешней
+    версии сервера, а после сброса сервера выгружает данные обычными правками
+    без базы — разошедшееся приходит человеку на выбор, а не затирается.
     """
 
     item: SyncItemIn
@@ -228,10 +230,19 @@ class AckBatch(BaseModel):
     acks: list[AckIn] = Field(default_factory=list, max_length=MAX_ACKS)
 
 
+class QuietIn(BaseModel):
+    """Тихие часы, изменённые на устройстве: они общие для всех устройств."""
+
+    quiet_enabled: bool
+    quiet_from: time
+    quiet_to: time
+
+
 class SyncRequest(BaseModel):
     # Отпечаток экземпляра сервера, с которым устройство синхронизировалось
     # раньше; пусто — первая синхронизация.
     instance_id: Optional[str] = Field(default=None, max_length=64)
+    settings: Optional[QuietIn] = None
     cursor: Optional[str] = Field(default=None, max_length=100)
     changes: list[SyncChange] = Field(default_factory=list, max_length=MAX_CHANGES)
     deletions: list[SyncDeletion] = Field(default_factory=list, max_length=MAX_DELETIONS)
@@ -287,7 +298,7 @@ class SyncSettings(BaseModel):
 class SyncResponse(BaseModel):
     instance_id: str
     # true — устройство синхронизировалось с другим экземпляром базы: правки
-    # не приняты, нужно выгрузить всё заново с force и начать приём с нуля.
+    # не приняты, нужно выгрузить всё заново (без базы) и начать приём с нуля.
     reset: bool = False
     results: list[SyncResult] = Field(default_factory=list)
     deletion_results: list[SyncResult] = Field(default_factory=list)

@@ -24,13 +24,24 @@ import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.core.os.UserManagerCompat
 import com.programulsky.forgetmenot.R
 import com.programulsky.forgetmenot.container
 import com.programulsky.forgetmenot.data.SettingsState
 import com.programulsky.forgetmenot.data.SoundMode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.Instant
 
 /**
  * Звонок. Служба переднего плана держит звук и вибрацию, пока человек не
@@ -46,6 +57,8 @@ class RingService : Service() {
         private const val VOLUME_STEP = 0.13f
         private const val RAMP_INTERVAL_MS = 2_000L
         private const val BEEP_INTERVAL_MS = 1_200L
+        private const val ECHO_FIRST_CHECK_MS = 4_000L
+        private const val ECHO_INTERVAL_MS = 8_000L
 
         private val _ringing = MutableStateFlow<RingRequest?>(null)
 
@@ -74,6 +87,8 @@ class RingService : Service() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var echo: Job? = null
     private var player: MediaPlayer? = null
     private var tone: ToneGenerator? = null
     private var vibrator: Vibrator? = null
@@ -132,6 +147,44 @@ class RingService : Service() {
         startVibration(settings)
         handler.removeCallbacks(timeout)
         handler.postDelayed(timeout, seconds * 1000L)
+        watchOtherDevices(req)
+    }
+
+    /**
+     * Звонит на всех устройствах сразу; ответили на одном — гаснут остальные.
+     * Пока идёт звонок, телефон спрашивает сервер, не ответили ли где-то ещё.
+     * Без связи звонок просто звонит своим чередом.
+     */
+    private fun watchOtherDevices(req: RingRequest) {
+        echo?.cancel()
+        if (req.isTest || !UserManagerCompat.isUserUnlocked(this)) return
+        val c = container()
+        val account = c.account.current ?: return
+        echo = scope.launch {
+            delay(ECHO_FIRST_CHECK_MS)
+            val known = runCatching { (c.repository.raw(req.itemId)?.rev ?: 0L) > 0L }.getOrDefault(false)
+            while (isActive) {
+                val state = runCatching {
+                    c.api.ackState(account, req.itemId, Instant.ofEpochMilli(req.firedAt))
+                }.getOrNull()
+                if (state != null && state.answeredElsewhere(known)) {
+                    // Сначала забрать с сервера сам ответ (закрытую задачу, перенос), потом замолчать.
+                    c.sync.requestSync(0)
+                    withContext(Dispatchers.Main) { answeredElsewhere(req) }
+                    return@launch
+                }
+                delay(ECHO_INTERVAL_MS)
+            }
+        }
+    }
+
+    private fun answeredElsewhere(req: RingRequest) {
+        if (_ringing.value?.itemId != req.itemId) return
+        stopSound()
+        _ringing.value = null
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        Notifications.cancel(this, req.itemId)
+        stopSelf()
     }
 
     private fun onTimeout() {
@@ -145,6 +198,7 @@ class RingService : Service() {
 
     override fun onDestroy() {
         stopSound()
+        scope.cancel()
         handler.removeCallbacksAndMessages(null)
         _ringing.value = null
         super.onDestroy()
@@ -232,6 +286,8 @@ class RingService : Service() {
     }
 
     private fun stopSound() {
+        echo?.cancel()
+        echo = null
         handler.removeCallbacks(rampUp)
         handler.removeCallbacks(beep)
         handler.removeCallbacks(timeout)

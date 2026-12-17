@@ -1,9 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">forgetmenot</string>
-    <string name="about_offline">Tasks live on this phone. Syncing with the server comes in the next stage.</string>
+    <string name="about_offline">Tasks live on this phone and work without internet. The server keeps them on all your devices.</string>
     <string name="about_timezone">All deadlines are in Moscow time.</string>
     <string name="about_version">Version %1$s (build %2$d)</string>
+    <string name="account_bad_server">Check the server address: it must be an https:// address.</string>
+    <string name="account_connected">%1$s on %2$s</string>
+    <string name="account_device">Device name</string>
+    <string name="account_device_hint">This is how the phone will appear in the list of devices.</string>
+    <string name="account_devices">Devices</string>
+    <string name="account_devices_failed">Could not load the list of devices.</string>
+    <string name="account_failed">Server error: %1$s</string>
+    <string name="account_fill_all">Enter the login and password.</string>
+    <string name="account_intro">Connect your forgetmenot server to have your tasks on all your devices. Either way, tasks stay on this phone and ring without internet.</string>
+    <string name="account_last_sync">Last synced: %1$s</string>
+    <string name="account_login">Login</string>
+    <string name="account_needs_login">The server no longer accepts this phone: the sign-in expired or the phone was disconnected from another device. Sign in again — nothing on the phone is lost.</string>
+    <string name="account_offline">No connection. Changes will be sent when it is back; reminders ring as usual.</string>
+    <string name="account_password">Password</string>
+    <string name="account_password_hint">The password is not stored on the phone. The phone gets its own access key, which can be revoked from another device.</string>
+    <string name="account_server">Server address</string>
+    <string name="account_sign_in">Sign in</string>
+    <string name="account_sign_out">Sign out on this phone</string>
+    <string name="account_signing_in">Signing in…</string>
+    <string name="account_sync_now">Sync now</string>
+    <string name="account_this_device">This phone: %1$s</string>
+    <string name="account_title">Server</string>
     <string name="action_cancel_task">Cancel task</string>
     <string name="action_create">Create</string>
     <string name="action_delete_forever">Delete forever</string>
@@ -33,6 +55,16 @@
     <string name="channel_silent">Silent reminders</string>
     <string name="channel_silent_description">Reminders during quiet hours and unanswered ringing.</string>
     <string name="closed_at">Closed %1$s</string>
+    <string name="conflict_accept_delete">Delete here too</string>
+    <string name="conflict_deleted_text">This entry was deleted forever on another device, but it was changed here. Bring it back everywhere or delete it here too?</string>
+    <string name="conflict_deleted_title">Deleted on another device</string>
+    <string name="conflict_keep_this">Keep this one</string>
+    <string name="conflict_other_device">%1$s · %2$s</string>
+    <string name="conflict_restore_mine">Bring back</string>
+    <string name="conflict_text">Choose the version to keep. The other one will be replaced on all devices.</string>
+    <string name="conflict_this_phone">This phone · %1$s</string>
+    <string name="conflict_title">Changed here and on another device</string>
+    <string name="conflict_unknown_device">Another device</string>
     <string name="create">New entry</string>
     <string name="day_today">Today</string>
     <string name="day_tomorrow">Tomorrow</string>
@@ -42,6 +74,12 @@
     <string name="deadline_yesterday">yesterday %1$s</string>
     <string name="delete_forever_text">This cannot be undone.</string>
     <string name="delete_forever_title">Delete forever?</string>
+    <string name="device_current">this phone</string>
+    <string name="device_revoke">Disconnect</string>
+    <string name="device_revoke_failed">Could not disconnect the device.</string>
+    <string name="device_revoke_text">The device will stop syncing until someone signs in on it again. Its tasks stay on it.</string>
+    <string name="device_revoke_title">Disconnect %1$s?</string>
+    <string name="device_seen">last online %1$s</string>
     <string name="done">Done</string>
     <string name="dur_days_hours">%1$d d %2$d h</string>
     <string name="dur_hours_minutes">%1$d h %2$d min</string>
@@ -72,6 +110,12 @@
     <string name="language_en">English</string>
     <string name="language_ru">Русский</string>
     <string name="language_system">System</string>
+    <string name="loading">Loading…</string>
+    <string name="login_busy">The server is busy. Try again in a few seconds.</string>
+    <string name="login_no_connection">Cannot reach the server. Check the address and the internet connection.</string>
+    <string name="login_server_error">The server returned an error. Try again later.</string>
+    <string name="login_too_many">Too many failed attempts. Try again in 15 minutes.</string>
+    <string name="login_wrong_password">Wrong login or password.</string>
     <string name="menu">Menu</string>
     <string name="nav_archive">Done</string>
     <string name="nav_notes">Notes</string>
@@ -104,6 +148,7 @@
     <string name="quiet_enabled">Quiet hours</string>
     <string name="quiet_from">from</string>
     <string name="quiet_hint">Reminders at this time come silently. Critical priority always rings, and so does a snoozed reminder.</string>
+    <string name="quiet_shared">Quiet hours are shared by all your devices.</string>
     <string name="quiet_to">to</string>
     <string name="remaining_left">%1$s left</string>
     <string name="remaining_overdue">overdue by %1$s</string>
@@ -112,6 +157,7 @@
     <string name="reminder_generic_hint">Details appear after you unlock the phone.</string>
     <string name="reminder_generic_title">Task reminder</string>
     <string name="reminders_default">default</string>
+    <string name="retry">Retry</string>
     <string name="ring_before">%1$s before the deadline</string>
     <string name="ring_deadline_now">Deadline now</string>
     <string name="ring_duration">How long to ring</string>
@@ -128,6 +174,11 @@
     <string name="settings_permissions">Permissions</string>
     <string name="settings_quiet">Quiet hours</string>
     <string name="settings_ring">Ringing</string>
+    <string name="settings_sync">Sync</string>
+    <string name="sign_out_confirm">Sign out</string>
+    <string name="sign_out_text">Tasks stay on the phone and keep ringing. Syncing stops until you sign in again.</string>
+    <string name="sign_out_title">Sign out?</string>
+    <string name="sign_out_unsent">Unsent changes (%1$d) will be sent after you sign in again.</string>
     <string name="snack_done">Task done</string>
     <string name="snack_postponed">Moved to %1$s</string>
     <string name="snooze_minutes">%1$d min</string>
@@ -143,6 +194,17 @@
     <string name="status_planned">planned</string>
     <string name="swipe_done">Done</string>
     <string name="swipe_postpone">Postpone</string>
+    <string name="sync_connect">Connect</string>
+    <string name="sync_failed">server error</string>
+    <string name="sync_login">sign-in needed</string>
+    <string name="sync_login_long">Sign in again to resume syncing.</string>
+    <string name="sync_not_connected">No server connected</string>
+    <string name="sync_not_connected_text">Tasks are only on this phone.</string>
+    <string name="sync_offline">offline</string>
+    <string name="sync_offline_pending">offline · %1$d</string>
+    <string name="sync_ok">online</string>
+    <string name="sync_running">syncing…</string>
+    <string name="sync_running_long">Syncing…</string>
     <string name="tab_all">All</string>
     <string name="tab_today">Today</string>
     <string name="tab_week">7 days</string>
@@ -162,6 +224,14 @@
     <string name="when_pick">Pick…</string>
     <string name="when_today_at">Today %1$s</string>
     <string name="when_tomorrow_at">Tomorrow %1$s</string>
+    <plurals name="account_unsent">
+        <item quantity="one">%d change waiting to be sent</item>
+        <item quantity="other">%d changes waiting to be sent</item>
+    </plurals>
+    <plurals name="conflicts_banner">
+        <item quantity="one">%d entry has two versions — choose one</item>
+        <item quantity="other">%d entries have two versions — choose which to keep</item>
+    </plurals>
     <plurals name="more_notes">
         <item quantity="one">%d more note</item>
         <item quantity="other">%d more notes</item>

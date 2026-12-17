@@ -45,13 +45,16 @@ import com.programulsky.forgetmenot.domain.AllState
 import com.programulsky.forgetmenot.domain.Item
 import com.programulsky.forgetmenot.domain.Lists
 import com.programulsky.forgetmenot.domain.TodayState
+import com.programulsky.forgetmenot.sync.SyncStatus
 import com.programulsky.forgetmenot.ui.Format
 import com.programulsky.forgetmenot.ui.MainViewModel
 import com.programulsky.forgetmenot.ui.Navigator
 import com.programulsky.forgetmenot.ui.Permissions
+import com.programulsky.forgetmenot.ui.components.ConflictsBanner
 import com.programulsky.forgetmenot.ui.components.RowActions
 import com.programulsky.forgetmenot.ui.components.SectionHeader
 import com.programulsky.forgetmenot.ui.components.Segmented
+import com.programulsky.forgetmenot.ui.components.SyncIndicator
 import com.programulsky.forgetmenot.ui.components.TaskRow
 import com.programulsky.forgetmenot.ui.components.WarningBanner
 import com.programulsky.forgetmenot.ui.components.showUndo
@@ -65,6 +68,9 @@ import java.time.Instant
 fun HomeScreen(vm: MainViewModel, nav: Navigator) {
     val items by vm.items.collectAsStateWithLifecycle()
     val now by vm.now.collectAsStateWithLifecycle()
+    val syncStatus by vm.syncStatus.collectAsStateWithLifecycle()
+    val unsent by vm.unsent.collectAsStateWithLifecycle()
+    val conflicts by vm.conflicts.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val p = LocalPalette.current
     val snackbar = remember { SnackbarHostState() }
@@ -107,6 +113,12 @@ fun HomeScreen(vm: MainViewModel, nav: Navigator) {
                     }
                 },
                 actions = {
+                    SyncIndicator(syncStatus, unsent, onClick = {
+                        when (syncStatus) {
+                            SyncStatus.NeedsLogin, is SyncStatus.Failed -> nav.account()
+                            else -> vm.syncNow()
+                        }
+                    })
                     IconButton(onClick = { menu = true }) {
                         Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.menu))
                     }
@@ -130,6 +142,7 @@ fun HomeScreen(vm: MainViewModel, nav: Navigator) {
             if (warn) {
                 WarningBanner(stringResource(R.string.banner_permissions), onClick = { nav.settings() })
             }
+            ConflictsBanner(conflicts.size) { conflicts.firstOrNull()?.let { nav.open(it.id) } }
             Segmented(
                 options = listOf(
                     stringResource(R.string.tab_today),

@@ -85,8 +85,8 @@ class AlarmActivity : ComponentActivity() {
                 if (req != null) {
                     AlarmScreen(
                         req = req,
-                        onDone = { act { ReminderActions.done(applicationContext, req.itemId) } },
-                        onSnooze = { minutes -> act { ReminderActions.snooze(applicationContext, req.itemId, minutes) } },
+                        onDone = { act { ReminderActions.done(applicationContext, req.itemId, req) } },
+                        onSnooze = { minutes -> act { ReminderActions.snooze(applicationContext, req.itemId, minutes, req) } },
                         onOpen = { openItem(req) },
                     )
                 }
@@ -110,7 +110,8 @@ class AlarmActivity : ComponentActivity() {
     }
 
     private fun openItem(req: RingRequest) {
-        ReminderActions.silence(this, req.itemId)
+        val app = applicationContext
+        container().appScope.launch { ReminderActions.opened(app, req.itemId, req) }
         val open = Intent(this, MainActivity::class.java)
             .putExtra(Intents.EXTRA_OPEN_ITEM, req.itemId)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)

@@ -62,11 +62,13 @@ import com.programulsky.forgetmenot.R
 import com.programulsky.forgetmenot.alarm.RingRequest
 import com.programulsky.forgetmenot.alarm.RingService
 import com.programulsky.forgetmenot.alarm.AlarmActivity
+import com.programulsky.forgetmenot.data.AccountState
 import com.programulsky.forgetmenot.data.SettingsState
 import com.programulsky.forgetmenot.data.SoundMode
 import com.programulsky.forgetmenot.data.ThemeMode
 import com.programulsky.forgetmenot.domain.FireKind
 import com.programulsky.forgetmenot.domain.Priority
+import com.programulsky.forgetmenot.sync.SyncStatus
 import com.programulsky.forgetmenot.ui.Check
 import com.programulsky.forgetmenot.ui.CheckState
 import com.programulsky.forgetmenot.ui.Format
@@ -74,14 +76,20 @@ import com.programulsky.forgetmenot.ui.MainViewModel
 import com.programulsky.forgetmenot.ui.Navigator
 import com.programulsky.forgetmenot.ui.Permissions
 import com.programulsky.forgetmenot.ui.components.Chip
+import com.programulsky.forgetmenot.ui.components.serverHost
+import com.programulsky.forgetmenot.ui.components.syncStatusText
 import com.programulsky.forgetmenot.ui.rememberResumeTick
 import com.programulsky.forgetmenot.ui.theme.LocalPalette
+import java.time.Instant
 import java.time.LocalTime
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(vm: MainViewModel, nav: Navigator) {
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val account by vm.account.collectAsStateWithLifecycle()
+    val syncStatus by vm.syncStatus.collectAsStateWithLifecycle()
+    val now by vm.now.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val p = LocalPalette.current
 
@@ -115,6 +123,10 @@ fun SettingsScreen(vm: MainViewModel, nav: Navigator) {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp),
         ) {
+            // ——— Синхронизация
+            SettingsSection(stringResource(R.string.settings_sync))
+            SyncRow(account, syncStatus, now, onClick = { nav.account() })
+
             // ——— Звонок
             SettingsSection(stringResource(R.string.settings_ring))
             SoundOption(stringResource(R.string.sound_default), settings.soundMode == SoundMode.DEFAULT) {
@@ -178,6 +190,10 @@ fun SettingsScreen(vm: MainViewModel, nav: Navigator) {
             }
             Spacer(Modifier.height(6.dp))
             Text(stringResource(R.string.quiet_hint), style = MaterialTheme.typography.bodySmall, color = p.ink2)
+            if (account != null) {
+                Spacer(Modifier.height(4.dp))
+                Text(stringResource(R.string.quiet_shared), style = MaterialTheme.typography.bodySmall, color = p.ink2)
+            }
 
             // ——— Разрешения
             SettingsSection(stringResource(R.string.settings_permissions))
@@ -226,6 +242,41 @@ private fun SettingsSection(title: String) {
     Spacer(Modifier.height(24.dp))
     Text(title, style = MaterialTheme.typography.titleMedium, color = p.accent)
     Spacer(Modifier.height(8.dp))
+}
+
+/** Сервер: подключён ли, как дела со связью; нажатие ведёт на экран сервера. */
+@Composable
+private fun SyncRow(account: AccountState?, status: SyncStatus, now: Instant, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(p.surface)
+            .clickable(onClick = onClick)
+            .padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                if (account == null) {
+                    stringResource(R.string.sync_not_connected)
+                } else {
+                    stringResource(R.string.account_connected, account.login, serverHost(account.server))
+                },
+                style = MaterialTheme.typography.bodyLarge,
+                color = p.ink,
+            )
+            Text(
+                syncStatusText(status, now),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (status == SyncStatus.NeedsLogin) p.burning else p.ink2,
+            )
+        }
+        TextButton(onClick = onClick) {
+            Text(stringResource(if (account == null) R.string.sync_connect else R.string.action_open))
+        }
+    }
 }
 
 @Composable

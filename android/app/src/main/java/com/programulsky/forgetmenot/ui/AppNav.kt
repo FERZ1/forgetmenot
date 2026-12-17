@@ -15,6 +15,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.programulsky.forgetmenot.ui.screens.AccountScreen
 import com.programulsky.forgetmenot.ui.screens.ArchiveScreen
 import com.programulsky.forgetmenot.ui.screens.EditorScreen
 import com.programulsky.forgetmenot.ui.screens.HomeScreen
@@ -42,6 +43,8 @@ class Navigator(private val nav: NavHostController) {
     fun trash() = nav.navigate("trash")
 
     fun settings() = nav.navigate("settings") { launchSingleTop = true }
+
+    fun account() = nav.navigate("account") { launchSingleTop = true }
 }
 
 @Composable
@@ -66,6 +69,7 @@ fun AppNav(vm: MainViewModel, openRequests: MutableStateFlow<String?>) {
         composable("archive") { ArchiveScreen(vm, nav) }
         composable("trash") { TrashScreen(vm, nav) }
         composable("settings") { SettingsScreen(vm, nav) }
+        composable("account") { AccountScreen(vm, nav) }
     }
 }
 

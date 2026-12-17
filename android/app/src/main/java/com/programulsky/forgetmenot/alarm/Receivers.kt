@@ -54,13 +54,15 @@ class ActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val itemId = Intents.itemIdOf(intent) ?: return
         val app = context.applicationContext
+        // Звонок по этой задаче, если он идёт сейчас: ответ на него гасит и остальные устройства.
+        val ringing = ReminderActions.ringingFor(itemId)
         when (intent.action) {
-            Intents.ACTION_DONE -> work { ReminderActions.done(app, itemId) }
+            Intents.ACTION_DONE -> work { ReminderActions.done(app, itemId, ringing) }
             Intents.ACTION_SNOOZE -> {
                 val minutes = intent.getIntExtra(Intents.EXTRA_MINUTES, 10)
-                work { ReminderActions.snooze(app, itemId, minutes) }
+                work { ReminderActions.snooze(app, itemId, minutes, ringing) }
             }
-            Intents.ACTION_DISMISS -> ReminderActions.dismiss(app, itemId)
+            Intents.ACTION_DISMISS -> work { ReminderActions.dismiss(app, itemId, ringing) }
         }
     }
 }
