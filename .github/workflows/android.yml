@@ -34,12 +34,12 @@ jobs:
       HAS_SIGNING_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           # Полная история: номер сборки — число коммитов, он растёт с каждым изменением.
           fetch-depth: 0
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -87,7 +87,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/release.jks"
 
       - name: APK во вкладке Actions
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: forgetmenot-android-${{ env.FMN_VERSION_CODE }}
           path: dist/*.apk
@@ -95,7 +95,7 @@ jobs:
 
       - name: Отчёт lint, если что-то не так
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: lint-report
           path: android/app/build/reports/lint-results-debug.html
