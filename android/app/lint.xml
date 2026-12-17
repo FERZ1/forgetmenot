@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Приложение ставится не из Google Play, а будильник — его основная функция:
+         ограничения магазина на точные будильники и полноэкранные уведомления
+         к нему не относятся. -->
+    <issue id="ExactAlarm" severity="ignore" />
+    <issue id="FullScreenIntentPolicy" severity="ignore" />
+    <issue id="BatteryLife" severity="ignore" />
+
+    <!-- Зависимости обновляются осознанно, связкой и с прогоном сборки,
+         а не по каждому напоминанию о новой версии. -->
+    <issue id="GradleDependency" severity="ignore" />
+    <issue id="NewerVersionAvailable" severity="ignore" />
+    <issue id="AndroidGradlePluginVersion" severity="ignore" />
+    <issue id="OldTargetApi" severity="ignore" />
+</lint>

@@ -1,0 +1,334 @@
+package com.programulsky.forgetmenot.ui.screens
+
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.programulsky.forgetmenot.R
+import com.programulsky.forgetmenot.domain.AppTime
+import com.programulsky.forgetmenot.domain.Item
+import com.programulsky.forgetmenot.domain.Lists
+import com.programulsky.forgetmenot.domain.Reminders
+import com.programulsky.forgetmenot.domain.Status
+import com.programulsky.forgetmenot.domain.UrgencyScale
+import com.programulsky.forgetmenot.ui.Format
+import com.programulsky.forgetmenot.ui.MainViewModel
+import com.programulsky.forgetmenot.ui.Navigator
+import com.programulsky.forgetmenot.ui.components.PriorityLabel
+import com.programulsky.forgetmenot.ui.components.ProgressLine
+import com.programulsky.forgetmenot.ui.theme.LocalPalette
+import java.time.Instant
+import java.time.LocalDateTime
+import kotlin.math.roundToInt
+
+/** Карточка задачи: срок с полосой пройденного времени, текст, напоминания, действия. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun ItemScreen(vm: MainViewModel, id: String, nav: Navigator) {
+    val items by vm.items.collectAsStateWithLifecycle()
+    val now by vm.now.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val p = LocalPalette.current
+    val item = items?.firstOrNull { it.id == id }
+    var menu by remember { mutableStateOf(false) }
+    var postponeMenu by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {},
+                navigationIcon = {
+                    IconButton(onClick = { nav.back() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+                    }
+                },
+                actions = {
+                    if (item != null && !item.inTrash) {
+                        IconButton(onClick = { nav.edit(item.id) }) {
+                            Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.edit))
+                        }
+                        IconButton(onClick = { menu = true }) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.menu))
+                        }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            if (item.isOpen && Lists.effectiveStatus(item, now) == Status.PLANNED) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_take)) },
+                                    onClick = { menu = false; vm.setStatus(item.id, Status.ACTIVE) },
+                                )
+                            }
+                            if (item.isOpen) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_cancel_task)) },
+                                    onClick = { menu = false; vm.setStatus(item.id, Status.CANCELLED) },
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_trash)) },
+                                onClick = {
+                                    menu = false
+                                    vm.trash(item.id)
+                                    nav.back()
+                                },
+                            )
+                        }
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        if (item == null) {
+            Box(Modifier.padding(padding).fillMaxSize()) {
+                if (items != null) {
+                    Text(stringResource(R.string.item_missing), color = p.ink2, modifier = Modifier.padding(24.dp))
+                }
+            }
+        } else {
+            Column(
+                Modifier
+                    .padding(padding)
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+            ) {
+                SelectionContainer {
+                    Text(item.title, style = MaterialTheme.typography.headlineSmall, color = p.ink)
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PriorityLabel(item.priority)
+                    val status = Lists.effectiveStatus(item, now)
+                    if (item.inTrash) {
+                        Text(stringResource(R.string.in_trash), style = MaterialTheme.typography.bodyMedium, color = p.ink3)
+                    } else if (status != Status.PLANNED) {
+                        Text(
+                            Format.status(context, status),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (status == Status.ACTIVE) p.accent else p.ink3,
+                        )
+                    }
+                }
+
+                val deadline = item.deadlineAt
+                if (deadline != null) {
+                    Spacer(Modifier.height(16.dp))
+                    DeadlineBlock(item, deadline, now)
+                }
+
+                if (item.body.isNotBlank()) {
+                    Spacer(Modifier.height(16.dp))
+                    SelectionContainer {
+                        Text(item.body, style = MaterialTheme.typography.bodyLarge, color = p.ink)
+                    }
+                }
+
+                if (deadline != null && item.reminders.isNotEmpty()) {
+                    Spacer(Modifier.height(20.dp))
+                    Text(stringResource(R.string.field_reminders), style = MaterialTheme.typography.titleSmall, color = p.ink2)
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (offset in item.reminders) {
+                            Text(
+                                Format.reminder(context, offset),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = p.ink,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(p.surface2)
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                    if (item.isOpen && Reminders.anySilent(deadline, item.reminders, now, item.priority, settings.quiet)) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            stringResource(
+                                R.string.hint_quiet_hours,
+                                Format.time(settings.quiet.from),
+                                Format.time(settings.quiet.to),
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = p.ink2,
+                        )
+                    }
+                }
+
+                val snooze = item.snoozeAt
+                if (item.isOpen && snooze != null && snooze.isAfter(now)) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        stringResource(R.string.snoozed_until, Format.time(snooze)),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = p.accent,
+                    )
+                }
+
+                Spacer(Modifier.height(28.dp))
+                when {
+                    item.inTrash -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onClick = { vm.restore(item.id) }) { Text(stringResource(R.string.action_restore)) }
+                        TextButton(onClick = { confirmDelete = true }) {
+                            Text(stringResource(R.string.action_delete_forever), color = p.burning)
+                        }
+                    }
+                    item.isOpen -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(
+                            onClick = { vm.markDone(item.id) },
+                            colors = ButtonDefaults.buttonColors(containerColor = p.ok),
+                            modifier = Modifier.weight(1f),
+                        ) { Text(stringResource(R.string.action_done_card)) }
+                        if (deadline != null) {
+                            Box(Modifier.weight(1f)) {
+                                OutlinedButton(onClick = { postponeMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(stringResource(R.string.action_postpone))
+                                }
+                                DropdownMenu(expanded = postponeMenu, onDismissRequest = { postponeMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.postpone_hour)) },
+                                        onClick = { postponeMenu = false; vm.postponeByHours(item, 1) },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.postpone_3_hours)) },
+                                        onClick = { postponeMenu = false; vm.postponeByHours(item, 3) },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.postpone_day)) },
+                                        onClick = { postponeMenu = false; vm.postponeByDay(item) },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.postpone_pick)) },
+                                        onClick = {
+                                            postponeMenu = false
+                                            pickDateTime(context, deadline) { picked -> vm.setDeadline(item.id, picked) }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    else -> OutlinedButton(onClick = { vm.setStatus(item.id, Status.PLANNED) }) {
+                        Text(stringResource(R.string.action_reopen))
+                    }
+                }
+                Spacer(Modifier.height(40.dp))
+            }
+        }
+    }
+
+    if (confirmDelete && item != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(stringResource(R.string.delete_forever_title)) },
+            text = { Text(stringResource(R.string.delete_forever_text)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    vm.deleteForever(item.id)
+                    nav.back()
+                }) { Text(stringResource(R.string.action_delete_forever), color = p.burning) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun DeadlineBlock(item: Item, deadline: Instant, now: Instant) {
+    val context = LocalContext.current
+    val p = LocalPalette.current
+    val urgency = UrgencyScale.of(item, now)
+    val progress = UrgencyScale.progress(item.createdAt, deadline, now)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(p.surface)
+            .padding(16.dp),
+    ) {
+        Text(Format.deadlineLong(context, deadline, now), style = MaterialTheme.typography.titleMedium, color = p.ink)
+        if (item.isOpen) {
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth()) {
+                Text(
+                    Format.remaining(context, deadline, now),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = p.ink2,
+                    modifier = Modifier.weight(1f),
+                )
+                Text("${(progress * 100).roundToInt()} %", style = MaterialTheme.typography.bodyMedium, color = p.ink2)
+            }
+            Spacer(Modifier.height(10.dp))
+            ProgressLine(progress.toFloat(), p.urgency(urgency))
+        }
+    }
+}
+
+/** Выбор даты и времени системными окнами. Время — московское, как все сроки. */
+fun pickDateTime(context: Context, initial: Instant, onPicked: (Instant) -> Unit) {
+    val start = initial.atZone(AppTime.ZONE)
+    DatePickerDialog(
+        context,
+        { _, year, month, day ->
+            TimePickerDialog(
+                context,
+                { _, hour, minute ->
+                    onPicked(LocalDateTime.of(year, month + 1, day, hour, minute).atZone(AppTime.ZONE).toInstant())
+                },
+                start.hour,
+                start.minute,
+                true,
+            ).show()
+        },
+        start.year,
+        start.monthValue - 1,
+        start.dayOfMonth,
+    ).show()
+}

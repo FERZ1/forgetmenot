@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Отладочная сборка ставится рядом с основной — название отличает её на экране. -->
+    <string name="app_name" translatable="false">forgetmenot debug</string>
+</resources>

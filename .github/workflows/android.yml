@@ -1,0 +1,111 @@
+name: Android
+
+# Сборка приложения для телефона. На каждое изменение в android/ — проверки
+# и APK во вкладке Actions. На метку android-v* — ещё и выпуск (Releases)
+# с подписанным APK, который можно скачать прямо с телефона.
+on:
+  push:
+    branches: [main]
+    tags: ["android-v*"]
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+  pull_request:
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+
+    defaults:
+      run:
+        working-directory: android
+
+    env:
+      # Есть ли ключ подписи в секретах репозитория. Без него собирается
+      # только отладочная версия — ставить её надолго нельзя: у каждой сборки
+      # свой ключ, и обновление поверх не встанет.
+      HAS_SIGNING_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Полная история: номер сборки — число коммитов, он растёт с каждым изменением.
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Номер сборки
+        run: echo "FMN_VERSION_CODE=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
+
+      - name: Проверки логики
+        run: ./gradlew --no-daemon testDebugUnitTest
+
+      - name: Статический анализ Android (lint)
+        run: ./gradlew --no-daemon lintDebug
+
+      - name: Ключ подписи из секретов
+        if: env.HAS_SIGNING_KEY == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "FMN_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Сборка подписанного APK
+        if: env.HAS_SIGNING_KEY == 'true'
+        env:
+          FMN_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          FMN_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          FMN_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew --no-daemon assembleRelease
+          mkdir -p ../dist
+          version=$(grep -m1 'versionName = ' app/build.gradle.kts | sed -E 's/.*"(.*)".*/\1/')
+          cp app/build/outputs/apk/release/app-release.apk "../dist/forgetmenot-${version}-${FMN_VERSION_CODE}.apk"
+
+      - name: Сборка отладочного APK (ключа подписи ещё нет)
+        if: env.HAS_SIGNING_KEY != 'true'
+        run: |
+          ./gradlew --no-daemon assembleDebug
+          mkdir -p ../dist
+          cp app/build/outputs/apk/debug/app-debug.apk "../dist/forgetmenot-debug-${FMN_VERSION_CODE}.apk"
+
+      - name: Ключ подписи удаляется с машины сборки
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"
+
+      - name: APK во вкладке Actions
+        uses: actions/upload-artifact@v4
+        with:
+          name: forgetmenot-android-${{ env.FMN_VERSION_CODE }}
+          path: dist/*.apk
+          if-no-files-found: error
+
+      - name: Отчёт lint, если что-то не так
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-report
+          path: android/app/build/reports/lint-results-debug.html
+          if-no-files-found: ignore
+
+      - name: Выпуск на GitHub
+        if: startsWith(github.ref, 'refs/tags/android-v') && env.HAS_SIGNING_KEY == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" ../dist/*.apk \
+            --title "Android ${GITHUB_REF_NAME#android-v}" \
+            --notes "Сборка ${FMN_VERSION_CODE}. Ставится поверх прежней версии, задачи сохраняются."

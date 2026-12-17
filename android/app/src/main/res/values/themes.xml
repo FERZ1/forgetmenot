@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Интерфейс целиком на Compose; тема окна нужна только чтобы при запуске
+         не мигал белый фон до первого кадра. -->
+    <style name="Theme.ForgetMeNot" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <!-- Напоминание всегда тёмное: чаще всего оно застаёт вечером. -->
+    <style name="Theme.ForgetMeNot.Alarm" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/alarm_background</item>
+        <item name="android:statusBarColor">@color/alarm_background</item>
+        <item name="android:navigationBarColor">@color/alarm_background</item>
+    </style>
+</resources>

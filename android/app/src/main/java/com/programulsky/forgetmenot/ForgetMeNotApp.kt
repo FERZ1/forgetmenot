@@ -1,0 +1,46 @@
+package com.programulsky.forgetmenot
+
+import android.app.Application
+import android.content.Context
+import com.programulsky.forgetmenot.alarm.AlarmMirror
+import com.programulsky.forgetmenot.alarm.AlarmScheduler
+import com.programulsky.forgetmenot.alarm.Notifications
+import com.programulsky.forgetmenot.alarm.PendingQueue
+import com.programulsky.forgetmenot.data.AppDatabase
+import com.programulsky.forgetmenot.data.AppSettings
+import com.programulsky.forgetmenot.data.ItemsRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+
+class ForgetMeNotApp : Application() {
+    val container: AppContainer by lazy { AppContainer(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        // Работает и до первой разблокировки: каналы уведомлений не трогают базу.
+        Notifications.createChannels(this)
+    }
+}
+
+/**
+ * Связка частей приложения. Всё, что нужно звонку до первой разблокировки
+ * (настройки, копия расписания, очередь действий), создаётся сразу и лежит в
+ * хранилище, доступном до ввода PIN. База открывается только по требованию —
+ * до разблокировки к ней обращаться нельзя.
+ */
+class AppContainer(app: Context) {
+    val appContext: Context = app
+    val settings = AppSettings(app)
+    val mirror = AlarmMirror(app)
+    val pending = PendingQueue(app)
+    val scheduler = AlarmScheduler(app, settings, mirror)
+
+    private val database: AppDatabase by lazy { AppDatabase.create(app) }
+    val repository: ItemsRepository by lazy { ItemsRepository(app, database.items(), scheduler) }
+
+    /** Для работы, которая должна пережить закрытие экрана: нажатия на звонке и т. п. */
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+}
+
+fun Context.container(): AppContainer = (applicationContext as ForgetMeNotApp).container
