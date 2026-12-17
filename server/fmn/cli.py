@@ -247,6 +247,24 @@ def housekeeping(_: argparse.Namespace) -> None:
     )
 
 
+def reset_sync(_: argparse.Namespace) -> None:
+    """Новый отпечаток экземпляра базы.
+
+    Нужен после восстановления базы из резервной копии: устройства увидят
+    другой отпечаток и заново выгрузят свои полные копии — всё, что они успели
+    изменить после снятия копии, вернётся на сервер.
+    """
+    import psycopg
+
+    # Отдельное соединение, а не общий пул: команда разовая и должна работать
+    # с той базой, что указана в настройках прямо сейчас.
+    with psycopg.connect(settings().database_url) as conn:
+        row = conn.execute(
+            "update server_meta set value = gen_random_uuid()::text where key = 'instance_id' returning value"
+        ).fetchone()
+    print(f"Новый отпечаток экземпляра: {row[0]}. Устройства выгрузят свои данные заново.")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="fmn", description="Обслуживание forgetmenot")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -277,6 +295,9 @@ def main(argv: list[str] | None = None) -> None:
 
     p = sub.add_parser("housekeeping", help="Корзина, статусы, старые попытки входа")
     p.set_defaults(func=housekeeping)
+
+    p = sub.add_parser("reset-sync", help="После восстановления базы: устройства выгрузят свои данные заново")
+    p.set_defaults(func=reset_sync)
 
     p = sub.add_parser("migrate", help="Накатить миграции вручную")
     p.set_defaults(func=lambda _: print("Применено:", ", ".join(db.migrate()) or "нечего"))

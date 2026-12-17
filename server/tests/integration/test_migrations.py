@@ -27,18 +27,37 @@ def fresh_db(monkeypatch):
     drop_database(name)
 
 
-def test_fresh_database_gets_both_migrations_and_second_run_is_a_no_op(fresh_db):
+def test_fresh_database_gets_all_migrations_and_second_run_is_a_no_op(fresh_db):
     from fmn import db
 
-    assert db.migrate() == ["0001_init", "0002_encryption"]
+    assert db.migrate() == ["0001_init", "0002_encryption", "0003_sync"]
     assert db.migrate() == []
 
     with psycopg.connect(fresh_db) as conn:
         columns = {r[0] for r in conn.execute(
             "select column_name from information_schema.columns where table_name = 'items'"
         ).fetchall()}
+        instance = conn.execute("select value from server_meta where key = 'instance_id'").fetchone()
+        ack_columns = {r[0] for r in conn.execute(
+            "select column_name from information_schema.columns where table_name = 'reminder_acks'"
+        ).fetchall()}
     assert "payload" in columns
     assert not {"title", "body", "search", "recurrence"} & columns
+    # У каждого экземпляра базы свой отпечаток — по нему устройства замечают её подмену.
+    assert instance is not None and len(instance[0]) == 36
+    assert "fire_at" in ack_columns
+
+
+def test_reset_sync_changes_the_instance_fingerprint(fresh_db):
+    from fmn import cli, db
+
+    db.migrate()
+    with psycopg.connect(fresh_db) as conn:
+        before = conn.execute("select value from server_meta where key = 'instance_id'").fetchone()[0]
+    cli.main(["reset-sync"])
+    with psycopg.connect(fresh_db) as conn:
+        after = conn.execute("select value from server_meta where key = 'instance_id'").fetchone()[0]
+    assert before != after
 
 
 def test_encryption_migration_refuses_to_touch_plaintext_data(fresh_db):

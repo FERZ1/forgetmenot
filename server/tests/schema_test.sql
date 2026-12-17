@@ -1,7 +1,8 @@
--- forgetmenot · проверка схемы на живом PostgreSQL (после миграций 0001 и 0002)
+-- forgetmenot · проверка схемы на живом PostgreSQL (после миграций 0001–0003)
 -- Запуск:
 --   psql -v ON_ERROR_STOP=1 -d fmn_test -f fmn/migrations/0001_init.sql
 --   psql -v ON_ERROR_STOP=1 -d fmn_test -f fmn/migrations/0002_encryption.sql
+--   psql -v ON_ERROR_STOP=1 -d fmn_test -f fmn/migrations/0003_sync.sql
 --   psql -v ON_ERROR_STOP=1 -d fmn_test -f tests/schema_test.sql
 -- Любая непройденная проверка роняет скрипт с ошибкой.
 --
@@ -246,5 +247,17 @@ begin
         raise exception 'ПРОВАЛ: устройство без срока жизни токена прошло в базу';
     end if;
 
-    raise notice '=== все 15 проверок схемы пройдены ===';
+    -- 16 ---------------------------------------------------------------------
+    raise notice '16. у экземпляра базы есть отпечаток, у реакции на звонок — момент срабатывания';
+    select count(*) into n from server_meta where key = 'instance_id' and length(value) = 36;
+    if n <> 1 then
+        raise exception 'ПРОВАЛ: нет отпечатка экземпляра базы';
+    end if;
+    select count(*) into n from information_schema.columns
+     where table_name = 'reminder_acks' and column_name = 'fire_at';
+    if n <> 1 then
+        raise exception 'ПРОВАЛ: у реакций на звонок нет момента срабатывания';
+    end if;
+
+    raise notice '=== все 16 проверок схемы пройдены ===';
 end $$;

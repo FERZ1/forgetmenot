@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from . import db, keys, security
-from .api import auth, items
+from .api import auth, items, sync
 from .config import settings
 from .crypto import DecryptionError, MasterKeyError
 
@@ -110,6 +110,7 @@ app.add_middleware(BodySizeLimit, max_bytes=_cfg.max_request_bytes)
 
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(items.router, prefix="/api/v1")
+app.include_router(sync.router, prefix="/api/v1")
 
 
 @app.exception_handler(DecryptionError)

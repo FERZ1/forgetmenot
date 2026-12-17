@@ -395,17 +395,66 @@ cat /etc/apt/apt.conf.d/20auto-upgrades               # обе строки со
 
 ## Обновление сервера
 
-Новый архив — на сервер тем же `scp`, затем:
+Сервер забирает код прямо с GitHub. Для этого у него свой ключ только на
+чтение: даже если VPS взломают, в репозиторий с него ничего не записать.
+
+### Один раз: ключ развёртывания (на сервере, под `fmn`)
 
 ```bash
-cd ~
-tar -xzf forgetmenot-deploy.tar.gz && rm forgetmenot-deploy.tar.gz
-cd ~/forgetmenot
-docker compose up -d --build
+ssh-keygen -t ed25519 -f ~/.ssh/forgetmenot_deploy -N "" -C "forgetmenot VPS, только чтение"
+cat ~/.ssh/forgetmenot_deploy.pub
 ```
 
-`.env`, `secrets/` и `logs/` в архиве не лежат, поэтому распаковка поверх их не
-трогает. Миграции накатываются сами при старте контейнера `api`.
+Строку, которую вывела вторая команда (начинается с `ssh-ed25519`), добавить на
+github.com: репозиторий → **Settings** → **Deploy keys** → **Add deploy key**.
+Title — `VPS`, Key — эта строка, галочку **Allow write access** **не** ставить.
+
+Дальше на сервере:
+
+```bash
+cat >> ~/.ssh/config <<'EOF'
+Host github-forgetmenot
+    HostName github.com
+    User git
+    IdentityFile ~/.ssh/forgetmenot_deploy
+    IdentitiesOnly yes
+EOF
+chmod 600 ~/.ssh/config
+
+ssh -T github-forgetmenot
+```
+
+Последняя команда спросит, доверять ли github.com. Отпечаток должен быть
+`SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU` — тогда `yes`. Ответ
+«successfully authenticated, but GitHub does not provide shell access» значит,
+что всё в порядке.
+
+Привязать папку проекта к GitHub:
+
+```bash
+cd ~/forgetmenot
+git status --short                 # должно быть пусто: сервер правок в коде не держит
+git remote remove origin 2>/dev/null
+git remote add origin github-forgetmenot:FERZ1/forgetmenot.git
+git fetch origin
+git branch --set-upstream-to=origin/main main
+```
+
+### Каждое обновление
+
+```bash
+cd ~/forgetmenot
+git pull --ff-only
+docker compose up -d --build
+docker compose logs api --tail 20
+```
+
+В журнале `api` — «применяю миграцию …», если в обновлении она есть, и
+«Application startup complete». `.env`, `secrets/` и `logs/` в репозиторий не
+попадают, поэтому обновление их не трогает. Миграции накатываются сами при
+старте контейнера `api`.
+
+**Проверка.** `curl -s https://ВАШ_ДОМЕН/health` → `{"status":"ok"}`.
 
 ---
 
@@ -424,7 +473,12 @@ docker compose exec -T db pg_dump -U fmn fmn | gzip > fmn-$(date +%F).sql.gz
 
 ```bash
 gunzip -c fmn-2026-12-17.sql.gz | docker compose exec -T db psql -U fmn -d fmn
+docker compose exec api python -m fmn.cli reset-sync
 ```
+
+Вторая команда обязательна: копия старше того, что лежит на устройствах. После
+неё каждое устройство при следующей синхронизации заново выгрузит свою полную
+копию, и всё, что менялось после снятия копии, вернётся на сервер.
 
 Проверять восстановление стоит хотя бы раз в квартал. Копия, которую ни разу
 не разворачивали, копией не является.
