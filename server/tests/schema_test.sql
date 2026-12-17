@@ -169,13 +169,31 @@ begin
 
     -- 11 ---------------------------------------------------------------------
     raise notice '11. переход «запланирована» → «в работе» по московскому времени';
-    update items set status = 'planned' where id = i_id;
+    -- Срок задаётся от московской даты, а не «через N часов»: вечером
+    -- now() + 3 часа — это уже завтра по Москве, и проверка падала бы
+    -- в зависимости от времени запуска.
+    update items
+       set status = 'planned',
+           deadline_at = ((now() at time zone 'Europe/Moscow')::date + time '23:59') at time zone 'Europe/Moscow'
+     where id = i_id;
     update items set status = 'active'
      where user_id = u_id and status = 'planned' and deadline_at is not null
        and (deadline_at at time zone 'Europe/Moscow')::date <= (now() at time zone 'Europe/Moscow')::date;
     select count(*) into n from items where id = i_id and status = 'active';
     if n <> 1 then
         raise exception 'ПРОВАЛ: задача с сегодняшним сроком не перешла в работу';
+    end if;
+    -- И обратное: срок завтра по Москве — задача ещё ждёт своего дня.
+    update items
+       set status = 'planned',
+           deadline_at = ((now() at time zone 'Europe/Moscow')::date + 1 + time '00:30') at time zone 'Europe/Moscow'
+     where id = i_id;
+    update items set status = 'active'
+     where user_id = u_id and status = 'planned' and deadline_at is not null
+       and (deadline_at at time zone 'Europe/Moscow')::date <= (now() at time zone 'Europe/Moscow')::date;
+    select count(*) into n from items where id = i_id and status = 'planned';
+    if n <> 1 then
+        raise exception 'ПРОВАЛ: задача со сроком на завтра перешла в работу раньше времени';
     end if;
     select count(*) into n from items where id = note_id and status = 'planned';
     if n <> 1 then
