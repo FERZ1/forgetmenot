@@ -197,7 +197,7 @@ class PasswordTests(unittest.TestCase):
 
     def test_short_password_rejected(self):
         with self.assertRaises(security.WeakPassword):
-            security.hash_password("1234567")
+            security.hash_password("12345678901")
 
     def test_same_password_gives_different_hashes(self):
         a = security.hash_password("одинаковый-пароль")
@@ -208,8 +208,46 @@ class PasswordTests(unittest.TestCase):
 
     def test_stored_format_is_self_describing(self):
         stored = security.hash_password("пароль-подлиннее")
-        self.assertTrue(stored.startswith("scrypt$16384$8$1$"))
+        # N = 2^17, r = 8, p = 1 — минимальный набор OWASP при p = 1 (находка S1).
+        self.assertTrue(stored.startswith("scrypt$131072$8$1$"))
         self.assertEqual(len(stored.split("$")), 6)
+
+    def test_old_parameters_still_verify_and_ask_for_rehash(self):
+        """Хеши, посчитанные до исправления S1, продолжают работать,
+        а при входе пересчитываются с новыми параметрами."""
+        import base64, hashlib, os
+        salt = os.urandom(16)
+        digest = hashlib.scrypt("старый-пароль-123".encode(), salt=salt, n=2**14, r=8, p=1,
+                                dklen=32, maxmem=64 * 1024 * 1024)
+        b64 = lambda raw: base64.urlsafe_b64encode(raw).decode().rstrip("=")  # noqa: E731
+        old = f"scrypt$16384$8$1${b64(salt)}${b64(digest)}"
+        self.assertTrue(security.verify_password("старый-пароль-123", old))
+        self.assertTrue(security.needs_rehash(old))
+        self.assertFalse(security.needs_rehash(security.hash_password("новый-пароль-123")))
+
+    def test_absurd_parameters_are_refused_not_allocated(self):
+        """Подменённая строка хеша с N = 2^30 не должна заставить сервер
+        выделить 128 ГиБ памяти."""
+        for junk in ("scrypt$1073741824$8$1$AAAA$AAAA", "scrypt$131072$64$1$AAAA$AAAA",
+                     "scrypt$131072$8$99$AAAA$AAAA", "scrypt$100000$8$1$AAAA$AAAA"):
+            self.assertFalse(security.verify_password("что угодно", junk), junk)
+
+    def test_password_policy(self):
+        with self.assertRaises(security.WeakPassword):
+            security.hash_password("одиннадцать")  # 11 символов
+        security.hash_password("двенадцать-с")  # ровно 12
+        with self.assertRaises(security.WeakPassword):
+            security.check_policy("x" * 501)
+
+    def test_dummy_hash_uses_current_parameters(self):
+        """Фиктивный хеш для несуществующего логина обязан стоить столько же,
+        сколько настоящий, — иначе по времени ответа видно, что логина нет."""
+        self.assertTrue(security.dummy_hash().startswith("scrypt$131072$8$1$"))
+        self.assertIs(security.dummy_hash(), security.dummy_hash())
+        self.assertFalse(security.verify_password("любой-пароль-123", security.dummy_hash()))
+
+    def test_memory_formula_matches_openssl(self):
+        self.assertEqual(security.scrypt_memory(2**17, 8, 1), 128 * 8 * (2**17 + 3))
 
     def test_broken_stored_value_never_raises(self):
         for junk in ("", "$$$$$", "bcrypt$1$2$3$4$5", "scrypt$x$8$1$aa$bb", "scrypt$16384$8$1$!!$??"):
@@ -236,8 +274,11 @@ class TokenTests(unittest.TestCase):
         self.assertNotIn(token, digest)
         self.assertEqual(len(digest), 64)
 
-    def test_feed_token_is_long_enough(self):
-        self.assertGreaterEqual(len(security.new_feed_token()), 40)
+    def test_feed_token_is_long_and_stored_as_hash(self):
+        token, digest = security.new_feed_token()
+        self.assertGreaterEqual(len(token), 40)
+        self.assertEqual(security.hash_token(token), digest)
+        self.assertNotIn(token, digest)
 
 
 if __name__ == "__main__":

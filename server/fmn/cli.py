@@ -8,7 +8,11 @@
     docker compose exec api python -m fmn.cli create-user ColdPipa
     docker compose exec api python -m fmn.cli list-users
     docker compose exec api python -m fmn.cli passwd ColdPipa
+    docker compose exec api python -m fmn.cli key-info
     docker compose exec api python -m fmn.cli housekeeping
+
+Смена мастер-ключа описана в docs/security.md: она делается отдельным
+одноразовым контейнером, которому видны и старый, и новый ключ.
 """
 
 from __future__ import annotations
@@ -17,9 +21,16 @@ import argparse
 import getpass
 import sys
 
-from . import db
+from . import crypto, db, keys
 from .config import settings
-from .security import WeakPassword, hash_password
+from .security import WeakPassword, check_policy, hash_password
+
+DEFAULT_CATEGORIES = [
+    ("Основная работа", "#2F5FC4"),
+    ("Магазин", "#D9A422"),
+    ("ВПН", "#2A8A5F"),
+    ("Личное", "#8FB4E8"),
+]
 
 
 def _ask_password() -> str:
@@ -30,12 +41,18 @@ def _ask_password() -> str:
     return first
 
 
-def create_user(args: argparse.Namespace) -> None:
-    password = args.password or _ask_password()
+def _hash_or_exit(password: str) -> str:
     try:
-        digest = hash_password(password)
+        check_policy(password)
     except WeakPassword as exc:
-        sys.exit(f"Не годится: {exc}")
+        sys.exit(f"Не годится: {exc}.")
+    return hash_password(password)
+
+
+def create_user(args: argparse.Namespace) -> None:
+    from .api.items import create_category_row  # тянет веб-фреймворк, нужен только здесь
+
+    digest = _hash_or_exit(args.password or _ask_password())
 
     with db.connection() as conn:
         exists = conn.execute(
@@ -53,19 +70,11 @@ def create_user(args: argparse.Namespace) -> None:
             (args.login, digest, args.name or args.login, settings().default_timezone),
         ).fetchone()
 
-        # Стартовые категории: пустой экран объяснять некому.
-        for position, (name, color) in enumerate(
-            [
-                ("Основная работа", "#2F5FC4"),
-                ("Магазин", "#D9A422"),
-                ("ВПН", "#2A8A5F"),
-                ("Личное", "#8FB4E8"),
-            ]
-        ):
-            conn.execute(
-                "insert into categories (user_id, name, color, position) values (%s, %s, %s, %s)",
-                (row["id"], name, color, position),
-            )
+        # Ключ данных создаётся сразу, а не при первом входе: стартовые категории
+        # уже нужно зашифровать.
+        dk = keys.data_key(conn, row["id"])
+        for position, (name, color) in enumerate(DEFAULT_CATEGORIES):
+            create_category_row(conn, dk, row["id"], name, color, position)
 
     print(f"Готово. Пользователь {args.login} создан, id {row['id']}.")
     print("Войдите с телефона или ПК: адрес сервера, логин и этот пароль.")
@@ -75,9 +84,10 @@ def list_users(_: argparse.Namespace) -> None:
     with db.connection() as conn:
         rows = conn.execute(
             """
-            select u.login, u.display_name, u.created_at, u.disabled_at,
+            select u.login, u.created_at, u.disabled_at,
                    (select count(*) from devices d
-                     where d.user_id = u.id and d.revoked_at is null) as devices,
+                     where d.user_id = u.id and d.revoked_at is null
+                       and d.expires_at > now()) as devices,
                    (select count(*) from items i
                      where i.user_id = u.id and i.deleted_at is null) as items
               from users u order by u.created_at
@@ -98,25 +108,102 @@ def list_users(_: argparse.Namespace) -> None:
 
 
 def passwd(args: argparse.Namespace) -> None:
-    password = args.password or _ask_password()
-    try:
-        digest = hash_password(password)
-    except WeakPassword as exc:
-        sys.exit(f"Не годится: {exc}")
+    digest = _hash_or_exit(args.password or _ask_password())
 
     with db.connection() as conn:
         row = conn.execute(
             "update users set password_hash = %s where lower(login) = lower(%s) returning id",
             (digest, args.login),
         ).fetchone()
-    if row is None:
-        sys.exit(f"Пользователь {args.login} не найден.")
-    print(f"Пароль для {args.login} изменён. Ранее вошедшие устройства продолжают работать —")
-    print("если нужно выкинуть их, отключите устройства в настройках приложения.")
+        if row is None:
+            sys.exit(f"Пользователь {args.login} не найден.")
+
+        revoked = 0
+        if not args.keep_devices:
+            # Пароль меняют чаще всего потому, что что-то пошло не так. Поэтому
+            # по умолчанию все устройства выходят из аккаунта и входят заново.
+            revoked = len(conn.execute(
+                """
+                update devices set revoked_at = now()
+                 where user_id = %s and revoked_at is null
+             returning id
+                """,
+                (row["id"],),
+            ).fetchall())
+
+    print(f"Пароль для {args.login} изменён.")
+    if args.keep_devices:
+        print("Вошедшие устройства продолжают работать (--keep-devices).")
+    else:
+        print(f"Отключено устройств: {revoked}. На каждом нужно войти заново с новым паролем.")
+
+
+def key_info(_: argparse.Namespace) -> None:
+    """Каким ключом сейчас работает сервер и подходит ли он к данным в базе."""
+    master = keys.master_key()
+    with db.connection() as conn:
+        rows = conn.execute(
+            "select login, dek_wrapped from users order by created_at"
+        ).fetchall()
+
+    print(f"Загружен мастер-ключ с отпечатком {master.fingerprint_hex}.")
+    if not rows:
+        print("Пользователей нет — проверять пока нечего.")
+        return
+    for row in rows:
+        if row["dek_wrapped"] is None:
+            state = "ключа данных ещё нет, создастся при первом обращении"
+        elif crypto.fingerprint_of(row["dek_wrapped"]) == master.fingerprint_hex:
+            state = "подходит"
+        else:
+            state = f"НЕ подходит: обёрнут ключом {crypto.fingerprint_of(row['dek_wrapped'])}"
+        print(f"  {row['login']:<20} {state}")
+
+
+def rotate_master_key(args: argparse.Namespace) -> None:
+    """Переобернуть ключи пользователей новым мастер-ключом.
+
+    Сами записи не перешифровываются — в этом смысл двух уровней ключей.
+    Всё происходит в одной транзакции: либо переобёрнуты все, либо никто.
+    """
+    old = crypto.MasterKey.from_file(args.old_key_file)
+    new = crypto.MasterKey.from_file(args.new_key_file)
+    if old.fingerprint == new.fingerprint:
+        sys.exit("Старый и новый ключ совпадают — менять нечего.")
+
+    rotated = skipped = 0
+    with db.connection() as conn:
+        rows = conn.execute(
+            "select id, login, dek_wrapped from users where dek_wrapped is not null for update"
+        ).fetchall()
+        for row in rows:
+            fingerprint = crypto.fingerprint_of(row["dek_wrapped"])
+            if fingerprint == new.fingerprint_hex:
+                skipped += 1
+                continue
+            if fingerprint != old.fingerprint_hex:
+                raise SystemExit(
+                    f"Ключ пользователя {row['login']} обёрнут третьим ключом ({fingerprint}). "
+                    f"Ничего не изменено."
+                )
+            data_key = old.unwrap(row["dek_wrapped"], row["id"])
+            conn.execute(
+                "update users set dek_wrapped = %s where id = %s",
+                (new.wrap(data_key, row["id"]), row["id"]),
+            )
+            rotated += 1
+
+    print(f"Переобёрнуто ключей: {rotated}, уже были на новом ключе: {skipped}.")
+    print(f"Новый отпечаток: {new.fingerprint_hex}.")
+    print("Теперь замените файл ключа на новый и перезапустите сервер — см. docs/security.md.")
 
 
 def housekeeping(_: argparse.Namespace) -> None:
-    """Регулярное обслуживание: корзина, статусы, старые попытки входа."""
+    """Регулярное обслуживание: корзина, статусы, старые попытки входа и устройства.
+
+    Работает только со служебными полями и ключ шифрования ему не нужен —
+    поэтому контейнер обслуживания ключа и не получает.
+    """
     cfg = settings()
     with db.connection() as conn:
         trashed = conn.execute(
@@ -143,10 +230,20 @@ def housekeeping(_: argparse.Namespace) -> None:
             "delete from login_attempts where at < now() - interval '30 days' returning id"
         ).fetchall()
 
+        stale = conn.execute(
+            """
+            delete from devices
+             where (revoked_at is not null and revoked_at < now() - interval '90 days')
+                or expires_at < now() - interval '90 days'
+         returning id
+            """
+        ).fetchall()
+
     print(
         f"Вычищено из корзины: {len(trashed)}. "
         f"Взято в работу: {len(activated)}. "
-        f"Забыто попыток входа: {len(attempts)}."
+        f"Забыто попыток входа: {len(attempts)}. "
+        f"Удалено старых устройств: {len(stale)}."
     )
 
 
@@ -163,10 +260,20 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("list-users", help="Показать пользователей")
     p.set_defaults(func=list_users)
 
-    p = sub.add_parser("passwd", help="Сменить пароль")
+    p = sub.add_parser("passwd", help="Сменить пароль и отключить все устройства")
     p.add_argument("login")
     p.add_argument("--password")
+    p.add_argument("--keep-devices", action="store_true",
+                   help="Не отключать уже вошедшие устройства")
     p.set_defaults(func=passwd)
+
+    p = sub.add_parser("key-info", help="Какой мастер-ключ загружен и подходит ли он к базе")
+    p.set_defaults(func=key_info)
+
+    p = sub.add_parser("rotate-master-key", help="Переобернуть ключи пользователей новым мастер-ключом")
+    p.add_argument("old_key_file")
+    p.add_argument("new_key_file")
+    p.set_defaults(func=rotate_master_key)
 
     p = sub.add_parser("housekeeping", help="Корзина, статусы, старые попытки входа")
     p.set_defaults(func=housekeeping)

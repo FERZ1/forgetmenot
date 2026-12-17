@@ -4,9 +4,7 @@
 
 services:
   db:
-    # Образ на Debian, а не alpine: в нём есть полноценные локали, поэтому
-    # русские названия категорий и тегов сортируются по алфавиту, а не по
-    # кодам символов.
+    # Образ на Debian, а не alpine: в нём полноценные локали.
     image: postgres:16
     restart: unless-stopped
     environment:
@@ -20,7 +18,12 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+    networks: [fmn]
+    deploy:
+      resources:
+        limits: {memory: 1g, cpus: "1.0"}
     # Порт наружу не публикуется: до базы дотягиваются только контейнеры.
+    # И никогда не публикуйте его: Docker открывает порты в обход ufw.
 
   api:
     build: ./server
@@ -30,14 +33,27 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-fmn}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-fmn}
+      MASTER_KEY_FILE: /run/secrets/master_key
       PUBLIC_URL: ${PUBLIC_URL}
       DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-Europe/Moscow}
       LOGIN_MAX_FAILURES: ${LOGIN_MAX_FAILURES:-10}
+      LOGIN_MAX_FAILURES_PER_IP: ${LOGIN_MAX_FAILURES_PER_IP:-30}
       LOGIN_WINDOW_MINUTES: ${LOGIN_WINDOW_MINUTES:-15}
+      TOKEN_TTL_DAYS: ${TOKEN_TTL_DAYS:-90}
       TRASH_DAYS: ${TRASH_DAYS:-30}
+      EXPOSE_API_DOCS: ${EXPOSE_API_DOCS:-0}
+      # Одновременных проверок пароля: каждая берёт 128 МиБ памяти.
+      HASH_CONCURRENCY: "2"
+      # Заголовку X-Forwarded-For верим только от Caddy: его адрес закреплён ниже.
+      FORWARDED_ALLOW_IPS: 172.28.0.10
       TZ: ${DEFAULT_TIMEZONE:-Europe/Moscow}
+    secrets: [master_key]
     volumes:
       - attachments:/data/attachments
+    networks: [fmn]
+    deploy:
+      resources:
+        limits: {memory: 1g, cpus: "1.5"}
 
   worker:
     build: ./server
@@ -52,11 +68,8 @@ services:
       DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-Europe/Moscow}
       TRASH_DAYS: ${TRASH_DAYS:-30}
       TZ: ${DEFAULT_TIMEZONE:-Europe/Moscow}
-    # Раз в час: чистка корзины, перевод задач в работу, забывание старых
-    # попыток входа. Отдельным контейнером, чтобы обслуживание не мешало
-    # запросам и было видно в логах отдельной строкой.
-    # При неудаче повтор через минуту, а не через час: иначе первая же ошибка
-    # при старте откладывала бы обслуживание на целый час.
+    # Мастер-ключ сюда намеренно не передаётся: обслуживание работает только со
+    # служебными полями, и расшифровывать ему нечего.
     command: >
       sh -c "sleep 20;
              while true; do
@@ -67,16 +80,20 @@ services:
                  sleep 60;
                fi;
              done"
+    networks: [fmn]
+    deploy:
+      resources:
+        limits: {memory: 256m, cpus: "0.5"}
 
   proxy:
     image: caddy:2-alpine
     restart: unless-stopped
     depends_on:
       - api
+    # Только TCP. HTTP/3 по UDP API не нужен, а fail2ban пришлось бы учить и его.
     ports:
       - "80:80"
       - "443:443"
-      - "443:443/udp"
     environment:
       DOMAIN: ${DOMAIN}
       ACME_EMAIL: ${ACME_EMAIL}
@@ -84,11 +101,28 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
-      - caddy-logs:/var/log/caddy
+      # Журнал лежит на хосте, а не в томе: его читает fail2ban.
+      - ./logs/caddy:/var/log/caddy
+    networks:
+      fmn:
+        ipv4_address: 172.28.0.10
+    deploy:
+      resources:
+        limits: {memory: 256m, cpus: "0.5"}
+
+networks:
+  fmn:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+
+secrets:
+  # Файл создаётся на шаге 6 инструкции и в репозиторий не попадает.
+  master_key:
+    file: ./secrets/master.key
 
 volumes:
   db-data:
   attachments:
   caddy-data:
   caddy-config:
-  caddy-logs:

@@ -30,64 +30,64 @@ jobs:
       PGUSER: fmn
       PGPASSWORD: fmn
       PGDATABASE: fmn_test
+      # Служебное подключение: интеграционные проверки создают под себя
+      # отдельные чистые базы и удаляют их в конце.
+      TEST_DATABASE_URL: postgresql://fmn:fmn@localhost:5432/postgres
 
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.13"
 
-      - name: Установить клиент PostgreSQL
+      - name: Клиент PostgreSQL
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
 
-      - name: Проверки логики
+      - name: Логика без внешних зависимостей
         working-directory: server
-        run: python3 -m unittest discover -s tests -t . -v
+        run: python3 -m unittest tests.test_logic -v
 
-      - name: Миграции накатываются
+      - name: Зависимости
         working-directory: server
-        run: psql -v ON_ERROR_STOP=1 -f fmn/migrations/0001_init.sql
+        run: pip install -r requirements.txt pytest httpx pip-audit
 
-      - name: Проверки схемы на живой базе
+      - name: Известные уязвимости в зависимостях
         working-directory: server
-        run: psql -v ON_ERROR_STOP=1 -f tests/schema_test.sql
+        run: pip-audit -r requirements.txt
+
+      - name: Шифрование и интеграция на живом PostgreSQL
+        working-directory: server
+        run: python -m pytest tests -v
+
+      - name: Схема на живой базе
+        working-directory: server
+        run: |
+          psql -v ON_ERROR_STOP=1 -f fmn/migrations/0001_init.sql
+          psql -v ON_ERROR_STOP=1 -f fmn/migrations/0002_encryption.sql
+          psql -v ON_ERROR_STOP=1 -f tests/schema_test.sql
 
       - name: Каждый SQL-запрос из кода разбирается базой
         working-directory: server
         run: |
           createdb fmn_sql
           psql -q -v ON_ERROR_STOP=1 -d fmn_sql -f fmn/migrations/0001_init.sql
+          psql -q -v ON_ERROR_STOP=1 -d fmn_sql -f fmn/migrations/0002_encryption.sql
           psql -q -d fmn_sql -c "create table if not exists schema_migrations (version text primary key, applied_at timestamptz not null default now());"
           python3 tests/check_sql.py --out /tmp/queries.sql
           psql -v ON_ERROR_STOP=1 -d fmn_sql -f /tmp/queries.sql
 
-      - name: Приложение импортируется со всеми зависимостями
-        working-directory: server
+      - name: Конфигурация docker compose
         run: |
-          pip install -r requirements.txt
-          python3 -c "from fmn.main import app; print('маршрутов:', len(app.routes))"
+          mkdir -p secrets && openssl rand -base64 32 > secrets/master.key
+          cp .env.example .env
+          docker compose config --quiet
 
-      - name: Накатчик миграций повторяем
-        working-directory: server
-        env:
-          DATABASE_URL: postgresql://fmn:fmn@localhost:5432/fmn_runner
+      - name: Конфигурация Caddy
         run: |
-          createdb fmn_runner
-          python3 -m fmn.cli migrate
-          # Второй запуск обязан не найти работы: именно так сервер переживает
-          # каждый перезапуск контейнера.
-          python3 -m fmn.cli migrate | tee /tmp/second.txt
-          grep -q "нечего" /tmp/second.txt
-
-      - name: Команды обслуживания работают на живой базе
-        working-directory: server
-        env:
-          DATABASE_URL: postgresql://fmn:fmn@localhost:5432/fmn_runner
-        run: |
-          python3 -m fmn.cli create-user Проверка --password "пароль-подлиннее"
-          python3 -m fmn.cli list-users
-          python3 -m fmn.cli housekeeping
+          docker run --rm -e DOMAIN=forgetmenot.example.com -e ACME_EMAIL=ci@example.com \
+            -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine \
+            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 
       - name: Образ собирается
         run: docker build -t forgetmenot-api ./server

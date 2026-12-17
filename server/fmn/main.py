@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from . import db
+from . import db, keys, security
 from .api import auth, items
-from .schemas import HealthOut
+from .config import settings
+from .crypto import DecryptionError, MasterKeyError
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 logging.basicConfig(
     level=logging.INFO,
@@ -24,33 +24,119 @@ log = logging.getLogger("fmn")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # База может подниматься дольше, чем приложение: ждём и накатываем миграции.
+    # Порядок важен. Сначала ключ: без него сервер не должен подниматься вовсе —
+    # данные в базе зашифрованы, и работать с ними без ключа нельзя.
+    keys.master_key()
     db.wait_for_database()
     db.migrate()
+    # Затем проверка, что ключ подходит к этой базе: чужой ключ — отказ на старте,
+    # а не ошибки на каждом запросе.
+    with db.connection() as conn:
+        keys.check_master_key(conn)
+    security.warm_up()
     log.info("forgetmenot %s готов", VERSION)
     yield
     log.info("остановка")
 
+
+_cfg = settings()
 
 app = FastAPI(
     title="forgetmenot",
     version=VERSION,
     summary="Заметки с задачами, дедлайнами и напоминаниями",
     lifespan=lifespan,
-    docs_url="/api/docs",
-    openapi_url="/api/openapi.json",
+    # Описание API — готовая карта для атакующего. По умолчанию выключено;
+    # для разработки включается переменной EXPOSE_API_DOCS=1.
+    docs_url="/api/docs" if _cfg.expose_api_docs else None,
+    openapi_url="/api/openapi.json" if _cfg.expose_api_docs else None,
+    redoc_url=None,
 )
+
+
+class RequestTooLarge(HTTPException):
+    def __init__(self) -> None:
+        super().__init__(status_code=413, detail="Запрос слишком большой")
+
+
+class BodySizeLimit:
+    """Потолок размера тела запроса.
+
+    Основное ограничение стоит в Caddy. Это — второй рубеж на случай, если
+    приложение когда-нибудь окажется доступно мимо прокси. Проверяется и
+    заголовок Content-Length, и фактически прочитанный объём: тело без
+    заголовка длины (передача кусками) тоже не пройдёт.
+    """
+
+    def __init__(self, app, max_bytes: int) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        for name, value in scope.get("headers", []):
+            if name == b"content-length":
+                try:
+                    declared = int(value)
+                except ValueError:
+                    return await self._reply(scope, send, 400, "Неверный заголовок Content-Length")
+                if declared > self.max_bytes:
+                    return await self._reply(scope, send, 413, "Запрос слишком большой")
+
+        received = 0
+
+        async def limited_receive():
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_bytes:
+                    raise RequestTooLarge()
+            return message
+
+        await self.app(scope, limited_receive, send)
+
+    @staticmethod
+    async def _reply(scope, send, status_code: int, detail: str) -> None:
+        async def no_body():
+            return {"type": "http.disconnect"}
+        response = JSONResponse({"detail": detail}, status_code=status_code)
+        await response(scope, no_body, send)
+
+
+app.add_middleware(BodySizeLimit, max_bytes=_cfg.max_request_bytes)
 
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(items.router, prefix="/api/v1")
 
 
-@app.get("/health", response_model=HealthOut, tags=["Служебное"], summary="Проверка живости")
-def health() -> JSONResponse:
-    """Отвечает всегда, но честно сообщает, если база недоступна.
+@app.exception_handler(DecryptionError)
+async def on_decryption_error(request: Request, exc: DecryptionError) -> JSONResponse:
+    # Шифротекст не прошёл проверку целостности. Это не «неверный запрос»,
+    # а сигнал, что данные в базе испорчены или подменены. Подробности — только
+    # в журнал; наружу — ровно столько, чтобы было понятно, куда смотреть.
+    log.error("проверка целостности не пройдена: %s %s — %s", request.method, request.url.path, exc)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Данные не прошли проверку целостности и не могут быть прочитаны. "
+                           "Подробности в журнале сервера."},
+    )
 
-    Этот адрес открыт без токена: по нему будет ходить внешняя проверка,
-    которая сообщит в Telegram, что сервер перестал отвечать.
+
+@app.exception_handler(MasterKeyError)
+async def on_master_key_error(request: Request, exc: MasterKeyError) -> JSONResponse:
+    log.error("проблема с мастер-ключом: %s", exc)
+    return JSONResponse(status_code=500, content={"detail": "Сервер не может работать с ключом шифрования."})
+
+
+@app.get("/health", include_in_schema=False)
+def health() -> JSONResponse:
+    """Открыт без токена: по нему ходит внешняя проверка доступности.
+
+    Поэтому отдаёт только статус — без версии и времени: номер версии
+    подсказал бы, какие известные уязвимости пробовать.
     """
     database_ok = True
     try:
@@ -60,13 +146,7 @@ def health() -> JSONResponse:
         database_ok = False
         log.exception("проверка живости не смогла достучаться до базы")
 
-    payload = HealthOut(
-        status="ok" if database_ok else "degraded",
-        database=database_ok,
-        version=VERSION,
-        time=datetime.now(timezone.utc),
-    )
     return JSONResponse(
         status_code=200 if database_ok else 503,
-        content=payload.model_dump(mode="json"),
+        content={"status": "ok" if database_ok else "degraded"},
     )

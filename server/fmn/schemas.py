@@ -56,6 +56,7 @@ class DeviceOut(BaseModel):
     platform: Platform
     created_at: datetime
     last_seen_at: Optional[datetime]
+    expires_at: datetime
     current: bool = False
 
 
@@ -147,10 +148,3 @@ class ItemOut(BaseModel):
 class ItemList(BaseModel):
     items: list[ItemOut]
     total: int
-
-
-class HealthOut(BaseModel):
-    status: Literal["ok", "degraded"]
-    database: bool
-    version: str
-    time: datetime

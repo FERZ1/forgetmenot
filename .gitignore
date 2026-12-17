@@ -8,3 +8,7 @@ data/
 .DS_Store
 .idea/
 .vscode/
+# Мастер-ключ и журналы — никогда в репозиторий.
+secrets/
+logs/
+*.key

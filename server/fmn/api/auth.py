@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 from uuid import UUID
 
@@ -9,14 +10,17 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from ..config import settings
 from ..db import connection
-from ..schemas import (
-    DeviceOut,
-    LoginRequest,
-    LoginResponse,
-    UserOut,
-    UserPatch,
+from ..keys import login_fingerprint
+from ..schemas import DeviceOut, LoginRequest, LoginResponse, UserOut, UserPatch
+from ..security import (
+    HashingBusy,
+    MIN_PASSWORD_LEN,
+    dummy_hash,
+    hash_password,
+    needs_rehash,
+    new_device_token,
+    verify_password,
 )
-from ..security import hash_token, new_device_token, verify_password
 from .deps import Caller, current_caller
 
 log = logging.getLogger("fmn.auth")
@@ -29,34 +33,79 @@ BAD_CREDENTIALS = HTTPException(
 )
 
 
-def _too_many_failures(conn, login: str) -> bool:
-    cfg = settings()
-    row = conn.execute(
-        """
-        select count(*) as failures
-          from login_attempts
-         where lower(login) = lower(%s)
-           and ok = false
-           and at > now() - make_interval(mins => %s)
-        """,
-        (login, cfg.login_window_minutes),
-    ).fetchone()
-    return row["failures"] >= cfg.login_max_failures
+def _client_ip(request: Request) -> str | None:
+    """Адрес клиента. Чему верить в заголовках прокси, решает uvicorn по
+    FORWARDED_ALLOW_IPS — здесь адрес уже проверенный."""
+    host = request.client.host if request.client else None
+    if not host:
+        return None
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        return None
+
+
+def _mask(login: str) -> str:
+    """Логин для журнала: достаточно, чтобы узнать свой, и мало, если там пароль."""
+    login = login.strip()
+    return f"{login[:2]}…" if len(login) > 2 else "…"
+
+
+def _recent_failures(conn, login_fp: str, ip: str | None) -> tuple[int, int]:
+    """Неудачи по паре «логин + адрес» и по адресу вообще за окно.
+
+    Счёт по паре сбрасывается успешным входом с того же адреса: несколько
+    опечаток перед удачным входом не должны копиться дальше.
+    """
+    window = settings().login_window_minutes
+    if ip is None:
+        row = conn.execute(
+            """
+            select count(*) as pair, 0 as by_ip
+              from login_attempts
+             where login_hmac = %s and not ok
+               and at > now() - make_interval(mins => %s)
+               and at > coalesce(
+                     (select max(at) from login_attempts where login_hmac = %s and ok),
+                     '-infinity')
+            """,
+            (login_fp, window, login_fp),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            """
+            select count(*) filter (
+                     where login_hmac = %s
+                       and at > coalesce(
+                             (select max(at) from login_attempts
+                               where login_hmac = %s and ip = %s and ok),
+                             '-infinity')
+                   ) as pair,
+                   count(*) as by_ip
+              from login_attempts
+             where ip = %s and not ok
+               and at > now() - make_interval(mins => %s)
+            """,
+            (login_fp, login_fp, ip, ip, window),
+        ).fetchone()
+    return row["pair"], row["by_ip"]
 
 
 @router.post("/auth/login", response_model=LoginResponse, summary="Войти с устройства")
 def login(body: LoginRequest, request: Request) -> LoginResponse:
-    ip = request.client.host if request.client else None
+    cfg = settings()
+    ip = _client_ip(request)
+    login_fp = login_fingerprint(body.login)
 
+    # 1. Ограничение перебора. Блокируется адрес атакующего, а не чужой логин:
+    #    владелец, входящий с другого адреса, этого не заметит.
     with connection() as conn:
-        if _too_many_failures(conn, body.login):
-            cfg = settings()
+        pair, by_ip = _recent_failures(conn, login_fp, ip)
+        if pair >= cfg.login_max_failures or by_ip >= cfg.login_max_failures_per_ip:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=(
-                    f"Слишком много неудачных попыток. "
-                    f"Подождите {cfg.login_window_minutes} минут."
-                ),
+                detail=f"Слишком много неудачных попыток. Подождите {cfg.login_window_minutes} минут.",
+                headers={"Retry-After": str(cfg.login_window_minutes * 60)},
             )
 
         user = conn.execute(
@@ -69,25 +118,55 @@ def login(body: LoginRequest, request: Request) -> LoginResponse:
             (body.login,),
         ).fetchone()
 
-        ok = bool(user) and verify_password(body.password, user["password_hash"])
+    # 2. Хеш считается всегда — для несуществующего логина по фиктивному значению
+    #    той же стоимости. Иначе по времени ответа видно, какие логины существуют.
+    #    Соединение с базой на это время отпущено: проверка длится треть секунды.
+    try:
+        password_ok = verify_password(body.password, user["password_hash"] if user else dummy_hash())
+    except HashingBusy:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Сервер сейчас проверяет другие попытки входа. Повторите через несколько секунд.",
+            headers={"Retry-After": "5"},
+        )
+    ok = user is not None and password_ok
 
+    # 3. Попытка записывается в собственной транзакции, которая закрывается ДО
+    #    ответа об ошибке. Исключение внутри блока соединения откатывает его —
+    #    и в сентябрьском коде именно так откатывалась каждая неудачная попытка:
+    #    счётчик перебора всегда видел ноль, и ограничение не работало вовсе.
+    with connection() as conn:
         conn.execute(
-            "insert into login_attempts (login, ip, ok) values (%s, %s, %s)",
-            (body.login, ip, ok),
+            "insert into login_attempts (login_hmac, ip, ok) values (%s, %s, %s)",
+            (login_fp, ip, ok),
         )
 
-        if not ok:
-            log.warning("неудачный вход для %r с адреса %s", body.login, ip)
-            raise BAD_CREDENTIALS
+    if not ok:
+        log.warning("неудачный вход: логин %s, адрес %s", _mask(body.login), ip)
+        raise BAD_CREDENTIALS
+
+    # 4. Выпуск токена.
+    with connection() as conn:
+        # Хеш со старыми параметрами пересчитывается при входе — единственный
+        # момент, когда у сервера в руках сам пароль.
+        if needs_rehash(user["password_hash"]) and len(body.password) >= MIN_PASSWORD_LEN:
+            try:
+                conn.execute(
+                    "update users set password_hash = %s where id = %s",
+                    (hash_password(body.password, enforce_policy=False), user["id"]),
+                )
+                log.info("хеш пароля пересчитан с текущими параметрами")
+            except HashingBusy:
+                log.info("пересчёт хеша отложен до следующего входа: сервер занят")
 
         token, digest = new_device_token()
         device = conn.execute(
             """
-            insert into devices (user_id, name, platform, token_hash, last_seen_at)
-                 values (%s, %s, %s, %s, now())
+            insert into devices (user_id, name, platform, token_hash, last_seen_at, expires_at)
+                 values (%s, %s, %s, %s, now(), now() + make_interval(days => %s))
               returning id
             """,
-            (user["id"], body.device_name or body.platform, body.platform, digest),
+            (user["id"], body.device_name or body.platform, body.platform, digest, cfg.token_ttl_days),
         ).fetchone()
 
     return LoginResponse(
@@ -100,9 +179,7 @@ def login(body: LoginRequest, request: Request) -> LoginResponse:
 @router.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT, summary="Выйти на этом устройстве")
 def logout(caller: Caller = Depends(current_caller)) -> None:
     with connection() as conn:
-        conn.execute(
-            "update devices set revoked_at = now() where id = %s", (caller.device_id,)
-        )
+        conn.execute("update devices set revoked_at = now() where id = %s", (caller.device_id,))
 
 
 @router.get("/me", response_model=UserOut, summary="Свой профиль")
@@ -125,6 +202,8 @@ def update_me(body: UserPatch, caller: Caller = Depends(current_caller)) -> User
     if not fields:
         return me(caller)
 
+    # Имена колонок берутся из модели UserPatch, а не из запроса: в SQL попадают
+    # только заранее известные поля, значения — параметрами.
     assignments = ", ".join(f"{name} = %s" for name in fields)
     values = list(fields.values()) + [caller.user_id]
 
@@ -146,9 +225,9 @@ def list_devices(caller: Caller = Depends(current_caller)) -> list[DeviceOut]:
     with connection() as conn:
         rows = conn.execute(
             """
-            select id, name, platform, created_at, last_seen_at
+            select id, name, platform, created_at, last_seen_at, expires_at
               from devices
-             where user_id = %s and revoked_at is null
+             where user_id = %s and revoked_at is null and expires_at > now()
              order by last_seen_at desc nulls last, created_at desc
             """,
             (caller.user_id,),
@@ -156,11 +235,8 @@ def list_devices(caller: Caller = Depends(current_caller)) -> list[DeviceOut]:
     return [DeviceOut(**row, current=row["id"] == caller.device_id) for row in rows]
 
 
-@router.delete(
-    "/devices/{device_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    summary="Отключить устройство",
-)
+@router.delete("/devices/{device_id}", status_code=status.HTTP_204_NO_CONTENT,
+               summary="Отключить устройство")
 def revoke_device(device_id: UUID, caller: Caller = Depends(current_caller)) -> None:
     with connection() as conn:
         row = conn.execute(
