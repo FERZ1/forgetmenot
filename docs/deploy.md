@@ -24,7 +24,29 @@
 
 ---
 
-## Шаг 2. Завести рабочего пользователя
+## Шаг 2. Ключ, рабочий пользователь и закрытый SSH
+
+### Сначала — ключ
+
+Многие провайдеры выдают сервер со входом root по паролю. Если отключить
+пароли, не положив ключ, дверь закроется изнутри. Проверьте:
+
+```bash
+cat ~/.ssh/authorized_keys
+```
+
+Пусто или «No such file» — ключа нет. Положите его с компьютера (PowerShell):
+
+```powershell
+ssh-keygen -t ed25519          # только если ключа ещё нет; Enter на все вопросы
+type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh root@ВАШ_IP "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+```
+
+**Проверка.** `ssh root@ВАШ_IP` пускает без пароля.
+
+### Рабочий пользователь
+
+Работать под root не нужно: любая ошибка под ним обходится дороже.
 
 ```bash
 adduser fmn
@@ -32,16 +54,35 @@ usermod -aG sudo fmn
 rsync --archive --chown=fmn:fmn ~/.ssh /home/fmn
 ```
 
-Отключите вход по паролю — перебор SSH-паролей начнётся в первые же часы:
+### Закрыть вход по паролю и для root
+
+На облачных образах Ubuntu рядом с основным конфигом лежит
+`/etc/ssh/sshd_config.d/50-cloud-init.conf`, и в нём часто стоит
+`PasswordAuthentication yes`. Этот файл читается раньше основного и побеждает,
+поэтому правка самого `sshd_config` молча ничего не меняет. Свои настройки
+кладём отдельным файлом, который читается первым:
 
 ```bash
-sudo sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config
-sudo sed -i 's/^#*PermitRootLogin.*/PermitRootLogin no/' /etc/ssh/sshd_config
-sudo systemctl restart ssh
+sudo tee /etc/ssh/sshd_config.d/00-forgetmenot.conf > /dev/null <<'EOF'
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+EOF
+sudo sshd -t && sudo systemctl restart ssh
 ```
 
-**Проверка.** Не закрывая текущую сессию, откройте вторую и войдите как `fmn`.
-Получилось — первую можно закрывать. Нет — вы всё ещё внутри и можете вернуть.
+`sshd -t` проверяет конфигурацию до перезапуска: с ошибкой в файле SSH не
+перезапустится и не оставит вас снаружи.
+
+**Проверка.**
+
+```bash
+sudo sshd -T | grep -iE '^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin) '
+```
+
+Все три — `no`. Затем, **не закрывая текущую сессию**, войдите во второй как
+`fmn`. Получилось — первую можно закрывать. Нет — вы всё ещё внутри и можете
+удалить `00-forgetmenot.conf`.
 
 ---
 
@@ -72,16 +113,29 @@ newgrp docker
 
 ---
 
-## Шаг 5. Забрать проект
+## Шаг 5. Положить проект на сервер
+
+Архив уже содержит git-репозиторий со всей историей, поэтому проще всего
+залить его напрямую. С компьютера (PowerShell, из папки с архивом):
+
+```powershell
+scp .\forgetmenot-server-v0.2.0.tar.gz fmn@ВАШ_IP:~/
+```
+
+На сервере:
 
 ```bash
-sudo apt update && sudo apt install -y git
-git clone ВАШ_РЕПОЗИТОРИЙ ~/forgetmenot
+tar -xzf forgetmenot-server-v0.2.0.tar.gz && rm forgetmenot-server-v0.2.0.tar.gz
 cd ~/forgetmenot
 ```
 
+Когда появится репозиторий на GitHub, эту папку можно привязать к нему, ничего
+не переустанавливая: `git remote add origin ...`, и дальше обновления идут через
+`git pull`. Для закрытого репозитория серверу понадобится ключ развёртывания
+(deploy key) только на чтение — ключ с правом записи на сервере держать не нужно.
+
 **Проверка.** `ls` показывает `docker-compose.yml`, `Caddyfile`, папки `server`
-и `deploy`.
+и `deploy`; `git log --oneline` — два коммита.
 
 ---
 
@@ -227,7 +281,7 @@ sudo fail2ban-regex ~/forgetmenot/logs/caddy/access.log /etc/fail2ban/filter.d/f
 
 ```bash
 cd ~/forgetmenot
-git pull
+git pull                       # или распаковать поверх новый архив
 docker compose up -d --build
 ```
 
