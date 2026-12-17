@@ -1,0 +1,14 @@
+# Переводы строк в репозитории — всегда LF, в том числе после клонирования
+# на Windows: скрипты сборки и конфиги иначе ломаются на сервере и в CI.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+*.jar binary
+*.png binary
+*.webp binary
+*.jks binary
+*.keystore binary
+*.apk binary
+*.aab binary

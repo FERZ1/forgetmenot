@@ -1,9 +1,26 @@
-name: Проверки
+name: Сервер
 
+# Запускается только когда меняется серверная часть: изменения Android-клиента
+# проверяет свой файл android.yml, и тратить на них минуты незачем.
 on:
   push:
     branches: [main]
+    paths:
+      - "server/**"
+      - "deploy/**"
+      - "docker-compose.yml"
+      - "Caddyfile"
+      - ".env.example"
+      - ".github/workflows/server.yml"
   pull_request:
+    paths:
+      - "server/**"
+      - "deploy/**"
+      - "docker-compose.yml"
+      - "Caddyfile"
+      - ".env.example"
+      - ".github/workflows/server.yml"
+  workflow_dispatch:
 
 jobs:
   checks:

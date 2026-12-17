@@ -128,4 +128,4 @@ psql -v ON_ERROR_STOP=1 -d fmn_test -f tests/schema_test.sql
 ```
 
 Всё это же выполняется автоматически на каждый push — см.
-`.github/workflows/ci.yml`.
+`.github/workflows/server.yml`.
