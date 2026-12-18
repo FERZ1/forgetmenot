@@ -1,0 +1,17 @@
+[workspace]
+members = ["core", "src-tauri"]
+resolver = "2"
+
+[workspace.package]
+version = "0.3.0"
+edition = "2021"
+rust-version = "1.92"
+license = "UNLICENSED"
+
+[profile.release]
+# Небольшой и быстрый исполняемый файл: приложение живёт в трее весь день.
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "unwind"
+strip = true

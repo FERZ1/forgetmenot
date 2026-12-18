@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Окна приложения: панель и напоминание. Экран в сеть не ходит и к файлам не обращается — всё через команды приложения.",
+  "windows": ["panel", "reminder"],
+  "permissions": ["core:event:default", "core:app:default"]
+}

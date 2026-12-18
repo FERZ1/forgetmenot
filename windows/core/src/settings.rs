@@ -1,0 +1,197 @@
+//! Настройки компьютера. Тихие часы общие для всех устройств и ездят через
+//! сервер; остальное — своё у каждого компьютера.
+
+use std::sync::{Arc, RwLock};
+
+use serde::{Deserialize, Serialize};
+
+use crate::reminders::{QuietHours, QuietHoursDto};
+use crate::store::Store;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    System,
+    Ru,
+    En,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SoundMode {
+    /// Будильник Windows (C:\Windows\Media\Alarm01.wav), а если его нет — свой сигнал.
+    #[default]
+    Default,
+    /// Файл, выбранный человеком.
+    Custom,
+    /// Только окно, без звука.
+    Silent,
+}
+
+/// Угол экрана, в котором появляется окно напоминания.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Corner {
+    #[default]
+    BottomRight,
+    TopRight,
+    BottomLeft,
+    TopLeft,
+}
+
+pub const RING_CHOICES: [u32; 4] = [30, 60, 120, 300];
+pub const PRE_REMINDER_SECONDS: u32 = 20;
+pub const DEFAULT_HOTKEY: &str = "Ctrl+Alt+N";
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub theme: Theme,
+    pub language: Language,
+    pub sound_mode: SoundMode,
+    pub sound_path: Option<String>,
+    pub sound_title: Option<String>,
+    /// Сколько звонит срок и повтор; предупреждения заранее звонят короче.
+    pub ring_seconds: u32,
+    pub quiet: QuietHoursDto,
+    /// Горячая клавиша панели; пусто — без неё.
+    pub hotkey: String,
+    /// Панель выезжает, если подвести мышь к правому краю экрана.
+    pub hot_edge: bool,
+    pub reminder_corner: Corner,
+    pub autostart: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            theme: Theme::System,
+            language: Language::System,
+            sound_mode: SoundMode::Default,
+            sound_path: None,
+            sound_title: None,
+            ring_seconds: 60,
+            quiet: QuietHours::default().into(),
+            hotkey: DEFAULT_HOTKEY.to_string(),
+            hot_edge: true,
+            reminder_corner: Corner::BottomRight,
+            autostart: true,
+        }
+    }
+}
+
+impl Settings {
+    pub fn quiet_hours(&self) -> QuietHours {
+        self.quiet.parse().unwrap_or_default()
+    }
+
+    /// Предупреждение заранее — короткий сигнал, срок и повтор — полный звонок.
+    pub fn ring_seconds_for(&self, deadline_or_snooze: bool) -> u32 {
+        if deadline_or_snooze {
+            self.ring_seconds
+        } else {
+            self.ring_seconds.min(PRE_REMINDER_SECONDS)
+        }
+    }
+
+    /// Приводит присланное с экрана к допустимым значениям.
+    pub fn sanitized(mut self) -> Settings {
+        if !RING_CHOICES.contains(&self.ring_seconds) {
+            self.ring_seconds = 60;
+        }
+        if self.quiet.parse().is_none() {
+            self.quiet = QuietHours::default().into();
+        } else if let Some(q) = self.quiet.parse() {
+            self.quiet = q.into();
+        }
+        if self.sound_mode == SoundMode::Custom && self.sound_path.as_deref().is_none_or(str::is_empty) {
+            self.sound_mode = SoundMode::Default;
+        }
+        self.hotkey = self.hotkey.trim().to_string();
+        self
+    }
+}
+
+const KEY: &str = "settings";
+
+/// Настройки в памяти с записью в базу при каждом изменении.
+pub struct SettingsStore {
+    store: Arc<Store>,
+    current: RwLock<Settings>,
+}
+
+impl SettingsStore {
+    pub fn new(store: Arc<Store>) -> SettingsStore {
+        let current = store
+            .kv_get(KEY)
+            .ok()
+            .flatten()
+            .and_then(|json| serde_json::from_str::<Settings>(&json).ok())
+            .unwrap_or_default()
+            .sanitized();
+        SettingsStore { store, current: RwLock::new(current) }
+    }
+
+    pub fn get(&self) -> Settings {
+        self.current.read().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    /// Записать новые настройки. Возвращает (было, стало).
+    pub fn update(&self, f: impl FnOnce(&mut Settings)) -> (Settings, Settings) {
+        let mut guard = self.current.write().unwrap_or_else(|p| p.into_inner());
+        let before = guard.clone();
+        let mut next = before.clone();
+        f(&mut next);
+        let next = next.sanitized();
+        if let Ok(json) = serde_json::to_string(&next) {
+            if let Err(e) = self.store.kv_set(KEY, &json) {
+                log::warn!("настройки не записались: {e}");
+            }
+        }
+        *guard = next.clone();
+        (before, next)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_and_persistence() {
+        let store = Arc::new(Store::in_memory().unwrap());
+        let s = SettingsStore::new(store.clone());
+        assert_eq!(s.get().hotkey, "Ctrl+Alt+N");
+        assert!(s.get().hot_edge && s.get().autostart);
+        assert_eq!(s.get().quiet.from, "23:00");
+        s.update(|x| {
+            x.ring_seconds = 120;
+            x.quiet.from = "22:30".into();
+        });
+        let again = SettingsStore::new(store);
+        assert_eq!(again.get().ring_seconds, 120);
+        assert_eq!(again.get().quiet_hours().from, chrono::NaiveTime::from_hms_opt(22, 30, 0).unwrap());
+    }
+
+    #[test]
+    fn bad_values_are_fixed() {
+        let mut x = Settings { ring_seconds: 7, ..Settings::default() };
+        x.quiet.to = "26:00".into();
+        x.sound_mode = SoundMode::Custom;
+        let x = x.sanitized();
+        assert_eq!(x.ring_seconds, 60);
+        assert_eq!(x.quiet.to, "08:00");
+        assert_eq!(x.sound_mode, SoundMode::Default);
+        assert_eq!(x.ring_seconds_for(false), PRE_REMINDER_SECONDS);
+    }
+}

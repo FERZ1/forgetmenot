@@ -1,0 +1,119 @@
+// Типы данных, которые присылает приложение (src-tauri/src/state.rs, ring.rs и ядро).
+
+export type Status = "planned" | "active" | "done" | "cancelled";
+export type Priority = "low" | "normal" | "high" | "critical";
+export const PRIORITIES: Priority[] = ["low", "normal", "high", "critical"];
+
+export interface Item {
+  id: string;
+  title: string;
+  body: string;
+  deadlineAt: number | null;
+  status: Status;
+  priority: Priority;
+  reminders: number[];
+  createdAt: number;
+  updatedAt: number;
+  completedAt: number | null;
+  deletedAt: number | null;
+  snoozeAt: number | null;
+}
+
+export const isOpen = (i: Item) => i.deletedAt === null && (i.status === "planned" || i.status === "active");
+export const inTrash = (i: Item) => i.deletedAt !== null;
+
+export interface QuietHours {
+  enabled: boolean;
+  from: string;
+  to: string;
+}
+
+export type Theme = "system" | "light" | "dark";
+export type Language = "system" | "ru" | "en";
+export type SoundMode = "default" | "custom" | "silent";
+export type Corner = "bottom-right" | "top-right" | "bottom-left" | "top-left";
+export const CORNERS: Corner[] = ["bottom-right", "top-right", "bottom-left", "top-left"];
+export const RING_CHOICES = [30, 60, 120, 300];
+
+export interface Settings {
+  theme: Theme;
+  language: Language;
+  soundMode: SoundMode;
+  soundPath: string | null;
+  soundTitle: string | null;
+  ringSeconds: number;
+  quiet: QuietHours;
+  hotkey: string;
+  hotEdge: boolean;
+  reminderCorner: Corner;
+  autostart: boolean;
+}
+
+export type SyncStatus =
+  | { state: "off" }
+  | { state: "running" }
+  | { state: "ok"; at: number }
+  | { state: "offline"; since: number }
+  | { state: "needsLogin" }
+  | { state: "failed"; message: string };
+
+export interface Account {
+  server: string;
+  login: string;
+  deviceName: string;
+  deviceId: string;
+}
+
+export interface Conflict {
+  id: string;
+  /** Пусто — запись удалили навсегда на другом устройстве. */
+  server: { item: Item; updatedBy: string | null } | null;
+  detail: string | null;
+}
+
+export interface Snapshot {
+  items: Item[];
+  settings: Settings;
+  account: Account | null;
+  lastServer: string;
+  lastLogin: string;
+  defaultDeviceName: string;
+  sync: SyncStatus;
+  conflicts: Conflict[];
+  unsent: number;
+  version: string;
+  pinned: boolean;
+  autostartActive: boolean;
+}
+
+export interface RemoteDevice {
+  id: string;
+  name: string;
+  platform: string;
+  lastSeenAt: number | null;
+  current: boolean;
+}
+
+export type FireKind = "reminder" | "deadline" | "snooze";
+
+export interface Ring {
+  id: string;
+  itemId: string;
+  title: string;
+  deadlineAt: number | null;
+  offsetMin: number;
+  kind: FireKind;
+  priority: Priority;
+  firedAt: number;
+  silent: boolean;
+  sounding: boolean;
+  test: boolean;
+}
+
+export type Intent =
+  | { kind: "none" }
+  | { kind: "quickAdd" }
+  | { kind: "item"; id: string }
+  | { kind: "settings" };
+
+export type LoginProblem = "wrongPassword" | "tooManyAttempts" | "busy" | "noConnection" | "server" | "badServer" | "fillAll";

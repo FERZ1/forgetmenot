@@ -1,0 +1,372 @@
+// Общие части экранов панели.
+
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { urgencyOf, type Urgency } from "../lib/domain";
+import * as F from "../lib/format";
+import { plural, t } from "../lib/i18n";
+import type { Conflict, Item, Priority, Status, SyncStatus } from "../lib/types";
+import { isOpen } from "../lib/types";
+import { useApp } from "./App";
+import { IconBack, IconCheck, IconLater } from "./icons";
+
+export const urgencyColor: Record<Urgency, string> = {
+  none: "var(--line)",
+  calm: "var(--calm)",
+  soon: "var(--soon)",
+  pressing: "var(--pressing)",
+  burning: "var(--burning)",
+  overdue: "var(--overdue)",
+};
+
+// ------------------------------------------------------------------ верх экрана
+
+export function TopBar({ title, onBack, children }: { title: string; onBack?: () => void; children?: ReactNode }) {
+  const { back } = useApp();
+  return (
+    <div className="topbar">
+      <button className="icon-btn" onClick={onBack ?? back} title={t("back")} aria-label={t("back")}>
+        <IconBack />
+      </button>
+      <div className="titles">
+        <h2>{title}</h2>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- связь
+
+/**
+ * Индикатор связи — всегда на виду. Смысловых состояния три: на связи; нет
+ * связи и столько-то правок ждут отправки — это обычный режим, а не ошибка;
+ * нужен вход — единственное красное.
+ */
+export function SyncIndicator({ status, unsent, onClick }: { status: SyncStatus; unsent: number; onClick: () => void }) {
+  let text: string;
+  let color: string;
+  switch (status.state) {
+    case "off":
+      return null;
+    case "running":
+      [text, color] = [t("sync_running"), "var(--ink3)"];
+      break;
+    case "ok":
+      [text, color] = [t("sync_ok"), "var(--ok)"];
+      break;
+    case "offline":
+      [text, color] = [unsent > 0 ? t("sync_offline_pending", unsent) : t("sync_offline"), "var(--ink2)"];
+      break;
+    case "needsLogin":
+      [text, color] = [t("sync_login"), "var(--burning)"];
+      break;
+    case "failed":
+      [text, color] = [t("sync_failed"), "var(--pressing)"];
+      break;
+  }
+  return (
+    <button className="sync" style={{ color }} onClick={onClick}>
+      <span className="dot" />
+      {text}
+    </button>
+  );
+}
+
+/** Как состояние связи читается словами — в настройках и на экране сервера. */
+export function syncStatusText(status: SyncStatus, now: number): string {
+  switch (status.state) {
+    case "off":
+      return t("sync_not_connected_text");
+    case "running":
+      return t("sync_running_long");
+    case "ok":
+      return t("account_last_sync", F.deadline(status.at, now));
+    case "offline":
+      return t("account_offline");
+    case "needsLogin":
+      return t("sync_login_long");
+    case "failed":
+      return t("account_failed", status.message);
+  }
+}
+
+/** «arseny на forgetmenot.programulsky.com». */
+export function serverHost(server: string): string {
+  return server.replace(/^https?:\/\//, "").replace(/\/+$/, "");
+}
+
+// ---------------------------------------------------------------- списки
+
+export function SectionHeader({ title, count }: { title: string; count?: number }) {
+  return (
+    <div className="section-header">
+      <span>{title}</span>
+      {count !== undefined && <span className="count">{count}</span>}
+    </div>
+  );
+}
+
+export function PriorityLabel({ priority }: { priority: Priority }) {
+  if (priority === "normal") return null;
+  return <span className={`prio-${priority}`}>{F.priority(priority)}</span>;
+}
+
+export function StatusLabel({ status }: { status: Status }) {
+  return <span className={status === "active" ? "status-active" : ""}>{F.status(status)}</span>;
+}
+
+/**
+ * Строка записи: полоса срочности слева, заголовок, срок и метки. При
+ * наведении — «выполнить» и «на день позже» (на телефоне это смахивания).
+ */
+export function ItemRow({ item, compact }: { item: Item; compact?: boolean }) {
+  const { now, push, run, snack } = useApp();
+  const urgency = urgencyOf(item, now);
+  const open = isOpen(item);
+
+  const done = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const before = await run<Item | null>("mark_done", { id: item.id });
+    if (before) snack(t("snack_done"), () => run("put_item", { item: before }));
+  };
+  const postpone = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const next = await run<number | null>("postpone_day", { id: item.id });
+    if (next) snack(t("snack_postponed", F.deadline(next, Date.now())), () => run("put_item", { item }));
+  };
+
+  return (
+    <div className={open ? "row" : "row closed"} onClick={() => push({ name: "item", id: item.id })} role="button">
+      <div className="stripe" style={{ background: open ? urgencyColor[urgency] : "transparent" }} />
+      <div className="body">
+        <div className="title">{item.title}</div>
+        {open && (item.deadlineAt !== null || item.priority !== "normal" || item.status === "active") && (
+          <div className="meta">
+            {item.deadlineAt !== null && (
+              <span className={urgency === "overdue" ? "overdue" : ""}>{F.deadline(item.deadlineAt, now)}</span>
+            )}
+            <PriorityLabel priority={item.priority} />
+            {item.status === "active" && <StatusLabel status="active" />}
+          </div>
+        )}
+        {!open && !compact && (
+          <div className="meta">
+            <span>
+              {item.deletedAt !== null
+                ? t("in_trash")
+                : t("closed_at", F.deadline(item.completedAt ?? item.updatedAt, now))}
+            </span>
+            {item.deletedAt === null && <StatusLabel status={item.status} />}
+          </div>
+        )}
+      </div>
+      {open && (
+        <div className="actions">
+          {item.deadlineAt !== null && (
+            <button className="icon-btn" onClick={postpone} title={t("postpone_day_hint")} aria-label={t("postpone_day_hint")}>
+              <IconLater />
+            </button>
+          )}
+          <button className="icon-btn done" onClick={done} title={t("swipe_done")} aria-label={t("swipe_done")}>
+            <IconCheck />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Section({ title, items, count }: { title: string; items: Item[]; count?: boolean }) {
+  if (items.length === 0) return null;
+  return (
+    <>
+      <SectionHeader title={title} count={count === false ? undefined : items.length} />
+      {items.map((i) => (
+        <ItemRow key={i.id} item={i} />
+      ))}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- мелочи
+
+export function Chip({ label, on, onClick, title }: { label: string; on?: boolean; onClick: () => void; title?: string }) {
+  return (
+    <button className={on ? "chip on" : "chip"} onClick={onClick} title={title} aria-pressed={on}>
+      {label}
+    </button>
+  );
+}
+
+export function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <button className={on ? "switch on" : "switch"} role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)} />
+  );
+}
+
+export function Segmented({ options, selected, onSelect }: { options: string[]; selected: number; onSelect: (i: number) => void }) {
+  return (
+    <div className="segmented" role="tablist">
+      {options.map((label, i) => (
+        <button key={label} className={i === selected ? "on" : ""} role="tab" aria-selected={i === selected} onClick={() => onSelect(i)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Выпадающее меню у кнопки; закрывается щелчком мимо и Esc. */
+export function Menu({ button, children }: { button: (toggle: () => void) => ReactNode; children: (close: () => void) => ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [open]);
+  return (
+    <div className="menu-anchor" ref={ref}>
+      {button(() => setOpen((o) => !o))}
+      {open && <div className="menu">{children(() => setOpen(false))}</div>}
+    </div>
+  );
+}
+
+/** Окно подтверждения. */
+export function Confirm({
+  title,
+  text,
+  confirm,
+  danger,
+  onConfirm,
+  onCancel,
+  children,
+}: {
+  title: string;
+  text?: string;
+  confirm: string;
+  danger?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+  children?: ReactNode;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onCancel();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onCancel]);
+  return (
+    <div className="scrim" onPointerDown={(e) => e.target === e.currentTarget && onCancel()}>
+      <div className="dialog" role="dialog" aria-modal="true">
+        <h3>{title}</h3>
+        {text && <p>{text}</p>}
+        {children}
+        <div className="buttons">
+          <button className="btn text" onClick={onCancel}>
+            {t("cancel")}
+          </button>
+          <button className={danger ? "btn text danger" : "btn text"} onClick={onConfirm} autoFocus>
+            {confirm}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- конфликты
+
+/** Плашка над списками: есть записи, у которых нужно выбрать версию. */
+export function ConflictsBanner() {
+  const { snap, push } = useApp();
+  const first = snap.conflicts[0];
+  if (!first) return null;
+  return (
+    <button className="banner warn" onClick={() => push({ name: "item", id: first.id })}>
+      <span className="dot" />
+      <span>{plural("conflicts_banner", snap.conflicts.length)}</span>
+    </button>
+  );
+}
+
+function versionDetails(item: Item, now: number): string {
+  const parts = [item.deadlineAt !== null ? F.deadlineLong(item.deadlineAt, now) : t("when_none"), F.status(item.status)];
+  if (item.priority !== "normal") parts.push(F.priority(item.priority));
+  return parts.join(" · ");
+}
+
+function Version({ who, item, onKeep }: { who: string; item: Item; onKeep: () => void }) {
+  const { now } = useApp();
+  return (
+    <div className="version">
+      <div className="who">{who}</div>
+      <div className="what">{item.title}</div>
+      <div className="details">{versionDetails(item, now)}</div>
+      {item.body.trim() && <div className="preview">{item.body}</div>}
+      <button className="btn" onClick={onKeep}>
+        {t("conflict_keep_this")}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Выбор версии, когда запись поменяли и здесь, и на другом устройстве.
+ * Версия выбирается целиком: склеивать половинки двух правок одного поля машина не должна.
+ */
+export function ConflictBlock({ local, conflict, onResolved }: { local: Item; conflict: Conflict; onResolved?: (deleted: boolean) => void }) {
+  const { now, run } = useApp();
+  const keepMine = async () => {
+    await run("keep_mine", { id: local.id });
+    onResolved?.(false);
+  };
+  const takeServer = async () => {
+    await run("take_server", { id: local.id });
+    onResolved?.(conflict.server === null);
+  };
+  const server = conflict.server;
+  return (
+    <div className="conflict">
+      <h4>{t(server ? "conflict_title" : "conflict_deleted_title")}</h4>
+      <p>{t(server ? "conflict_text" : "conflict_deleted_text")}</p>
+      {server ? (
+        <>
+          <Version who={t("conflict_this_phone", F.deadline(local.updatedAt, now))} item={local} onKeep={keepMine} />
+          <Version
+            who={t("conflict_other_device", server.updatedBy?.trim() || t("conflict_unknown_device"), F.deadline(server.item.updatedAt, now))}
+            item={server.item}
+            onKeep={takeServer}
+          />
+        </>
+      ) : (
+        <div className="buttons">
+          <button className="btn" onClick={keepMine}>
+            {t("conflict_restore_mine")}
+          </button>
+          <button className="btn danger" onClick={takeServer}>
+            {t("conflict_accept_delete")}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

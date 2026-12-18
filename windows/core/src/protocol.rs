@@ -1,0 +1,353 @@
+//! Формат обмена с сервером (server/fmn/schemas.py, раздел «синхронизация»).
+//! Время уходит в UTC с «Z», а принимается в любом поясе.
+
+use serde_json::{json, Value};
+
+use crate::model::{Item, Priority, Status};
+use crate::reminders::{self, QuietHours};
+use crate::time;
+
+/// Запись в том виде, в каком её отдаёт сервер. `json` — исходный текст: он же база для следующей правки.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ServerItem {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub deadline_at: Option<i64>,
+    pub status: Status,
+    pub priority: Priority,
+    pub reminders: Vec<i32>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub completed_at: Option<i64>,
+    pub deleted_at: Option<i64>,
+    pub rev: i64,
+    pub updated_by: Option<String>,
+    pub json: String,
+}
+
+impl ServerItem {
+    /// Запись по версии сервера; повтор звонка — только местный, он сохраняется.
+    pub fn to_item(&self, local: Option<&Item>) -> Item {
+        Item {
+            id: self.id.clone(),
+            title: self.title.clone(),
+            body: self.body.clone(),
+            deadline_at: self.deadline_at,
+            status: self.status,
+            priority: self.priority,
+            reminders: if self.deadline_at.is_none() { Vec::new() } else { reminders::clean(&self.reminders) },
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            completed_at: self.completed_at,
+            deleted_at: self.deleted_at,
+            snooze_at: local.and_then(|l| l.snooze_at),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SyncResultEntry {
+    pub id: String,
+    pub result: String,
+    pub rev: Option<i64>,
+    pub item: Option<ServerItem>,
+    pub detail: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SyncReply {
+    pub instance_id: String,
+    pub reset: bool,
+    pub results: Vec<SyncResultEntry>,
+    pub deletion_results: Vec<SyncResultEntry>,
+    pub items: Vec<ServerItem>,
+    pub deleted: Vec<String>,
+    pub cursor: String,
+    pub more: bool,
+    pub quiet: Option<QuietHours>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RemoteAck {
+    pub action: String,
+    pub device: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AckState {
+    pub gone: bool,
+    pub status: Option<Status>,
+    pub deleted: bool,
+    pub acks: Vec<RemoteAck>,
+}
+
+impl AckState {
+    /// Ответили ли на звонок где-то ещё — тогда он гаснет и здесь.
+    ///
+    /// «Такой записи на сервере нет» что-то значит, только если сервер её уже
+    /// видел: новая запись, созданная без связи, могла ещё не доехать.
+    pub fn answered_elsewhere(&self, known_to_server: bool) -> bool {
+        (self.gone && known_to_server)
+            || self.deleted
+            || self.status.is_some_and(|s| !s.is_open())
+            || self.acks.iter().any(|a| a.action != "shown")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteDevice {
+    pub id: String,
+    pub name: String,
+    pub platform: String,
+    pub last_seen_at: Option<i64>,
+    pub current: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("ответ сервера не разобран: {0}")]
+pub struct ProtocolError(pub String);
+
+type R<T> = Result<T, ProtocolError>;
+
+fn bad(what: &str) -> ProtocolError {
+    ProtocolError(what.to_string())
+}
+
+fn str_of(o: &Value, key: &str) -> Option<String> {
+    o.get(key).and_then(Value::as_str).map(str::to_string)
+}
+
+fn req_str(o: &Value, key: &str) -> R<String> {
+    str_of(o, key).ok_or_else(|| bad(key))
+}
+
+fn moment(o: &Value, key: &str) -> R<Option<i64>> {
+    match o.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => time::parse_iso(s).map(Some).ok_or_else(|| bad(key)),
+        Some(_) => Err(bad(key)),
+    }
+}
+
+fn req_moment(o: &Value, key: &str) -> R<i64> {
+    moment(o, key)?.ok_or_else(|| bad(key))
+}
+
+/// Запись этого устройства для сервера.
+pub fn item_json(item: &Item) -> Value {
+    json!({
+        "id": item.id,
+        "title": item.title,
+        "body": item.body,
+        "deadline_at": item.deadline_at.map(time::iso),
+        "status": item.status.wire(),
+        "priority": item.priority.wire(),
+        "reminders": if item.deadline_at.is_none() { Vec::new() } else { item.reminders.clone() },
+        "created_at": time::iso(item.created_at),
+        "completed_at": item.completed_at.map(time::iso),
+        "deleted_at": item.deleted_at.map(time::iso),
+    })
+}
+
+pub fn parse_item(o: &Value) -> R<ServerItem> {
+    let reminders = o
+        .get("reminders")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_i64).map(|v| v as i32).collect())
+        .unwrap_or_default();
+    Ok(ServerItem {
+        id: req_str(o, "id")?,
+        title: req_str(o, "title")?,
+        body: str_of(o, "body").unwrap_or_default(),
+        deadline_at: moment(o, "deadline_at")?,
+        status: Status::from_wire(&req_str(o, "status")?),
+        priority: Priority::from_wire(&req_str(o, "priority")?),
+        reminders,
+        created_at: req_moment(o, "created_at")?,
+        updated_at: req_moment(o, "updated_at")?,
+        completed_at: moment(o, "completed_at")?,
+        deleted_at: moment(o, "deleted_at")?,
+        rev: o.get("rev").and_then(Value::as_i64).ok_or_else(|| bad("rev"))?,
+        updated_by: str_of(o, "updated_by"),
+        json: o.to_string(),
+    })
+}
+
+pub fn parse_item_text(text: &str) -> R<ServerItem> {
+    let value: Value = serde_json::from_str(text).map_err(|e| ProtocolError(e.to_string()))?;
+    parse_item(&value)
+}
+
+fn parse_results(v: Option<&Value>) -> R<Vec<SyncResultEntry>> {
+    let Some(array) = v.and_then(Value::as_array) else { return Ok(Vec::new()) };
+    array
+        .iter()
+        .map(|o| {
+            Ok(SyncResultEntry {
+                id: req_str(o, "id")?,
+                result: req_str(o, "result")?,
+                rev: o.get("rev").and_then(Value::as_i64),
+                item: match o.get("item") {
+                    Some(item @ Value::Object(_)) => Some(parse_item(item)?),
+                    _ => None,
+                },
+                detail: str_of(o, "detail"),
+            })
+        })
+        .collect()
+}
+
+pub fn parse_reply(o: &Value) -> R<SyncReply> {
+    let items = match o.get("items").and_then(Value::as_array) {
+        Some(a) => a.iter().map(parse_item).collect::<R<Vec<_>>>()?,
+        None => Vec::new(),
+    };
+    let deleted = o
+        .get("deleted")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .unwrap_or_default();
+    let quiet = o.get("settings").filter(|s| s.is_object()).and_then(|s| {
+        Some(QuietHours {
+            enabled: s.get("quiet_enabled")?.as_bool()?,
+            from: time::parse_hhmm(s.get("quiet_from")?.as_str()?)?,
+            to: time::parse_hhmm(s.get("quiet_to")?.as_str()?)?,
+        })
+    });
+    Ok(SyncReply {
+        instance_id: req_str(o, "instance_id")?,
+        reset: o.get("reset").and_then(Value::as_bool).unwrap_or(false),
+        results: parse_results(o.get("results"))?,
+        deletion_results: parse_results(o.get("deletion_results"))?,
+        items,
+        deleted,
+        cursor: req_str(o, "cursor")?,
+        more: o.get("more").and_then(Value::as_bool).unwrap_or(false),
+        quiet,
+    })
+}
+
+pub fn parse_ack_state(o: &Value) -> AckState {
+    AckState {
+        gone: o.get("gone").and_then(Value::as_bool).unwrap_or(false),
+        status: str_of(o, "status").map(|s| Status::from_wire(&s)),
+        deleted: o.get("deleted").and_then(Value::as_bool).unwrap_or(false),
+        acks: o
+            .get("acks")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| Some(RemoteAck { action: str_of(x, "action")?, device: str_of(x, "device") }))
+                    .collect()
+            })
+            .unwrap_or_default(),
+    }
+}
+
+pub fn parse_devices(v: &Value) -> Vec<RemoteDevice> {
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|o| {
+                    Some(RemoteDevice {
+                        id: str_of(o, "id")?,
+                        name: str_of(o, "name").unwrap_or_default(),
+                        platform: str_of(o, "platform").unwrap_or_else(|| "other".into()),
+                        last_seen_at: moment(o, "last_seen_at").ok().flatten(),
+                        current: o.get("current").and_then(Value::as_bool).unwrap_or(false),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Образец снят с настоящего сервера (тот же, что в ProtocolTest телефона).
+    const REPLY: &str = r#"
+        {"instance_id": "7b057bde-f021-470f-8aef-b4f8d1fc5916", "reset": false,
+         "results": [
+           {"id": "abc2bb03-3977-44bb-b5a7-9c6f6136dca2", "result": "ok", "rev": 4, "item": null, "detail": null},
+           {"id": "11111111-2222-4333-8444-555555555555", "result": "conflict", "rev": 7,
+            "item": {"id": "11111111-2222-4333-8444-555555555555", "title": "Версия ПК", "body": "", "deadline_at": null,
+                     "status": "planned", "priority": "normal", "reminders": [], "created_at": "2026-12-17T10:00:00Z",
+                     "updated_at": "2026-12-17T11:00:00.500000Z", "completed_at": null, "deleted_at": null, "rev": 7, "updated_by": "ПК"},
+            "detail": "title"},
+           {"id": "99999999-2222-4333-8444-555555555555", "result": "conflict", "rev": null, "item": null,
+            "detail": "удалена навсегда на другом устройстве"}],
+         "deletion_results": [{"id": "5da42f30-d3fe-416f-83f3-3af7e0d7ff57", "result": "gone", "rev": null, "item": null, "detail": null}],
+         "items": [{"id": "abc2bb03-3977-44bb-b5a7-9c6f6136dca2", "title": "Сдать отчёт «Q4» / \"срочно\"",
+                    "body": "строка 1\nстрока 2", "deadline_at": "2026-12-18T09:00:00Z", "status": "active",
+                    "priority": "critical", "reminders": [60, 15, 0], "created_at": "2026-12-17T10:15:30.123000Z",
+                    "updated_at": "2026-12-17T23:35:43.438552Z", "completed_at": null, "deleted_at": null,
+                    "rev": 4, "updated_by": "Телефон"}],
+         "deleted": ["0e5b6c1a-1111-4222-8333-944455556666"],
+         "cursor": "2026-12-17T23:33:36.203917+00:00|00000000-0000-0000-0000-000000000000",
+         "more": false,
+         "settings": {"timezone": "Europe/Moscow", "quiet_enabled": true, "quiet_from": "23:30:00", "quiet_to": "06:45:00"}}
+    "#;
+
+    #[test]
+    fn reply_is_parsed_completely() {
+        let r = parse_reply(&serde_json::from_str(REPLY).unwrap()).unwrap();
+        assert_eq!(r.results.len(), 3);
+        assert_eq!((r.results[0].result.as_str(), r.results[0].rev), ("ok", Some(4)));
+        assert_eq!(r.results[1].item.as_ref().unwrap().updated_by.as_deref(), Some("ПК"));
+        assert!(r.results[2].item.is_none() && r.results[2].rev.is_none());
+        assert_eq!(r.deletion_results[0].result, "gone");
+        assert_eq!(r.deleted, vec!["0e5b6c1a-1111-4222-8333-944455556666".to_string()]);
+        let q = r.quiet.unwrap();
+        assert_eq!((time::hhmm(q.from), time::hhmm(q.to)), ("23:30".into(), "06:45".into()));
+        let item = &r.items[0];
+        assert_eq!(item.title, "Сдать отчёт «Q4» / \"срочно\"");
+        assert_eq!(item.body, "строка 1\nстрока 2");
+        assert_eq!(item.created_at, time::parse_iso("2026-12-17T10:15:30.123Z").unwrap());
+        assert_eq!((item.status, item.priority), (Status::Active, Priority::Critical));
+        // Исходный текст — база следующей правки.
+        assert_eq!(parse_item_text(&item.json).unwrap(), *item);
+    }
+
+    #[test]
+    fn item_goes_out_in_server_format() {
+        let item = Item {
+            id: "a".into(),
+            title: "Купить хлеб".into(),
+            body: String::new(),
+            deadline_at: time::parse_iso("2026-12-18T09:00:00Z"),
+            status: Status::Planned,
+            priority: Priority::High,
+            reminders: vec![60, 0],
+            created_at: time::parse_iso("2026-12-17T10:15:30.123Z").unwrap(),
+            updated_at: 0,
+            completed_at: None,
+            deleted_at: None,
+            snooze_at: Some(5),
+        };
+        let v = item_json(&item);
+        assert_eq!(v["deadline_at"], "2026-12-18T09:00:00.000Z");
+        assert_eq!(v["created_at"], "2026-12-17T10:15:30.123Z");
+        assert_eq!(v["priority"], "high");
+        assert!(v["completed_at"].is_null());
+        assert!(v.get("snooze_at").is_none() && v.get("snoozeAt").is_none());
+        let note = Item { deadline_at: None, ..item };
+        assert_eq!(item_json(&note)["reminders"], json!([]));
+    }
+
+    #[test]
+    fn ring_is_answered_only_by_real_answers() {
+        let open = AckState { gone: false, status: Some(Status::Planned), deleted: false, acks: vec![] };
+        assert!(!open.answered_elsewhere(true));
+        let shown = AckState { acks: vec![RemoteAck { action: "shown".into(), device: None }], ..open.clone() };
+        assert!(!shown.answered_elsewhere(true));
+        let snoozed = AckState { acks: vec![RemoteAck { action: "snooze".into(), device: None }], ..open.clone() };
+        assert!(snoozed.answered_elsewhere(true));
+        assert!(AckState { status: Some(Status::Done), ..open.clone() }.answered_elsewhere(true));
+        let gone = AckState { gone: true, status: None, deleted: false, acks: vec![] };
+        assert!(gone.answered_elsewhere(true) && !gone.answered_elsewhere(false));
+    }
+}

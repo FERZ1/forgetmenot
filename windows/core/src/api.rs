@@ -1,0 +1,184 @@
+//! Обращения к серверу. Только HTTPS (кроме проверок на своей машине):
+//! адрес приводится к виду https://имя без пути запроса и логина в адресе.
+
+use std::time::Duration;
+
+use reqwest::{Method, StatusCode, Url};
+use serde_json::{json, Value};
+
+use crate::account::Session;
+use crate::protocol::{self, AckState, RemoteDevice, SyncReply};
+use crate::time;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ApiError {
+    /// Токен отозван или истёк — нужно войти заново.
+    #[error("нужен вход")]
+    Auth,
+    /// Сервер ответил ошибкой; detail — его объяснение, если есть.
+    #[error("HTTP {code}: {}", detail.clone().unwrap_or_default())]
+    Server { code: u16, detail: Option<String> },
+    /// Сеть пропала или сервер недоступен — обычный режим офлайн, а не ошибка.
+    #[error("нет связи: {0}")]
+    Offline(String),
+    #[error("{0}")]
+    Protocol(String),
+}
+
+impl From<protocol::ProtocolError> for ApiError {
+    fn from(e: protocol::ProtocolError) -> Self {
+        ApiError::Protocol(e.to_string())
+    }
+}
+
+pub struct LoginResult {
+    pub token: String,
+    pub device_id: String,
+}
+
+#[derive(Clone)]
+pub struct Api {
+    http: reqwest::Client,
+}
+
+impl Default for Api {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Api {
+    pub fn new() -> Api {
+        let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(45))
+            .user_agent(concat!("forgetmenot-windows/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .expect("HTTP-клиент собирается всегда");
+        Api { http }
+    }
+
+    pub async fn login(&self, server: &str, login: &str, password: &str, device_name: &str) -> Result<LoginResult, ApiError> {
+        let body = json!({"login": login, "password": password, "device_name": device_name, "platform": "windows"});
+        let reply = self.call(Method::POST, &format!("{server}/api/v1/auth/login"), None, Some(&body)).await?;
+        let reply = reply.ok_or_else(|| ApiError::Protocol("пустой ответ на вход".into()))?;
+        let token = reply.get("token").and_then(Value::as_str).ok_or_else(|| ApiError::Protocol("token".into()))?;
+        let device_id = reply.get("device_id").and_then(Value::as_str).ok_or_else(|| ApiError::Protocol("device_id".into()))?;
+        Ok(LoginResult { token: token.to_string(), device_id: device_id.to_string() })
+    }
+
+    pub async fn logout(&self, s: &Session) -> Result<(), ApiError> {
+        self.call(Method::POST, &format!("{}/api/v1/auth/logout", s.state.server), Some(&s.token), None).await?;
+        Ok(())
+    }
+
+    pub async fn sync(&self, s: &Session, request: &Value) -> Result<SyncReply, ApiError> {
+        let reply = self.call(Method::POST, &format!("{}/api/v1/sync", s.state.server), Some(&s.token), Some(request)).await?;
+        let reply = reply.ok_or_else(|| ApiError::Protocol("пустой ответ на синхронизацию".into()))?;
+        Ok(protocol::parse_reply(&reply)?)
+    }
+
+    pub async fn ack_state(&self, s: &Session, item_id: &str, fire_at: i64) -> Result<AckState, ApiError> {
+        let url = Url::parse_with_params(
+            &format!("{}/api/v1/acks", s.state.server),
+            &[("item_id", item_id.to_string()), ("fire_at", time::iso(fire_at))],
+        )
+        .map_err(|e| ApiError::Protocol(e.to_string()))?;
+        let reply = self.call_url(Method::GET, url, Some(&s.token), None).await?;
+        Ok(protocol::parse_ack_state(&reply.unwrap_or(Value::Null)))
+    }
+
+    pub async fn devices(&self, s: &Session) -> Result<Vec<RemoteDevice>, ApiError> {
+        let reply = self.call(Method::GET, &format!("{}/api/v1/devices", s.state.server), Some(&s.token), None).await?;
+        Ok(protocol::parse_devices(&reply.unwrap_or(Value::Null)))
+    }
+
+    pub async fn revoke_device(&self, s: &Session, device_id: &str) -> Result<(), ApiError> {
+        let mut url = Url::parse(&format!("{}/api/v1/devices/", s.state.server)).map_err(|e| ApiError::Protocol(e.to_string()))?;
+        url.path_segments_mut()
+            .map_err(|_| ApiError::Protocol("адрес сервера".into()))?
+            .pop_if_empty()
+            .push(device_id);
+        self.call_url(Method::DELETE, url, Some(&s.token), None).await?;
+        Ok(())
+    }
+
+    async fn call(&self, method: Method, url: &str, token: Option<&str>, body: Option<&Value>) -> Result<Option<Value>, ApiError> {
+        let url = Url::parse(url).map_err(|e| ApiError::Protocol(e.to_string()))?;
+        self.call_url(method, url, token, body).await
+    }
+
+    async fn call_url(&self, method: Method, url: Url, token: Option<&str>, body: Option<&Value>) -> Result<Option<Value>, ApiError> {
+        let mut request = self.http.request(method, url).header("Accept", "application/json");
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        let response = request.send().await.map_err(|e| ApiError::Offline(e.to_string()))?;
+        let status = response.status();
+        let text = response.text().await.map_err(|e| ApiError::Offline(e.to_string()))?;
+        if status == StatusCode::UNAUTHORIZED {
+            return Err(ApiError::Auth);
+        }
+        if !status.is_success() {
+            return Err(ApiError::Server { code: status.as_u16(), detail: detail_of(&text) });
+        }
+        if text.trim().is_empty() {
+            return Ok(None);
+        }
+        serde_json::from_str(&text).map(Some).map_err(|e| ApiError::Protocol(e.to_string()))
+    }
+
+    pub fn is_offline(error: &ApiError) -> bool {
+        matches!(error, ApiError::Offline(_))
+    }
+}
+
+fn detail_of(text: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(text).ok()?;
+    match value.get("detail")? {
+        Value::String(s) => Some(s.clone()),
+        Value::Null => None,
+        other => Some(other.to_string()),
+    }
+}
+
+/// Адрес сервера в каноническом виде: только https, с именем сервера, без
+/// слеша в конце, без логина в адресе и без «?…». None — адрес не годится.
+pub fn normalize_server(input: &str) -> Option<String> {
+    let text = input.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let with_scheme = if text.contains("://") { text.to_string() } else { format!("https://{text}") };
+    let url = Url::parse(&with_scheme).ok()?;
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    if url.query().is_some() || url.fragment().is_some() {
+        return None;
+    }
+    let host = url.host_str().filter(|h| !h.is_empty())?.to_lowercase();
+    let port = url.port().map(|p| format!(":{p}")).unwrap_or_default();
+    let path = url.path().trim_end_matches('/');
+    Some(format!("https://{host}{port}{path}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_server;
+
+    #[test]
+    fn server_address_is_https_only() {
+        assert_eq!(normalize_server(" forgetmenot.programulsky.com/ ").as_deref(), Some("https://forgetmenot.programulsky.com"));
+        assert_eq!(normalize_server("https://example.com:8443/").as_deref(), Some("https://example.com:8443"));
+        assert_eq!(normalize_server("HTTPS://Example.COM").as_deref(), Some("https://example.com"));
+        assert_eq!(normalize_server("http://example.com"), None);
+        assert_eq!(normalize_server(""), None);
+        assert_eq!(normalize_server("https://"), None);
+        assert_eq!(normalize_server("https://user:secret@example.com"), None);
+        assert_eq!(normalize_server("https://example.com/?x=1"), None);
+    }
+}
