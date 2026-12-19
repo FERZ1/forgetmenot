@@ -1,0 +1,128 @@
+"""Строки компьютера: пишет windows/src/lib/strings.ts из strings.py (общих с
+телефоном) с заменой «телефона» на «компьютер» и строками, которые есть только
+на компьютере. Запуск из корня репозитория:
+
+    python3 tools/strings/windows.py            # записать
+    python3 tools/strings/windows.py --check    # только сверить
+"""
+import json
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import strings  # noqa: E402
+
+S = dict(strings.S)
+P = dict(strings.PLURALS)
+TARGET = Path(__file__).resolve().parents[2] / "windows" / "src" / "lib" / "strings.ts"
+
+# Тексты про телефон — на компьютере говорят о компьютере.
+OVERRIDES = {
+ "about_offline": ("Tasks live on this computer and work without internet. The server keeps them on all your devices.", "Задачи хранятся на компьютере и работают без интернета. Сервер нужен, чтобы они были на всех ваших устройствах."),
+ "account_intro": ("Connect your forgetmenot server to have your tasks on all your devices. Either way, tasks stay on this computer and ring without internet.", "Подключите свой сервер forgetmenot, чтобы задачи были на всех ваших устройствах. Задачи в любом случае остаются на компьютере и звонят без интернета."),
+ "account_device_hint": ("This is how the computer will appear in the list of devices.", "Так компьютер будет подписан в списке устройств."),
+ "account_password_hint": ("The password is not stored on the computer. The computer gets its own access key, kept in Windows Credential Manager; it can be revoked from another device.", "Пароль на компьютере не хранится. Компьютер получает свой ключ доступа — он лежит в диспетчере учётных данных Windows, его можно отозвать с другого устройства."),
+ "account_needs_login": ("The server no longer accepts this computer: the sign-in expired or the computer was disconnected from another device. Sign in again — nothing on the computer is lost.", "Сервер больше не принимает этот компьютер: вход истёк или компьютер отключили с другого устройства. Войдите заново — на компьютере ничего не потеряно."),
+ "account_this_device": ("This computer: %1$s", "Этот компьютер: %1$s"),
+ "account_sign_out": ("Sign out on this computer", "Выйти на этом компьютере"),
+ "device_current": ("this computer", "этот компьютер"),
+ "conflict_this_phone": ("This computer · %1$s", "Этот компьютер · %1$s"),
+ "sign_out_text": ("Tasks stay on the computer and keep ringing. Syncing stops until you sign in again.", "Задачи останутся на компьютере и будут звонить. Синхронизация остановится, пока вы снова не войдёте."),
+ "sync_not_connected_text": ("Tasks are only on this computer.", "Задачи только на этом компьютере."),
+ "item_missing": ("This entry no longer exists.", "Этой записи больше нет."),
+}
+DESKTOP = {
+ "quick_placeholder": ("What needs doing? Enter to add", "Что сделать? Enter — записать"),
+ "quick_more": ("More…", "Подробнее…"),
+ "quick_added": ("Added: %1$s", "Записано: %1$s"),
+ "pin": ("Pin the panel", "Закрепить панель"),
+ "unpin": ("Unpin the panel", "Открепить панель"),
+ "hide_panel": ("Hide", "Спрятать"),
+ "quit_app": ("Quit forgetmenot", "Выйти из forgetmenot"),
+ "postpone_day_hint": ("Postpone a day", "На день позже"),
+ "settings_panel": ("Panel", "Панель"),
+ "hotkey": ("Hotkey", "Горячая клавиша"),
+ "hotkey_hint": ("Opens the panel with a new-entry field from any program.", "Открывает панель с полем новой записи из любой программы."),
+ "hotkey_record": ("Press a combination…", "Нажмите сочетание…"),
+ "hotkey_change": ("Change", "Изменить"),
+ "hotkey_none": ("none", "нет"),
+ "hotkey_clear": ("Remove", "Убрать"),
+ "hotkey_taken": ("This combination is taken by another program or cannot be used.", "Это сочетание занято другой программой или не подходит."),
+ "hotkey_need_modifier": ("Use Ctrl, Alt or Win together with a key.", "Нужна клавиша вместе с Ctrl, Alt или Win."),
+ "hot_edge": ("Slide out when the mouse touches the right edge", "Выезжать, если подвести мышь к правому краю"),
+ "hot_edge_hint": ("The mouse has to rest at the edge for a moment. The panel does not slide out near screen corners, while a mouse button is held, or over full-screen programs.", "Мышь должна на мгновение задержаться у края. У углов экрана, с зажатой кнопкой мыши и поверх полноэкранных программ панель не выезжает."),
+ "reminder_corner": ("Reminder window", "Окно напоминания"),
+ "corner_bottom-right": ("bottom right", "справа внизу"),
+ "corner_top-right": ("top right", "справа вверху"),
+ "corner_bottom-left": ("bottom left", "слева внизу"),
+ "corner_top-left": ("top left", "слева вверху"),
+ "autostart": ("Start with Windows", "Запускать вместе с Windows"),
+ "autostart_hint": ("At sign-in forgetmenot starts in the tray, so reminders ring even if you never open it.", "При входе в Windows forgetmenot запускается в трее — напоминания звонят, даже если его не открывать."),
+ "sound_windows": ("Standard Windows alarm", "Стандартный будильник Windows"),
+ "sound_file": ("Choose a file…", "Выбрать файл…"),
+ "sound_file_named": ("File: %1$s", "Файл: %1$s"),
+ "sound_silent": ("Window only, no sound", "Только окно, без звука"),
+ "sound_hint": ("Sound plays through the computer's speakers. If sound is muted in Windows, only the window remains.", "Звук идёт через колонки компьютера. Если звук в Windows выключен, останется только окно."),
+ "ring_dismiss": ("Close", "Закрыть"),
+ "ring_silent": ("Quiet hours — no sound", "Тихие часы — без звука"),
+ "pick_date": ("Date and time", "Дата и время"),
+ "apply": ("Apply", "Применить"),
+ "open_settings_short": ("Settings", "Настройки"),
+ "about_data_pc": ("Data is stored in the forgetmenot folder in AppData; the device key is in Windows Credential Manager.", "Данные лежат в папке forgetmenot в AppData, ключ устройства — в диспетчере учётных данных Windows."),
+ "save_failed": ("Could not save: %1$s", "Не сохранилось: %1$s"),
+ "keyboard_hint": ("Esc — back · Ctrl+Enter — save", "Esc — назад · Ctrl+Enter — сохранить"),
+ "about_version_pc": ("Version %1$s", "Версия %1$s"),
+ "month_previous": ("Previous month", "Предыдущий месяц"),
+ "month_next": ("Next month", "Следующий месяц"),
+ "pick_time": ("Time", "Время"),
+ "time_hint": ("24-hour format, Moscow time. ↑ ↓ change it by 15 minutes.", "24 часа, по Москве. Стрелки ↑ ↓ меняют на 15 минут."),
+ "main_window": ("Main window", "Главное окно"),
+ "drop_here": ("Drop files to attach them to the task", "Отпустите — файлы прикрепятся к задаче"),
+ "drop_no_item": ("Open a task to attach files to it.", "Откройте задачу, чтобы прикрепить к ней файлы."),
+ "attached_n": ("Attached: %1$d", "Прикреплено: %1$d"),
+ "attachment_revealed": ("Programs do not start from tasks — the file is shown in its folder.", "Программы из задач не запускаются — файл показан в папке."),
+ "select_item": ("Choose a task in the list", "Выберите задачу в списке"),
+ "storage_section": ("Storage", "Хранилище"),
+ "new_entry": ("New entry", "Новая запись"),
+ "close": ("Close", "Закрыть"),
+ "nav_all": ("All entries", "Все записи"),
+ "discard_title": ("Discard changes?", "Не сохранять изменения?"),
+ "discard_text": ("The entry you are editing has unsaved changes.", "В записи, которую вы правите, есть несохранённые изменения."),
+ "discard_confirm": ("Discard", "Не сохранять"),
+ "main_hint": ("Ctrl+N — new entry · Ctrl+F — search · Esc — close the card", "Ctrl+N — новая запись · Ctrl+F — поиск · Esc — закрыть карточку"),
+}
+S.update(OVERRIDES)
+for k, v in DESKTOP.items():
+    assert k not in S, k
+    S[k] = v
+
+def conv(text):
+    text = re.sub(r"%(\d)\$[sd]", lambda m: "{" + str(int(m.group(1)) - 1) + "}", text)
+    return text.replace("%d", "{0}")
+
+keys = sorted(S)
+out = ["// Строки экрана. Общие с телефоном взяты из android/app/src/main/res/values*/strings.xml;",
+       "// тексты про «телефон» заменены на «компьютер», добавлены строки компьютера.",
+       "// Подстановки: {0}, {1}…", ""]
+for lang_index, lang in ((1, "ru"), (0, "en")):
+    out.append(f"export const {lang} = {{")
+    for k in keys:
+        out.append(f"  {json.dumps(k, ensure_ascii=False)}: {json.dumps(conv(S[k][lang_index]), ensure_ascii=False)},")
+    out.append("} as const;")
+    out.append("")
+    out.append(f"export const {lang}Plurals = {{")
+    for k in sorted(P):
+        forms = {q: conv(t) for q, t in P[k][lang_index].items()}
+        out.append(f"  {json.dumps(k)}: {json.dumps(forms, ensure_ascii=False)},")
+    out.append("} as const;")
+    out.append("")
+out.append("export type StringKey = keyof typeof ru;")
+out.append("export type PluralKey = keyof typeof ruPlurals;")
+text = "\n".join(out) + "\n"
+if "--check" in sys.argv:
+    same = TARGET.read_text(encoding="utf-8") == text
+    print("совпадают" if same else "РАСХОДЯТСЯ — запустите без --check")
+    sys.exit(0 if same else 1)
+TARGET.write_text(text, encoding="utf-8", newline="\n")
+print(len(keys), "strings,", len(P), "plurals")

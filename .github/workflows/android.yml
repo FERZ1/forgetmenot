@@ -9,10 +9,12 @@ on:
     tags: ["android-v*"]
     paths:
       - "android/**"
+      - "tools/strings/**"
       - ".github/workflows/android.yml"
   pull_request:
     paths:
       - "android/**"
+      - "tools/strings/**"
       - ".github/workflows/android.yml"
   workflow_dispatch:
 
@@ -48,6 +50,14 @@ jobs:
 
       - name: Номер сборки
         run: echo "FMN_VERSION_CODE=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
+
+      # Тексты экранов общие с компьютером (tools/strings): strings.xml должны
+      # совпадать с источником — иначе правку забыли перегенерировать.
+      - name: Тексты экранов совпадают с общим источником
+        run: python3 ../tools/strings/android.py --check
+        env:
+          # Вывод по-русски: в Windows без этого Python пишет в кодировке cp1252 и падает.
+          PYTHONUTF8: "1"
 
       - name: Проверки логики
         run: ./gradlew --no-daemon testDebugUnitTest

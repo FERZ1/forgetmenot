@@ -6,7 +6,7 @@ import { defineConfig } from "vitest/config";
 
 const page = (name: string) => fileURLToPath(new URL(name, import.meta.url));
 
-// Две страницы: выдвижная панель и окно напоминания.
+// Три страницы: выдвижная панель, главное окно и окно напоминания.
 export default defineConfig({
   plugins: [react()],
   clearScreen: false,
@@ -19,6 +19,7 @@ export default defineConfig({
     rolldownOptions: {
       input: {
         panel: page("./index.html"),
+        main: page("./main.html"),
         reminder: page("./reminder.html"),
       },
     },

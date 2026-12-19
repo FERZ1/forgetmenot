@@ -18,6 +18,8 @@ import java.time.Instant
 
 /**
  * Запись на телефоне. Время — миллисекунды UTC, как и на сервере (timestamptz).
+ * Категории, теги, чек-лист и вложения — в отдельной базе (data/ContentDatabase.kt):
+ * эта таблица с первого этапа не меняется.
  *
  * [rev] и [dirty] понадобятся синхронизации на этапе 2: ревизия сервера и
  * признак «изменено здесь и ещё не отправлено». Поля заведены сразу, чтобы не
@@ -69,6 +71,9 @@ interface ItemDao {
 
     @Query("SELECT id FROM items WHERE deletedAt IS NOT NULL")
     suspend fun trashIds(): List<String>
+
+    @Query("SELECT id FROM items")
+    suspend fun ids(): List<String>
 
     // ---------------------------------------------------- синхронизация (этап 2)
 

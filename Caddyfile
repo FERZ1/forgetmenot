@@ -11,7 +11,21 @@
 
 {$DOMAIN} {
 	# Потолок размера запроса — первый рубеж, второй стоит в самом приложении.
-	request_body {
+	# Больше — только у загрузки файла вложения (до 25 МБ), и только на её адресе.
+	@upload {
+		method PUT
+		path /api/v1/attachments/*
+	}
+	request_body @upload {
+		max_size 26MiB
+	}
+	@other {
+		not {
+			method PUT
+			path /api/v1/attachments/*
+		}
+	}
+	request_body @other {
 		max_size 2MB
 	}
 

@@ -14,8 +14,14 @@ import com.programulsky.forgetmenot.AppContainer
 import com.programulsky.forgetmenot.alarm.ReminderEngine
 import com.programulsky.forgetmenot.container
 import com.programulsky.forgetmenot.data.AccountState
+import com.programulsky.forgetmenot.data.CategoryEntity
+import com.programulsky.forgetmenot.data.ContentParts
+import com.programulsky.forgetmenot.data.FileEntity
 import com.programulsky.forgetmenot.data.ItemEntity
 import com.programulsky.forgetmenot.data.ItemsListener
+import com.programulsky.forgetmenot.data.toDomain
+import com.programulsky.forgetmenot.data.toEntity
+import com.programulsky.forgetmenot.domain.Category
 import com.programulsky.forgetmenot.domain.Item
 import com.programulsky.forgetmenot.domain.QuietHours
 import kotlinx.coroutines.CancellationException
@@ -31,7 +37,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.IOException
 import java.time.Instant
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /** Что показывает индикатор связи. */
@@ -52,6 +61,11 @@ sealed interface SyncStatus {
 
     data class Failed(val message: String) : SyncStatus
 }
+
+/** Почему файл вложения не открылся. */
+enum class FetchProblem { NOT_UPLOADED, OFFLINE, NOT_SIGNED_IN, DAMAGED, UNKNOWN }
+
+class FetchException(val problem: FetchProblem, cause: Throwable? = null) : Exception(problem.name, cause)
 
 /**
  * Синхронизация с сервером.
@@ -192,6 +206,9 @@ class SyncEngine(private val app: Context, private val c: AppContainer) : ItemsL
         dao.clearConflicts()
         dao.clearDeletions()
         dao.clearAcks()
+        c.account.categoriesTag = null
+        c.contentDao.markAllCategoriesForUpload()
+        c.contentDao.clearCategoryDeletions()
         c.repository.markAllForUpload()
     }
 
@@ -304,6 +321,7 @@ class SyncEngine(private val app: Context, private val c: AppContainer) : ItemsL
     private suspend fun exchange(account: AccountState) {
         val dao = c.syncDao
         val repo = c.repository
+        prepareContent()
         var rounds = 0
         while (rounds < MAX_ROUNDS) {
             rounds++
@@ -348,6 +366,13 @@ class SyncEngine(private val app: Context, private val c: AppContainer) : ItemsL
                 )
             }
 
+            // Категории — отдельным списком: новая запись может ссылаться на только что заведённую.
+            val sentCategories = c.contentDao.categories().filter { it.dirty }
+            val categoryChanges = JSONArray()
+            for (row in sentCategories) categoryChanges.put(Protocol.categoryJson(row.toDomain()))
+            val categoryDeletions = JSONArray()
+            for (d in c.contentDao.categoryDeletions()) categoryDeletions.put(d.id)
+
             val request = JSONObject()
                 .put("instance_id", c.account.instanceId ?: JSONObject.NULL)
                 .put("cursor", c.account.cursor ?: JSONObject.NULL)
@@ -355,6 +380,9 @@ class SyncEngine(private val app: Context, private val c: AppContainer) : ItemsL
                 .put("deletions", deletionsJson)
                 .put("acks", acksJson)
                 .put("limit", PULL_LIMIT)
+                .put("categories_tag", c.account.categoriesTag ?: JSONObject.NULL)
+                .put("category_changes", categoryChanges)
+                .put("category_deletions", categoryDeletions)
             val sendSettings = c.account.settingsDirty
             val sentQuiet = c.settings.current.quiet
             if (sendSettings) {
@@ -377,6 +405,9 @@ class SyncEngine(private val app: Context, private val c: AppContainer) : ItemsL
                 // бы более свежие правки остальных.
                 c.account.instanceId = reply.instanceId
                 c.account.cursor = null
+                c.account.categoriesTag = null
+                c.contentDao.markAllCategoriesForUpload()
+                c.contentDao.clearCategoryDeletions()
                 repo.markAllForUpload()
                 dao.clearBases()
                 dao.clearConflicts()
@@ -385,6 +416,12 @@ class SyncEngine(private val app: Context, private val c: AppContainer) : ItemsL
             if (c.account.instanceId == null) c.account.instanceId = reply.instanceId
 
             var again = false
+            val sentById = sentCategories.associateBy { it.id }
+            for (result in reply.categoryResults) {
+                if (applyCategoryResult(result, sentById[result.id])) again = true
+            }
+            reply.categories?.let { applyCategories(it) }
+            if (reply.categoriesTag.isNotEmpty()) c.account.categoriesTag = reply.categoriesTag
             for (result in reply.results) {
                 if (applyResult(result, sent[result.id])) again = true
             }
@@ -398,10 +435,173 @@ class SyncEngine(private val app: Context, private val c: AppContainer) : ItemsL
             for (id in reply.deleted) applyDeleted(id)
             c.account.cursor = reply.cursor
             reply.quiet?.let { applyQuiet(it) }
+            // Полная перекачка ради содержимого дошла до конца.
+            if (c.account.contentRefresh && !reply.more) {
+                c.account.contentRefresh = false
+                c.account.contentReady = true
+            }
+            uploadPending(account)
 
             val moreToSend = candidates.size > sent.size || deletions.size >= MAX_DELETIONS || acks.size >= MAX_ACKS
             if (!reply.more && !moreToSend && !again) break
         }
+    }
+
+    // ------------------------------------------------- переход на этап 4
+
+    private fun contentOf(server: ServerItem) = ContentParts(server.categoryIds, server.tags, server.checklist, server.attachments)
+
+    /**
+     * Прежняя версия приложения не хранила категории, теги, чек-листы и вложения,
+     * но базы (версии сервера) с ними у неё есть. Если отправить правку записи
+     * без них, сервер решит, что их здесь убрали, — поэтому до первой отправки
+     * содержимое берётся из баз (один раз), а затем все записи перекачиваются
+     * с сервера, чтобы содержимое появилось и у тех, чья база его не несёт.
+     */
+    private suspend fun prepareContent() {
+        if (!c.account.contentFromBases) {
+            for (base in c.syncDao.bases()) {
+                val json = runCatching { JSONObject(base.json) }.getOrNull() ?: continue
+                val parts = Protocol.contentOf(json)
+                if (!parts.isEmpty) c.repository.mergeContentFromServer(base.id, parts)
+            }
+            c.account.contentFromBases = true
+        }
+        if (!c.account.contentReady && !c.account.contentRefresh) {
+            c.account.cursor = null
+            c.account.contentRefresh = true
+        }
+    }
+
+    // ------------------------------------------------------------- категории
+
+    /** Ответ сервера на правку категории. true — нужен ещё один круг обмена. */
+    private suspend fun applyCategoryResult(result: CategoryResultEntry, sent: CategoryEntity?): Boolean {
+        val content = c.contentDao
+        when (result.result) {
+            "ok" -> if (sent != null) content.markCategorySynced(sent.id, sent.name, sent.color, sent.position)
+            "duplicate" -> {
+                // Такую же категорию раньше завели на другом устройстве — переходим на неё.
+                val existing = result.category ?: return false
+                c.repository.replaceCategoryInItems(result.id, existing.id)
+                content.deleteCategory(result.id)
+                content.putCategory(existing.toEntity(dirty = false, known = true))
+            }
+            "gone" -> content.deleteCategoryDeletion(result.id)
+            "rejected" -> {
+                content.deleteCategoryDeletion(result.id)
+                val server = result.category
+                when {
+                    // Имя занято другой категорией — остаётся версия сервера.
+                    server != null -> content.putCategory(server.toEntity(dirty = false, known = true))
+                    result.detail == ID_TAKEN -> {
+                        // Чужой id (вход под другой учётной записью): категория уходит под новым.
+                        val row = content.category(result.id) ?: return false
+                        val fresh = row.copy(id = UUID.randomUUID().toString(), dirty = true, known = false)
+                        content.putCategory(fresh)
+                        content.deleteCategory(result.id)
+                        for (id in c.repository.replaceCategoryInItems(result.id, fresh.id)) c.repository.touch(id)
+                        return true
+                    }
+                    // Сервер такую правку не примет и в следующий раз — не слать её вечно.
+                    sent != null -> content.markCategorySynced(sent.id, sent.name, sent.color, sent.position)
+                }
+            }
+        }
+        return false
+    }
+
+    /**
+     * Весь список категорий с сервера. Категория, которую сервер уже видел и
+     * которой в списке нет, удалена на другом устройстве.
+     */
+    private suspend fun applyCategories(list: List<Category>) {
+        val content = c.contentDao
+        val server = list.map { it.id }.toSet()
+        for (row in content.categories()) {
+            if (row.id in server || !row.known || row.dirty) continue
+            content.deleteCategory(row.id)
+            c.repository.replaceCategoryInItems(row.id, null)
+        }
+        for (category in list) {
+            val row = content.category(category.id)
+            if (row != null && row.dirty) continue
+            content.putCategory(category.toEntity(dirty = false, known = true))
+        }
+    }
+
+    // -------------------------------------------------------------- вложения
+
+    /** Описание вложения уже на сервере: оно есть в базе — последней версии, которую сервер принял. */
+    private suspend fun knownToServer(itemId: String, attachmentId: String): Boolean {
+        val base = c.syncDao.base(itemId)?.json ?: return false
+        val list = runCatching { JSONObject(base).optJSONArray("attachments") }.getOrNull() ?: return false
+        for (i in 0 until list.length()) {
+            if (list.optJSONObject(i)?.optString("id") == attachmentId) return true
+        }
+        return false
+    }
+
+    /** Загрузить файлы, прикреплённые здесь, — когда их описание уже на сервере. */
+    private suspend fun uploadPending(account: AccountState) {
+        val content = c.contentDao
+        for (pending in content.pendingUploads()) {
+            val item = c.repository.get(pending.itemId)
+            if (item == null) {
+                content.deleteFile(pending.id)
+                continue
+            }
+            if (item.attachments.none { it.id == pending.id }) {
+                c.files.remove(pending.id)
+                content.deleteFile(pending.id)
+                continue
+            }
+            if (!knownToServer(pending.itemId, pending.id)) continue
+            val file = c.repository.localFile(pending.id)
+            if (file == null) {
+                // Файл пропал с телефона — загрузить нечего.
+                content.deleteFile(pending.id)
+                continue
+            }
+            try {
+                c.api.uploadAttachment(account, pending.id, file)
+                content.putFile(pending.copy(state = FileEntity.LOCAL))
+                c.account.setStorageProblem(null)
+            } catch (e: ServerException) {
+                when (e.code) {
+                    // Описание ещё не доехало — в следующий раз.
+                    404 -> continue
+                    // Файл здесь не совпал со своим описанием — повторять бесполезно.
+                    409 -> content.putFile(pending.copy(state = FileEntity.LOCAL))
+                    507 -> {
+                        c.account.setStorageProblem(e.detail ?: "disk")
+                        break
+                    }
+                    else -> throw e
+                }
+            }
+        }
+    }
+
+    /** Файл вложения: копия на телефоне или скачанный с сервера (с проверкой sha256). */
+    suspend fun fetchAttachment(itemId: String, attachmentId: String): File {
+        val item = c.repository.get(itemId) ?: throw FetchException(FetchProblem.UNKNOWN)
+        val attachment = item.attachments.firstOrNull { it.id == attachmentId } ?: throw FetchException(FetchProblem.UNKNOWN)
+        c.repository.localFile(attachmentId)?.let { return it }
+        val account = c.account.current ?: throw FetchException(FetchProblem.NOT_SIGNED_IN)
+        if (c.account.needsLogin) throw FetchException(FetchProblem.NOT_SIGNED_IN)
+        val saved = try {
+            c.api.downloadAttachment(account, attachmentId) { input -> c.files.save(attachmentId, input, attachment.sha256) }
+        } catch (e: AuthException) {
+            throw FetchException(FetchProblem.NOT_SIGNED_IN, e)
+        } catch (e: ServerException) {
+            throw FetchException(if (e.code == 409) FetchProblem.NOT_UPLOADED else FetchProblem.UNKNOWN, e)
+        } catch (e: IOException) {
+            throw FetchException(FetchProblem.OFFLINE, e)
+        }
+        if (!saved) throw FetchException(FetchProblem.DAMAGED)
+        c.repository.markFileLocal(attachmentId, itemId)
+        return c.repository.localFile(attachmentId) ?: throw FetchException(FetchProblem.UNKNOWN)
     }
 
     /** Применить ответ сервера на отправленную правку. true — нужен ещё один круг обмена. */
@@ -462,7 +662,14 @@ class SyncEngine(private val app: Context, private val c: AppContainer) : ItemsL
             dao.putBase(BaseEntity(server.id, server.json))
             return
         }
-        if (raw.rev >= server.rev) return
+        if (raw.rev >= server.rev) {
+            // Перекачка после обновления: ревизия та же, но содержимое этапа 4 телефон раньше не хранил.
+            if (c.account.contentRefresh && !raw.dirty && dao.conflict(server.id) == null) {
+                repo.setContentFromServer(server.id, contentOf(server))
+                dao.putBase(BaseEntity(server.id, server.json))
+            }
+            return
+        }
         val conflict = dao.conflict(server.id)
         if (conflict != null) {
             // Выбор ещё не сделан — показывать будем самую свежую версию сервера.

@@ -2,7 +2,12 @@ package com.programulsky.forgetmenot.ui.screens
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +39,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -41,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,23 +58,33 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.programulsky.forgetmenot.R
 import com.programulsky.forgetmenot.domain.AppTime
+import com.programulsky.forgetmenot.domain.Attachment
 import com.programulsky.forgetmenot.domain.Item
 import com.programulsky.forgetmenot.domain.Lists
 import com.programulsky.forgetmenot.domain.Reminders
 import com.programulsky.forgetmenot.domain.Status
 import com.programulsky.forgetmenot.domain.UrgencyScale
+import com.programulsky.forgetmenot.sync.FetchException
 import com.programulsky.forgetmenot.ui.Format
 import com.programulsky.forgetmenot.ui.MainViewModel
 import com.programulsky.forgetmenot.ui.Navigator
+import com.programulsky.forgetmenot.ui.components.AttachmentsBlock
+import com.programulsky.forgetmenot.ui.components.ChecklistBlock
 import com.programulsky.forgetmenot.ui.components.ConflictBlock
+import com.programulsky.forgetmenot.ui.components.ContentPills
+import com.programulsky.forgetmenot.ui.components.MarkdownText
 import com.programulsky.forgetmenot.ui.components.PriorityLabel
 import com.programulsky.forgetmenot.ui.components.ProgressLine
+import com.programulsky.forgetmenot.ui.components.attachProblemText
+import com.programulsky.forgetmenot.ui.components.fetchProblemText
 import com.programulsky.forgetmenot.ui.theme.LocalPalette
+import kotlinx.coroutines.launch
+import java.io.IOException
 import java.time.Instant
 import java.time.LocalDateTime
 import kotlin.math.roundToInt
 
-/** Карточка задачи: срок с полосой пройденного времени, текст, напоминания, действия. */
+/** Карточка задачи: срок с полосой пройденного времени, текст, чек-лист, вложения, напоминания, действия. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ItemScreen(vm: MainViewModel, id: String, nav: Navigator) {
@@ -74,6 +92,7 @@ fun ItemScreen(vm: MainViewModel, id: String, nav: Navigator) {
     val now by vm.now.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val conflicts by vm.conflicts.collectAsStateWithLifecycle()
+    val files by vm.files.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val p = LocalPalette.current
     val item = items?.firstOrNull { it.id == id }
@@ -81,6 +100,66 @@ fun ItemScreen(vm: MainViewModel, id: String, nav: Navigator) {
     var menu by remember { mutableStateOf(false) }
     var postponeMenu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf<Attachment?>(null) }
+
+    // Файлы выбираются системным окном: приложение видит только то, что человек выбрал сам.
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            vm.attach(id, uris) { _, problem ->
+                if (problem != null) scope.launch { snackbar.showSnackbar(attachProblemText(context, problem)) }
+            }
+        }
+    }
+    val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { target ->
+        val attachment = saving
+        saving = null
+        if (target != null && attachment != null) {
+            scope.launch {
+                busy = attachment.id
+                try {
+                    vm.saveAttachment(id, attachment, target)
+                } catch (e: FetchException) {
+                    snackbar.showSnackbar(fetchProblemText(context, e.problem))
+                } catch (e: IOException) {
+                    snackbar.showSnackbar(context.getString(R.string.attachment_failed, e.message.orEmpty()))
+                } finally {
+                    busy = null
+                }
+            }
+        }
+    }
+
+    val openAttachment: (Attachment) -> Unit = { attachment ->
+        scope.launch {
+            busy = attachment.id
+            try {
+                val file = vm.openableCopy(id, attachment)
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                val intent = Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, attachment.mime)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                try {
+                    context.startActivity(intent)
+                } catch (e: ActivityNotFoundException) {
+                    // Для такого типа нет приложения — пусть система предложит любое.
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW).setDataAndType(uri, "*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                    )
+                }
+            } catch (e: FetchException) {
+                snackbar.showSnackbar(fetchProblemText(context, e.problem))
+            } catch (e: ActivityNotFoundException) {
+                snackbar.showSnackbar(context.getString(R.string.attachment_failed, attachment.name))
+            } catch (e: IllegalArgumentException) {
+                snackbar.showSnackbar(context.getString(R.string.attachment_failed, attachment.name))
+            } finally {
+                busy = null
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -125,6 +204,7 @@ fun ItemScreen(vm: MainViewModel, id: String, nav: Navigator) {
                 },
             )
         },
+        snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         if (item == null) {
             Box(Modifier.padding(padding).fillMaxSize()) {
@@ -182,9 +262,31 @@ fun ItemScreen(vm: MainViewModel, id: String, nav: Navigator) {
                 if (item.body.isNotBlank()) {
                     Spacer(Modifier.height(16.dp))
                     SelectionContainer {
-                        Text(item.body, style = MaterialTheme.typography.bodyLarge, color = p.ink)
+                        MarkdownText(item.body)
                     }
                 }
+
+                ChecklistBlock(
+                    item = item,
+                    onAdd = { text -> vm.checkAdd(item.id, text) },
+                    onToggle = { entry -> vm.checkToggle(item.id, entry.id, !entry.done) },
+                    onEdit = { entry, text -> vm.checkEdit(item.id, entry.id, text) },
+                    onRemove = { entry -> vm.checkRemove(item.id, entry.id) },
+                    onMove = { entry, index -> vm.checkMove(item.id, entry.id, index) },
+                )
+                ContentPills(item)
+                AttachmentsBlock(
+                    item = item,
+                    files = files,
+                    busy = busy,
+                    onAdd = { picker.launch(arrayOf("*/*")) },
+                    onOpen = openAttachment,
+                    onSave = { attachment ->
+                        saving = attachment
+                        saver.launch(attachment.name)
+                    },
+                    onRemove = { attachment -> vm.detach(item.id, attachment.id) },
+                )
 
                 if (deadline != null && item.reminders.isNotEmpty()) {
                     Spacer(Modifier.height(20.dp))

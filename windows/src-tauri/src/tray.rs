@@ -8,20 +8,21 @@ use crate::panel::{self, Intent};
 
 pub const ID: &str = "main";
 
-fn labels(lang: &str) -> [&'static str; 4] {
+fn labels(lang: &str) -> [&'static str; 5] {
     if lang == "en" {
-        ["Open", "New entry", "Settings", "Quit"]
+        ["Open panel", "Main window", "New entry", "Settings", "Quit"]
     } else {
-        ["Открыть", "Новая запись", "Настройки", "Выход"]
+        ["Открыть панель", "Главное окно", "Новая запись", "Настройки", "Выход"]
     }
 }
 
 fn menu(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
-    let [open, new, settings, quit] = labels(lang);
+    let [open, main, new, settings, quit] = labels(lang);
     Menu::with_items(
         app,
         &[
             &MenuItem::with_id(app, "open", open, true, None::<&str>)?,
+            &MenuItem::with_id(app, "main", main, true, None::<&str>)?,
             &MenuItem::with_id(app, "new", new, true, None::<&str>)?,
             &MenuItem::with_id(app, "settings", settings, true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
@@ -39,6 +40,7 @@ pub fn create(app: &AppHandle, lang: &str) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => panel::show(app, Intent::None, false),
+            "main" => crate::main_window::open(app, None),
             "new" => panel::show(app, Intent::QuickAdd, false),
             "settings" => panel::show(app, Intent::Settings, false),
             "quit" => app.exit(0),

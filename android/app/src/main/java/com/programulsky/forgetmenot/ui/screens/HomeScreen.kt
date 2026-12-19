@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -71,6 +72,7 @@ fun HomeScreen(vm: MainViewModel, nav: Navigator) {
     val syncStatus by vm.syncStatus.collectAsStateWithLifecycle()
     val unsent by vm.unsent.collectAsStateWithLifecycle()
     val conflicts by vm.conflicts.collectAsStateWithLifecycle()
+    val storageProblem by vm.storageProblem.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val p = LocalPalette.current
     val snackbar = remember { SnackbarHostState() }
@@ -119,10 +121,14 @@ fun HomeScreen(vm: MainViewModel, nav: Navigator) {
                             else -> vm.syncNow()
                         }
                     })
+                    IconButton(onClick = { nav.search() }) {
+                        Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.search))
+                    }
                     IconButton(onClick = { menu = true }) {
                         Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.menu))
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text(stringResource(R.string.categories)) }, onClick = { menu = false; nav.categories() })
                         DropdownMenuItem(text = { Text(stringResource(R.string.nav_notes)) }, onClick = { menu = false; nav.notes() })
                         DropdownMenuItem(text = { Text(stringResource(R.string.nav_archive)) }, onClick = { menu = false; nav.archive() })
                         DropdownMenuItem(text = { Text(stringResource(R.string.nav_trash)) }, onClick = { menu = false; nav.trash() })
@@ -143,6 +149,11 @@ fun HomeScreen(vm: MainViewModel, nav: Navigator) {
                 WarningBanner(stringResource(R.string.banner_permissions), onClick = { nav.settings() })
             }
             ConflictsBanner(conflicts.size) { conflicts.firstOrNull()?.let { nav.open(it.id) } }
+            when (storageProblem) {
+                "quota" -> WarningBanner(stringResource(R.string.storage_quota), onClick = {})
+                "disk" -> WarningBanner(stringResource(R.string.storage_disk), onClick = {})
+                else -> Unit
+            }
             Segmented(
                 options = listOf(
                     stringResource(R.string.tab_today),

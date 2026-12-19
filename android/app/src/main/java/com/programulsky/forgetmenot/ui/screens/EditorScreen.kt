@@ -43,19 +43,32 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.programulsky.forgetmenot.R
+import com.programulsky.forgetmenot.data.CategoryProblem
 import com.programulsky.forgetmenot.data.parseReminders
+import com.programulsky.forgetmenot.domain.ContentRules
 import com.programulsky.forgetmenot.domain.Item
 import com.programulsky.forgetmenot.domain.Priority
 import com.programulsky.forgetmenot.domain.QuickWhen
 import com.programulsky.forgetmenot.domain.Reminders
+import com.programulsky.forgetmenot.domain.Search
 import com.programulsky.forgetmenot.ui.Format
 import com.programulsky.forgetmenot.ui.MainViewModel
 import com.programulsky.forgetmenot.ui.Navigator
+import com.programulsky.forgetmenot.ui.components.CategoryPicker
 import com.programulsky.forgetmenot.ui.components.Chip
+import com.programulsky.forgetmenot.ui.components.TagEditor
+import com.programulsky.forgetmenot.ui.components.TextDialog
 import com.programulsky.forgetmenot.ui.theme.LocalPalette
 import java.time.Instant
 
 private const val NO_DEADLINE = -1L
+
+/** Списки в сохраняемом состоянии экрана — одной строкой (как и напоминания): разделитель не встречается в тексте. */
+private const val SEP = "\u001F"
+
+private fun joined(list: List<String>): String = list.joinToString(SEP)
+
+private fun split(text: String): List<String> = if (text.isEmpty()) emptyList() else text.split(SEP)
 
 /**
  * Создание и правка. Обязательное поле одно — заголовок; остальное
@@ -64,16 +77,16 @@ private const val NO_DEADLINE = -1L
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EditorScreen(vm: MainViewModel, id: String?, nav: Navigator) {
+fun EditorScreen(vm: MainViewModel, id: String?, nav: Navigator, categoryId: String? = null) {
     val items by vm.items.collectAsStateWithLifecycle()
     val list = items
     Box(Modifier.fillMaxSize()) {
         when {
             list == null -> Unit
-            id == null -> EditorForm(vm, null, nav)
+            id == null -> EditorForm(vm, null, nav, categoryId)
             else -> {
                 val existing = list.firstOrNull { it.id == id }
-                if (existing != null) EditorForm(vm, existing, nav)
+                if (existing != null) EditorForm(vm, existing, nav, null)
             }
         }
     }
@@ -81,10 +94,12 @@ fun EditorScreen(vm: MainViewModel, id: String?, nav: Navigator) {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator) {
+private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator, categoryId: String?) {
     val context = LocalContext.current
     val p = LocalPalette.current
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val categories by vm.categories.collectAsStateWithLifecycle()
+    val items by vm.items.collectAsStateWithLifecycle()
     val openedAt = remember { Instant.now() }
 
     var title by rememberSaveable { mutableStateOf(existing?.title.orEmpty()) }
@@ -103,7 +118,16 @@ private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator) {
             (existing?.reminders?.takeIf { it.isNotEmpty() } ?: Reminders.DEFAULT_OFFSETS).joinToString(","),
         )
     }
+    var categoryIds by rememberSaveable {
+        mutableStateOf(joined(existing?.categoryIds ?: listOfNotNull(categoryId)))
+    }
+    var tags by rememberSaveable { mutableStateOf(joined(existing?.tags.orEmpty())) }
+    var newCategory by remember { mutableStateOf(false) }
+    var categoryError by remember { mutableStateOf<String?>(null) }
     var showIntro by remember { mutableStateOf(false) }
+    val chosenCategories = split(categoryIds)
+    val chosenTags = split(tags)
+    val suggestions = remember(items) { Search.knownTags(items.orEmpty()) }
 
     val deadlineAt: Instant? = if (deadline == NO_DEADLINE) null else Instant.ofEpochMilli(deadline)
     val offsets = parseReminders(reminders)
@@ -118,7 +142,7 @@ private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator) {
     fun save() {
         if (!canSave) return
         if (existing == null) {
-            vm.create(title, body, deadlineAt, chosenPriority, offsets) { created ->
+            vm.create(title, body, deadlineAt, chosenPriority, offsets, chosenCategories, chosenTags) { created ->
                 // При первой задаче со сроком объясняем, что разрешить, чтобы звонок точно прозвучал.
                 if (created.deadlineAt != null && !settings.permissionsIntroShown) {
                     vm.updateSettings { it.copy(permissionsIntroShown = true) }
@@ -135,6 +159,8 @@ private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator) {
                     deadlineAt = deadlineAt,
                     priority = chosenPriority,
                     reminders = if (deadlineAt == null) emptyList() else Reminders.clean(offsets),
+                    categoryIds = chosenCategories,
+                    tags = chosenTags,
                     // Новый срок — новый отсчёт: прежний повтор звонка больше не к месту.
                     snoozeAt = if (deadlineAt == existing.deadlineAt) existing.snoozeAt else null,
                     updatedAt = Instant.now(),
@@ -211,6 +237,24 @@ private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator) {
                 )
             }
 
+            EditorSection(stringResource(R.string.editor_categories))
+            CategoryPicker(
+                categories = categories,
+                selected = chosenCategories,
+                onToggle = { cid ->
+                    val next = if (cid in chosenCategories) chosenCategories - cid else chosenCategories + cid
+                    categoryIds = joined(next.take(ContentRules.MAX_ITEM_CATEGORIES))
+                },
+                onNew = {
+                    categoryError = null
+                    newCategory = true
+                },
+            )
+            categoryError?.let {
+                Spacer(Modifier.height(6.dp))
+                Text(it, style = MaterialTheme.typography.bodySmall, color = p.burning)
+            }
+
             EditorSection(stringResource(R.string.field_priority))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (option in Priority.entries) {
@@ -269,8 +313,34 @@ private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator) {
                 minLines = 4,
                 modifier = Modifier.fillMaxWidth(),
             )
+            Spacer(Modifier.height(6.dp))
+            Text(stringResource(R.string.markdown_hint), style = MaterialTheme.typography.bodySmall, color = p.ink2)
+
+            EditorSection(stringResource(R.string.tags))
+            TagEditor(chosenTags, suggestions) { next -> tags = joined(next) }
             Spacer(Modifier.height(40.dp))
         }
+    }
+
+    if (newCategory) {
+        TextDialog(
+            title = stringResource(R.string.category_new),
+            initial = "",
+            label = stringResource(R.string.category_name),
+            confirm = stringResource(R.string.action_create),
+            maxLength = ContentRules.MAX_CATEGORY_NAME,
+            onDismiss = { newCategory = false },
+            onConfirm = { name ->
+                newCategory = false
+                vm.createCategory(name) { created, problem ->
+                    if (created != null) {
+                        categoryIds = joined(chosenCategories + created.id)
+                    } else if (problem == CategoryProblem.TAKEN) {
+                        categoryError = context.getString(R.string.category_taken)
+                    }
+                }
+            },
+        )
     }
 
     if (showIntro) {

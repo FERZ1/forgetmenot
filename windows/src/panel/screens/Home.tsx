@@ -7,13 +7,17 @@ import { plural, t } from "../../lib/i18n";
 import { dayOf } from "../../lib/time";
 import type { Item } from "../../lib/types";
 import { useApp } from "../App";
-import { ConflictsBanner, ItemRow, Menu, Section, SectionHeader, Segmented, SyncIndicator } from "../components";
-import { IconMore, IconPin } from "../icons";
+import { call } from "../../lib/backend";
+import { ConflictsBanner, ItemRow, Menu, Section, SectionHeader, Segmented, StorageBanner, SyncIndicator } from "../components";
+import { IconMore, IconPin, IconSearch } from "../icons";
 
 type When = "evening" | "morning" | "none";
 
-/** Записать за два движения: горячая клавиша — и печатать. Enter записывает. */
-function QuickAdd() {
+/**
+ * Записать за два движения: горячая клавиша — и печатать. Enter записывает.
+ * В категории главного окна запись сразу попадает в эту категорию.
+ */
+export function QuickAdd({ categoryId }: { categoryId?: string }) {
   const { now, run, snack, push, quickFocus } = useApp();
   const [title, setTitle] = useState("");
   const evening = D.todayEvening(now);
@@ -42,6 +46,7 @@ function QuickAdd() {
       deadlineAt,
       priority: "normal",
       reminders: deadlineAt === null ? [] : D.DEFAULT_OFFSETS,
+      content: categoryId ? { categoryIds: [categoryId], tags: [], checklist: [], attachments: [] } : null,
     });
     if (!created) return;
     setTitle("");
@@ -64,7 +69,7 @@ function QuickAdd() {
             submit();
           } else if (e.key === "Enter") {
             e.preventDefault();
-            push({ name: "edit", title });
+            push({ name: "edit", title, categoryId });
             setTitle("");
           } else if (e.key === "Escape" && title) {
             e.preventDefault();
@@ -88,7 +93,7 @@ function QuickAdd() {
           <button
             className="chip"
             onClick={() => {
-              push({ name: "edit", title });
+              push({ name: "edit", title, categoryId });
               setTitle("");
             }}
           >
@@ -100,7 +105,7 @@ function QuickAdd() {
   );
 }
 
-function TodayList({ items }: { items: Item[] }) {
+export function TodayList({ items }: { items: Item[] }) {
   const { now, push } = useApp();
   const state = D.today(items, now);
   const more = state.notesTotal - state.latestNotes.length;
@@ -134,7 +139,7 @@ function TodayList({ items }: { items: Item[] }) {
   );
 }
 
-function DaysList({ items, days, showNotes }: { items: Item[]; days?: number; showNotes: boolean }) {
+export function DaysList({ items, days, showNotes }: { items: Item[]; days?: number; showNotes: boolean }) {
   const { now } = useApp();
   const state = D.byDays(items, now, days);
   const today = dayOf(now);
@@ -168,6 +173,9 @@ export function Home() {
           <div className="sub">{F.weekdayDate(dayOf(now))}</div>
         </div>
         <SyncIndicator status={snap.sync} unsent={snap.unsent} onClick={onSync} />
+        <button className="icon-btn" title={t("search")} aria-label={t("search")} onClick={() => push({ name: "search" })}>
+          <IconSearch />
+        </button>
         <button
           className={snap.pinned ? "icon-btn on" : "icon-btn"}
           title={t(snap.pinned ? "unpin" : "pin")}
@@ -186,6 +194,9 @@ export function Home() {
         >
           {(close) => (
             <>
+              <button onClick={() => (close(), call("main_open", { item: null }))}>{t("main_window")}</button>
+              <hr />
+              <button onClick={() => (close(), push({ name: "categories" }))}>{t("categories")}</button>
               <button onClick={() => (close(), push({ name: "notes" }))}>{t("nav_notes")}</button>
               <button onClick={() => (close(), push({ name: "archive" }))}>{t("nav_archive")}</button>
               <button onClick={() => (close(), push({ name: "trash" }))}>{t("nav_trash")}</button>
@@ -199,6 +210,7 @@ export function Home() {
       </div>
       <QuickAdd />
       <ConflictsBanner />
+      <StorageBanner />
       <Segmented options={[t("tab_today"), t("tab_week"), t("tab_all")]} selected={tab} onSelect={setTab} />
       <div className="content">
         {tab === 0 && <TodayList items={snap.items} />}

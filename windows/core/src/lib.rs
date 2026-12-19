@@ -5,6 +5,7 @@
 pub mod account;
 pub mod alarms;
 pub mod api;
+pub mod files;
 pub mod model;
 pub mod protocol;
 pub mod reminders;
@@ -14,7 +15,7 @@ pub mod store;
 pub mod sync;
 pub mod time;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tokio::runtime::Handle;
@@ -42,13 +43,25 @@ pub struct Core {
 }
 
 impl Core {
-    pub fn open(path: &Path, tokens: Arc<dyn account::TokenStore>, runtime: Handle) -> store::Result<Core> {
-        Ok(Self::with_store(Arc::new(store::Store::open(path)?), tokens, runtime))
+    /// База и папка файлов вложений.
+    pub fn open(path: &Path, attachments: PathBuf, tokens: Arc<dyn account::TokenStore>, runtime: Handle) -> store::Result<Core> {
+        let core = Self::with_store(Arc::new(store::Store::open(path)?), attachments, tokens, runtime);
+        // Файлы записей, вычищенных из корзины, пока программа не работала.
+        if let Err(e) = core.repo.cleanup_files() {
+            log::warn!("уборка файлов вложений не удалась: {e}");
+        }
+        Ok(core)
     }
 
-    pub fn with_store(store: Arc<store::Store>, tokens: Arc<dyn account::TokenStore>, runtime: Handle) -> Core {
+    pub fn with_store(
+        store: Arc<store::Store>,
+        attachments: PathBuf,
+        tokens: Arc<dyn account::TokenStore>,
+        runtime: Handle,
+    ) -> Core {
         let (events, _) = broadcast::channel(256);
-        let repo = Arc::new(repo::Repo::new(store.clone(), events.clone()));
+        let files = Arc::new(files::Files::new(attachments));
+        let repo = Arc::new(repo::Repo::new(store.clone(), events.clone(), files));
         let settings = Arc::new(settings::SettingsStore::new(store.clone()));
         let account = Arc::new(account::Account::new(store.clone(), tokens));
         let sync = sync::SyncEngine::new(store.clone(), repo.clone(), account.clone(), settings.clone(), runtime, events.clone());

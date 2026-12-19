@@ -15,6 +15,17 @@ Platform = Literal["android", "windows", "other"]
 MAX_TITLE = 500
 MAX_BODY = 100_000
 MAX_TAG = 64
+MAX_TAGS = 20
+MAX_CATEGORY_NAME = 60
+MAX_ITEM_CATEGORIES = 20
+MAX_CHECKLIST = 200
+MAX_CHECKLIST_TEXT = 500
+MAX_ATTACHMENTS = 20
+MAX_FILENAME = 255
+MAX_MIME = 127
+# Потолок одного вложения. Тот же порог стоит в настройках сервера
+# (MAX_ATTACHMENT_BYTES) и в Caddy — для запроса с самим файлом.
+MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
 
 
 class LoginRequest(BaseModel):
@@ -100,16 +111,7 @@ class ItemIn(BaseModel):
     @field_validator("tags")
     @classmethod
     def clean_tags(cls, value: list[str]) -> list[str]:
-        cleaned: list[str] = []
-        for tag in value:
-            tag = tag.strip()
-            if not tag:
-                continue
-            if len(tag) > MAX_TAG:
-                raise ValueError(f"тег длиннее {MAX_TAG} символов")
-            if tag not in cleaned:
-                cleaned.append(tag)
-        return cleaned
+        return _clean_tags(value)
 
 
 class ItemPatch(BaseModel):
@@ -159,6 +161,83 @@ MAX_DELETIONS = 500
 MAX_ACKS = 500
 
 
+def _clean_tags(value: list[str]) -> list[str]:
+    """Теги без пробелов по краям и без повторов: «ПК» и «пк» — один тег."""
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for tag in value:
+        tag = " ".join(tag.split())
+        if not tag:
+            continue
+        if len(tag) > MAX_TAG:
+            raise ValueError(f"тег длиннее {MAX_TAG} символов")
+        if tag.casefold() not in seen:
+            seen.add(tag.casefold())
+            cleaned.append(tag)
+    if len(cleaned) > MAX_TAGS:
+        raise ValueError(f"больше {MAX_TAGS} тегов на одной записи")
+    return cleaned
+
+
+def _clean_name(value: str) -> str:
+    """Имя без управляющих символов и лишних пробелов."""
+    cleaned = " ".join("".join(ch for ch in value if ch.isprintable() or ch == " ").split())
+    if not cleaned:
+        raise ValueError("пустое имя")
+    return cleaned
+
+
+class ChecklistEntry(BaseModel):
+    """Пункт чек-листа. Порядок — по position, при равенстве — по id."""
+
+    id: UUID
+    text: str = Field(min_length=1, max_length=MAX_CHECKLIST_TEXT)
+    done: bool = False
+    position: int = Field(default=0, ge=0, le=1_000_000)
+
+    @field_validator("text")
+    @classmethod
+    def clean_text(cls, value: str) -> str:
+        return _clean_name(value)
+
+
+class AttachmentMeta(BaseModel):
+    """Описание вложения. Само содержимое передаётся отдельным запросом
+    (PUT /api/v1/attachments/{id}) и проверяется по размеру и sha256."""
+
+    id: UUID
+    name: str = Field(min_length=1, max_length=MAX_FILENAME)
+    mime: str = Field(default="application/octet-stream", max_length=MAX_MIME)
+    size: int = Field(ge=1, le=MAX_ATTACHMENT_BYTES)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    created_at: AwareDatetime
+
+    @field_validator("name")
+    @classmethod
+    def clean_filename(cls, value: str) -> str:
+        # Путь отбрасывается: имя нужно только для показа и для сохранения файла.
+        return _clean_name(value.replace("\\", "/").rsplit("/", 1)[-1])
+
+    @field_validator("mime")
+    @classmethod
+    def clean_mime(cls, value: str) -> str:
+        value = value.strip().lower()
+        if not value or any(ch.isspace() for ch in value) or "/" not in value:
+            return "application/octet-stream"
+        return value
+
+
+class AttachmentOut(BaseModel):
+    id: UUID
+    name: str
+    mime: str
+    size: int
+    sha256: str
+    created_at: datetime
+    # Загружено ли содержимое: до этого файл виден, но скачать его ещё нельзя.
+    uploaded: bool = False
+
+
 def _clean_reminders(value: list[int]) -> list[int]:
     cleaned = sorted({int(v) for v in value if 0 <= int(v) <= 60 * 24 * 30}, reverse=True)
     if len(cleaned) > 10:
@@ -179,11 +258,48 @@ class SyncItemIn(BaseModel):
     created_at: AwareDatetime
     completed_at: Optional[AwareDatetime] = None
     deleted_at: Optional[AwareDatetime] = None
+    # Поля этапа 4. Пусто (None) — устройство о них не знает (старая версия
+    # приложения): сервер оставляет их как есть. В базе (base) None значит
+    # «пусто»: до этапа 4 этих полей не было ни у кого.
+    category_ids: Optional[list[UUID]] = Field(default=None, max_length=MAX_ITEM_CATEGORIES)
+    tags: Optional[list[str]] = Field(default=None, max_length=MAX_TAGS * 2)
+    checklist: Optional[list[ChecklistEntry]] = Field(default=None, max_length=MAX_CHECKLIST)
+    attachments: Optional[list[AttachmentMeta]] = Field(default=None, max_length=MAX_ATTACHMENTS)
 
     @field_validator("reminders")
     @classmethod
     def clean_reminders(cls, value: list[int]) -> list[int]:
         return _clean_reminders(value)
+
+    @field_validator("tags")
+    @classmethod
+    def clean_tags(cls, value: Optional[list[str]]) -> Optional[list[str]]:
+        return None if value is None else _clean_tags(value)
+
+    @field_validator("category_ids")
+    @classmethod
+    def unique_categories(cls, value: Optional[list[UUID]]) -> Optional[list[UUID]]:
+        return None if value is None else list(dict.fromkeys(value))
+
+    @field_validator("checklist")
+    @classmethod
+    def unique_checklist(cls, value: Optional[list[ChecklistEntry]]) -> Optional[list[ChecklistEntry]]:
+        if value is None:
+            return None
+        ids = [entry.id for entry in value]
+        if len(ids) != len(set(ids)):
+            raise ValueError("повторяется id пункта чек-листа")
+        return value
+
+    @field_validator("attachments")
+    @classmethod
+    def unique_attachments(cls, value: Optional[list[AttachmentMeta]]) -> Optional[list[AttachmentMeta]]:
+        if value is None:
+            return None
+        ids = [entry.id for entry in value]
+        if len(ids) != len(set(ids)):
+            raise ValueError("повторяется id вложения")
+        return value
 
 
 class SyncChange(BaseModel):
@@ -230,6 +346,51 @@ class AckBatch(BaseModel):
     acks: list[AckIn] = Field(default_factory=list, max_length=MAX_ACKS)
 
 
+class SyncCategoryIn(BaseModel):
+    """Категория так, как её видит устройство. Правки категорий не спорят:
+    последняя доехавшая до сервера побеждает — их немного, и правит их один человек."""
+
+    id: UUID
+    name: str = Field(min_length=1, max_length=MAX_CATEGORY_NAME)
+    color: str = Field(default="#2F5FC4", pattern=r"^#[0-9A-Fa-f]{6}$")
+    position: int = Field(default=0, ge=0, le=10_000)
+
+    @field_validator("name")
+    @classmethod
+    def clean_category_name(cls, value: str) -> str:
+        return _clean_name(value)
+
+    @field_validator("color")
+    @classmethod
+    def upper_color(cls, value: str) -> str:
+        return value.upper()
+
+
+class SyncCategoryOut(BaseModel):
+    id: UUID
+    name: str
+    color: str
+    position: int
+
+
+CategoryOutcome = Literal["ok", "duplicate", "gone", "rejected"]
+
+
+class CategoryResult(BaseModel):
+    """Что стало с правкой категории.
+
+    ok — принята; duplicate — категория с таким именем уже есть под другим id
+    (category — она): устройство переводит свои записи на неё, а свою убирает;
+    gone — удаление выполнено (или категории уже не было); rejected — правка
+    некорректна (detail — почему).
+    """
+
+    id: UUID
+    result: CategoryOutcome
+    category: Optional[SyncCategoryOut] = None
+    detail: Optional[str] = None
+
+
 class QuietIn(BaseModel):
     """Тихие часы, изменённые на устройстве: они общие для всех устройств."""
 
@@ -248,6 +409,12 @@ class SyncRequest(BaseModel):
     deletions: list[SyncDeletion] = Field(default_factory=list, max_length=MAX_DELETIONS)
     acks: list[AckIn] = Field(default_factory=list, max_length=MAX_ACKS)
     limit: int = Field(default=200, ge=1, le=500)
+    # Категории: версия списка, которую устройство уже видело (пусто — не видело
+    # ни одной), и его правки. Правки категорий применяются раньше правок
+    # записей: новая запись может ссылаться на только что созданную категорию.
+    categories_tag: Optional[str] = Field(default=None, max_length=40)
+    category_changes: list[SyncCategoryIn] = Field(default_factory=list, max_length=100)
+    category_deletions: list[UUID] = Field(default_factory=list, max_length=100)
 
 
 class SyncItemOut(BaseModel):
@@ -265,6 +432,10 @@ class SyncItemOut(BaseModel):
     rev: int
     # Имя устройства, которое меняло запись последним, — для выбора версии в конфликте.
     updated_by: Optional[str] = None
+    category_ids: list[UUID] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    checklist: list[ChecklistEntry] = Field(default_factory=list)
+    attachments: list[AttachmentOut] = Field(default_factory=list)
 
 
 SyncOutcome = Literal["ok", "merged", "conflict", "gone", "rejected"]
@@ -307,6 +478,11 @@ class SyncResponse(BaseModel):
     cursor: str
     more: bool = False
     settings: SyncSettings
+    category_results: list[CategoryResult] = Field(default_factory=list)
+    # Весь список категорий — только когда он поменялся с categories_tag
+    # устройства; иначе пусто. Категория, которой нет в присланном списке, удалена.
+    categories: Optional[list[SyncCategoryOut]] = None
+    categories_tag: str = ""
 
 
 class AckOut(BaseModel):

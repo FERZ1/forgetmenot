@@ -3,7 +3,7 @@
 
 import { postponeByDay } from "./domain";
 import { DAY, HOUR, MINUTE, atLocal, dayOf } from "./time";
-import type { Item, Ring, Settings, Snapshot } from "./types";
+import type { Category, ChecklistEntry, Item, Ring, Settings, Snapshot } from "./types";
 
 type Handler = (payload: unknown) => void;
 const handlers = new Map<string, Set<Handler>>();
@@ -30,8 +30,26 @@ function item(title: string, partial: Partial<Item> = {}): Item {
     completedAt: null,
     deletedAt: null,
     snoozeAt: null,
+    categoryIds: [],
+    tags: [],
+    checklist: [],
+    attachments: [],
     ...partial,
   };
+}
+
+const categories: Category[] =
+  scenario === "empty"
+    ? []
+    : [
+        { id: "cat-work", name: "Основная работа", color: "#2F5FC4", position: 0 },
+        { id: "cat-shop", name: "Магазин", color: "#D9A422", position: 1 },
+        { id: "cat-vpn", name: "ВПН", color: "#2A8A5F", position: 2 },
+        { id: "cat-home", name: "Личное", color: "#8FB4E8", position: 3 },
+      ];
+
+function checks(...texts: [string, boolean][]): ChecklistEntry[] {
+  return texts.map(([text, done], position) => ({ id: `chk-${seq}-${position}`, text, done, position }));
 }
 
 function sample(): Item[] {
@@ -43,17 +61,28 @@ function sample(): Item[] {
     ];
   }
   return [
-    item("Позвонить поставщику по видеокартам", { deadlineAt: now - 2 * HOUR - 10 * MINUTE, priority: "high", createdAt: now - 3 * DAY }),
-    item("Ответить клиенту по сборке на 4070", { deadlineAt: now + 40 * MINUTE, createdAt: now - 6 * HOUR, body: "Спросить про бюджет и корпус." }),
-    item("Сдать отчёт по заявкам за неделю", { deadlineAt: now + 3 * HOUR, priority: "critical", createdAt: now - DAY }),
-    item("Обновить прайс в группе", { deadlineAt: atLocal(today, 21, 0) > now ? atLocal(today, 21, 0) : now + 5 * HOUR, status: "active" }),
+    item("Позвонить поставщику по видеокартам", { deadlineAt: now - 2 * HOUR - 10 * MINUTE, priority: "high", createdAt: now - 3 * DAY, categoryIds: ["cat-shop"] }),
+    item("Ответить клиенту по сборке на 4070", {
+      deadlineAt: now + 40 * MINUTE,
+      createdAt: now - 6 * HOUR,
+      body: "Клиент заберёт после 15:00. Проверить **совместимость памяти** и запас по мощности блока питания.\n\n- уточнить бюджет\n- подобрать корпус\n\nСпецификация: https://example.com/spec",
+      categoryIds: ["cat-shop"],
+      tags: ["ПК", "клиент"],
+      checklist: checks(["Проверить совместимость памяти", true], ["Прогнать тест блока питания", false], ["Упаковать и позвонить клиенту", false]),
+      attachments: [
+        { id: "att-1", name: "Смета Иванов.pdf", mime: "application/pdf", size: 184_320, sha256: "a".repeat(64), createdAt: now - 5 * HOUR, uploaded: true },
+        { id: "att-2", name: "фото корпуса.jpg", mime: "image/jpeg", size: 2_621_440, sha256: "b".repeat(64), createdAt: now - 4 * HOUR, uploaded: false },
+      ],
+    }),
+    item("Сдать отчёт по заявкам за неделю", { deadlineAt: now + 3 * HOUR, priority: "critical", createdAt: now - DAY, categoryIds: ["cat-work"], tags: ["заявки"] }),
+    item("Обновить прайс в группе", { deadlineAt: atLocal(today, 21, 0) > now ? atLocal(today, 21, 0) : now + 5 * HOUR, status: "active", categoryIds: ["cat-shop", "cat-work"] }),
     item("Забрать комплектующие с почты", { deadlineAt: atLocal(today + 1, 10, 0) }),
     item("Продлить домен programulsky.com", { deadlineAt: atLocal(today + 3, 12, 0), priority: "low" }),
     item("Купить подарок к Новому году", { deadlineAt: atLocal(today + 6, 18, 0) }),
     item("Идеи для конфигуратора: фильтр по сокету", { createdAt: now - 3 * HOUR }),
     item("Пароль от роутера на работе — в менеджере паролей", { createdAt: now - DAY }),
     item("Книги: «Чистая архитектура», «DDD»", { createdAt: now - 3 * DAY }),
-    item("Список для ВПН: проверить ноды", { createdAt: now - 4 * DAY }),
+    item("Список для ВПН: проверить ноды", { createdAt: now - 4 * DAY, categoryIds: ["cat-vpn"], tags: ["remnawave"] }),
     item("Заказать термопасту", { status: "done", completedAt: now - 5 * HOUR, deadlineAt: now - 6 * HOUR }),
     item("Старый черновик", { deletedAt: now - DAY }),
   ];
@@ -101,9 +130,12 @@ function snapshot(): Snapshot {
         ? [{ id: conflictItem.id, server: { item: { ...conflictItem, title: "Ответить клиенту по сборке на 4070 Super", updatedAt: now - 20 * MINUTE }, updatedBy: "Samsung SM-S916B" }, detail: "title" }]
         : [],
     unsent: scenario === "offline" ? 3 : 0,
-    version: "0.3.0",
+    version: "0.4.0",
     pinned,
     autostartActive: settings.autostart,
+    categories: [...categories].sort((a, b) => a.position - b.position),
+    files: { local: ["att-1"], pending: [] },
+    storageProblem: null,
   };
 }
 
@@ -134,12 +166,15 @@ export async function call<T>(cmd: string, args: Record<string, unknown> = {}): 
       case "snapshot":
         return snapshot();
       case "create_item": {
+        const content = (args.content as Partial<Item> | undefined) ?? {};
         const created = item(String(args.title), {
           body: String(args.body ?? ""),
           deadlineAt: (args.deadlineAt as number | null) ?? null,
           priority: (args.priority as Item["priority"]) ?? "normal",
           reminders: (args.reminders as number[]) ?? [],
           createdAt: Date.now(),
+          categoryIds: content.categoryIds ?? [],
+          tags: content.tags ?? [],
         });
         items.push(created);
         changed();
@@ -215,6 +250,78 @@ export async function call<T>(cmd: string, args: Record<string, unknown> = {}): 
         return true;
       case "sync_now":
         return snapshot().sync;
+      case "category_create": {
+        const name = String(args.name).trim();
+        if (!name) throw "empty";
+        if (categories.some((c) => c.name.toLowerCase() === name.toLowerCase())) throw "taken";
+        const created = { id: `cat-${Date.now()}`, name, color: String(args.color), position: categories.length };
+        categories.push(created);
+        changed();
+        return created;
+      }
+      case "category_update": {
+        const next = args.category as Category;
+        const index = categories.findIndex((c) => c.id === next.id);
+        if (index >= 0) categories[index] = next;
+        changed();
+        return null;
+      }
+      case "category_delete": {
+        const index = categories.findIndex((c) => c.id === args.id);
+        if (index >= 0) categories.splice(index, 1);
+        for (const i of items) i.categoryIds = i.categoryIds.filter((c) => c !== args.id);
+        changed();
+        return null;
+      }
+      case "category_reorder": {
+        (args.ids as string[]).forEach((id, position) => {
+          const c = categories.find((x) => x.id === id);
+          if (c) c.position = position;
+        });
+        changed();
+        return null;
+      }
+      case "check_add": {
+        if (!it) return null;
+        const entry = { id: `chk-${Date.now()}`, text: String(args.text), done: false, position: it.checklist.length };
+        it.checklist.push(entry);
+        changed();
+        return entry;
+      }
+      case "check_set": {
+        const e = it?.checklist.find((x) => x.id === args.entryId);
+        if (e) {
+          if (typeof args.text === "string") e.text = args.text;
+          if (typeof args.done === "boolean") e.done = args.done;
+        }
+        changed();
+        return null;
+      }
+      case "check_remove": {
+        if (it) it.checklist = it.checklist.filter((x) => x.id !== args.entryId);
+        changed();
+        return null;
+      }
+      case "check_move": {
+        if (it) {
+          const from = it.checklist.findIndex((x) => x.id === args.entryId);
+          const [entry] = it.checklist.splice(from, 1);
+          it.checklist.splice(Number(args.index), 0, entry);
+          it.checklist.forEach((x, position) => (x.position = position));
+        }
+        changed();
+        return null;
+      }
+      case "attach_remove": {
+        if (it) it.attachments = it.attachments.filter((a) => a.id !== args.attachmentId);
+        changed();
+        return null;
+      }
+      case "attach_open":
+        return "opened";
+      case "attach_pick":
+      case "attach_dropped":
+        return 0;
       case "rings":
         return { rings, language: settings.language };
       case "panel_pin":
@@ -223,6 +330,9 @@ export async function call<T>(cmd: string, args: Record<string, unknown> = {}): 
         return pinned;
       case "hotkey_valid":
         return true;
+      case "main_intent":
+        // Снимки главного окна: ?item=mock-3 — сразу с открытой карточкой.
+        return params.get("item");
       default:
         return null;
     }

@@ -175,6 +175,7 @@ mod tests {
             completed_at: None,
             deleted_at: None,
             snooze_at: None,
+            content: Default::default(),
         }
     }
 

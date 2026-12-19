@@ -17,7 +17,39 @@ export interface Item {
   completedAt: number | null;
   deletedAt: number | null;
   snoozeAt: number | null;
+  categoryIds: string[];
+  tags: string[];
+  checklist: ChecklistEntry[];
+  attachments: Attachment[];
 }
+
+export interface ChecklistEntry {
+  id: string;
+  text: string;
+  done: boolean;
+  position: number;
+}
+
+export interface Attachment {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  sha256: string;
+  createdAt: number;
+  /** Загружено ли содержимое на сервер — со слов сервера. */
+  uploaded: boolean;
+}
+
+export interface Category {
+  id: string;
+  name: string;
+  color: string;
+  position: number;
+}
+
+/** Цвета категорий на выбор — из палитры приложения. */
+export const CATEGORY_COLORS = ["#2F5FC4", "#D9A422", "#2A8A5F", "#8FB4E8", "#C63B33", "#D97A1E", "#7A5BC4", "#4A5869"];
 
 export const isOpen = (i: Item) => i.deletedAt === null && (i.status === "planned" || i.status === "active");
 export const inTrash = (i: Item) => i.deletedAt !== null;
@@ -84,6 +116,9 @@ export interface Snapshot {
   version: string;
   pinned: boolean;
   autostartActive: boolean;
+  categories: Category[];
+  files: { local: string[]; pending: string[] };
+  storageProblem: string | null;
 }
 
 export interface RemoteDevice {

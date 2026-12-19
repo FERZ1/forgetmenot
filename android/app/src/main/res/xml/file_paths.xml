@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Что приложение может отдать другому приложению: только копии вложений,
+     которые человек сам открыл (cache/open/<id>/<имя>). Сами вложения
+     (files/attachments) наружу не отдаются. -->
+<paths>
+    <cache-path name="open" path="open/" />
+</paths>

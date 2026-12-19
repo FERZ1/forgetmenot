@@ -20,18 +20,16 @@ from __future__ import annotations
 import argparse
 import getpass
 import sys
+import time
+from pathlib import Path
+from uuid import UUID
 
 from . import crypto, db, keys
 from .config import settings
 from .security import WeakPassword, check_policy, hash_password
 
-DEFAULT_CATEGORIES = [
-    ("Основная работа", "#2F5FC4"),
-    ("Магазин", "#D9A422"),
-    ("ВПН", "#2A8A5F"),
-    ("Личное", "#8FB4E8"),
-]
-
+# Файл моложе этого не трогается: его, возможно, прямо сейчас загружают.
+SWEEP_GRACE_SECONDS = 3600
 
 def _ask_password() -> str:
     first = getpass.getpass("Пароль: ")
@@ -50,8 +48,6 @@ def _hash_or_exit(password: str) -> str:
 
 
 def create_user(args: argparse.Namespace) -> None:
-    from .api.items import create_category_row  # тянет веб-фреймворк, нужен только здесь
-
     digest = _hash_or_exit(args.password or _ask_password())
 
     with db.connection() as conn:
@@ -70,11 +66,10 @@ def create_user(args: argparse.Namespace) -> None:
             (args.login, digest, args.name or args.login, settings().default_timezone),
         ).fetchone()
 
-        # Ключ данных создаётся сразу, а не при первом входе: стартовые категории
-        # уже нужно зашифровать.
-        dk = keys.data_key(conn, row["id"])
-        for position, (name, color) in enumerate(DEFAULT_CATEGORIES):
-            create_category_row(conn, dk, row["id"], name, color, position)
+        # Ключ данных создаётся сразу, а не при первом входе: так у каждого
+        # пользователя он есть с самого начала. Стартовых категорий нет —
+        # их заводят в приложении (решение владельца, 18.12.2026).
+        keys.data_key(conn, row["id"])
 
     print(f"Готово. Пользователь {args.login} создан, id {row['id']}.")
     print("Войдите с телефона или ПК: адрес сервера, логин и этот пароль.")
@@ -198,8 +193,52 @@ def rotate_master_key(args: argparse.Namespace) -> None:
     print("Теперь замените файл ключа на новый и перезапустите сервер — см. docs/security.md.")
 
 
+def sweep_attachments(conn, root: Path) -> int:
+    """Стереть файлы вложений, у которых больше нет описания в базе.
+
+    Так уходят файлы записей, вычищенных из корзины, и недогруженные куски.
+    Расшифровывать для этого ничего не нужно: файл назван по id вложения.
+    """
+    if not root.is_dir():
+        return 0
+    cutoff = time.time() - SWEEP_GRACE_SECONDS
+    candidates: dict[UUID, Path] = {}
+    removed = 0
+    for user_dir in root.iterdir():
+        if not user_dir.is_dir():
+            continue
+        for path in user_dir.iterdir():
+            try:
+                if path.stat().st_mtime > cutoff:
+                    continue
+            except FileNotFoundError:
+                continue
+            if path.name.endswith(".part"):
+                path.unlink(missing_ok=True)
+                removed += 1
+                continue
+            try:
+                candidates[UUID(path.name)] = path
+            except ValueError:
+                continue
+    if candidates:
+        kept = {
+            row["id"]
+            for row in conn.execute(
+                "select id from attachments where id = any(%s) and uploaded_at is not null",
+                (list(candidates),),
+            ).fetchall()
+        }
+        for attachment_id, path in candidates.items():
+            if attachment_id not in kept:
+                path.unlink(missing_ok=True)
+                removed += 1
+    return removed
+
+
 def housekeeping(_: argparse.Namespace) -> None:
-    """Регулярное обслуживание: корзина, статусы, старые попытки входа и устройства.
+    """Регулярное обслуживание: корзина, статусы, старые попытки входа и устройства,
+    файлы удалённых вложений.
 
     Работает только со служебными полями и ключ шифрования ему не нужен —
     поэтому контейнер обслуживания ключа и не получает.
@@ -239,11 +278,15 @@ def housekeeping(_: argparse.Namespace) -> None:
             """
         ).fetchall()
 
+    with db.connection() as conn:
+        files = sweep_attachments(conn, Path(cfg.attachments_dir))
+
     print(
         f"Вычищено из корзины: {len(trashed)}. "
         f"Взято в работу: {len(activated)}. "
         f"Забыто попыток входа: {len(attempts)}. "
-        f"Удалено старых устройств: {len(stale)}."
+        f"Удалено старых устройств: {len(stale)}. "
+        f"Стёрто файлов удалённых вложений: {files}."
     )
 
 

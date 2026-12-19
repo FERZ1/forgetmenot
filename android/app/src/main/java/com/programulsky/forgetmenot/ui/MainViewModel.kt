@@ -1,10 +1,16 @@
 package com.programulsky.forgetmenot.ui
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.programulsky.forgetmenot.AppContainer
 import com.programulsky.forgetmenot.alarm.ReminderEngine
 import com.programulsky.forgetmenot.data.AccountState
+import com.programulsky.forgetmenot.data.AttachException
+import com.programulsky.forgetmenot.data.AttachProblem
+import com.programulsky.forgetmenot.data.CategoryException
+import com.programulsky.forgetmenot.data.CategoryProblem
+import com.programulsky.forgetmenot.data.FileEntity
 import com.programulsky.forgetmenot.data.SettingsState
 import com.programulsky.forgetmenot.sync.Api
 import com.programulsky.forgetmenot.sync.AuthException
@@ -12,18 +18,29 @@ import com.programulsky.forgetmenot.sync.ConflictEntity
 import com.programulsky.forgetmenot.sync.RemoteDevice
 import com.programulsky.forgetmenot.sync.ServerException
 import com.programulsky.forgetmenot.sync.SyncStatus
+import com.programulsky.forgetmenot.domain.Attachment
+import com.programulsky.forgetmenot.domain.Category
+import com.programulsky.forgetmenot.domain.ContentRules
 import com.programulsky.forgetmenot.domain.Item
 import com.programulsky.forgetmenot.domain.Postpone
 import com.programulsky.forgetmenot.domain.Priority
 import com.programulsky.forgetmenot.domain.Status
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
 import java.time.Instant
+
+/** Какие файлы вложений есть на телефоне и какие ещё ждут загрузки на сервер. */
+data class FilesState(val local: Set<String> = emptySet(), val pending: Set<String> = emptySet())
 
 /**
  * Один ViewModel на всё приложение: записей немного, и все экраны — разные
@@ -43,6 +60,23 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), Instant.now())
 
     val settings: StateFlow<SettingsState> = c.settings.state
+
+    // ------------------------------------------------------------- содержимое
+
+    val categories: StateFlow<List<Category>> = c.repository.observeCategories()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val files: StateFlow<FilesState> = c.repository.observeFiles()
+        .map { rows ->
+            FilesState(
+                local = rows.map { it.id }.toSet(),
+                pending = rows.filter { it.state == FileEntity.UPLOAD }.map { it.id }.toSet(),
+            )
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FilesState())
+
+    /** Сервер не принимает файлы: "quota" или "disk". */
+    val storageProblem: StateFlow<String?> = c.account.storageProblem
 
     // ------------------------------------------------------------- синхронизация
 
@@ -113,6 +147,8 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
         c.appScope.launch { ReminderEngine.rescheduleAll(c.appContext) }
         // Фоновый обмен раз в 15 минут — если сервер подключён (повторная постановка ничего не дублирует).
         c.sync.schedulePeriodic()
+        // Файлы и содержимое записей, которых больше нет (вычищенная корзина, сбой посреди удаления).
+        c.appScope.launch { runCatching { c.repository.cleanup() } }
     }
 
     fun create(
@@ -121,11 +157,112 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
         deadlineAt: Instant?,
         priority: Priority,
         reminders: List<Int>,
+        categoryIds: List<String> = emptyList(),
+        tags: List<String> = emptyList(),
         onCreated: (Item) -> Unit = {},
     ) {
         viewModelScope.launch {
-            val item = c.repository.create(title, body, deadlineAt, priority, reminders)
+            val item = c.repository.create(title, body, deadlineAt, priority, reminders, categoryIds, tags)
             onCreated(item)
+        }
+    }
+
+    // ---------------------------------------------------------------- чек-лист
+
+    fun checkAdd(id: String, text: String) {
+        c.appScope.launch { c.repository.checkAdd(id, text) }
+    }
+
+    fun checkToggle(id: String, entryId: String, done: Boolean) {
+        c.appScope.launch { c.repository.checkSet(id, entryId, done = done) }
+    }
+
+    fun checkEdit(id: String, entryId: String, text: String) {
+        c.appScope.launch { c.repository.checkSet(id, entryId, text = text) }
+    }
+
+    fun checkRemove(id: String, entryId: String) {
+        c.appScope.launch { c.repository.checkRemove(id, entryId) }
+    }
+
+    fun checkMove(id: String, entryId: String, index: Int) {
+        c.appScope.launch { c.repository.checkMove(id, entryId, index) }
+    }
+
+    // ---------------------------------------------------------------- категории
+
+    /** Новая категория. onResult получает её или причину неудачи. */
+    fun createCategory(name: String, onResult: (Category?, CategoryProblem?) -> Unit = { _, _ -> }) {
+        viewModelScope.launch {
+            try {
+                val created = c.repository.createCategory(name, ContentRules.nextColor(c.repository.categories()))
+                onResult(created, null)
+            } catch (e: CategoryException) {
+                onResult(null, e.problem)
+            }
+        }
+    }
+
+    fun updateCategory(category: Category, onProblem: (CategoryProblem) -> Unit = {}) {
+        viewModelScope.launch {
+            try {
+                c.repository.updateCategory(category)
+            } catch (e: CategoryException) {
+                onProblem(e.problem)
+            }
+        }
+    }
+
+    fun deleteCategory(id: String) {
+        c.appScope.launch { c.repository.deleteCategory(id) }
+    }
+
+    /** Переставить категорию на место [index]. */
+    fun moveCategory(id: String, index: Int) {
+        c.appScope.launch {
+            val ids = c.repository.categories().map { it.id }.toMutableList()
+            if (!ids.remove(id)) return@launch
+            ids.add(index.coerceIn(0, ids.size), id)
+            c.repository.reorderCategories(ids)
+        }
+    }
+
+    // ----------------------------------------------------------------- вложения
+
+    /** Прикрепить файлы. onResult: сколько прикреплено и первая причина, почему что-то не прикрепилось. */
+    fun attach(id: String, uris: List<Uri>, onResult: (Int, AttachProblem?) -> Unit) {
+        viewModelScope.launch {
+            var added = 0
+            var problem: AttachProblem? = null
+            for (uri in uris) {
+                try {
+                    c.repository.attach(id, uri)
+                    added++
+                } catch (e: AttachException) {
+                    if (problem == null) problem = e.problem
+                    if (e.problem == AttachProblem.TOO_MANY || e.problem == AttachProblem.NO_ITEM) break
+                }
+            }
+            onResult(added, problem)
+        }
+    }
+
+    fun detach(id: String, attachmentId: String) {
+        c.appScope.launch { c.repository.detach(id, attachmentId) }
+    }
+
+    /** Копия файла под настоящим именем — открыть в другом приложении. Бросает FetchException. */
+    suspend fun openableCopy(itemId: String, attachment: Attachment): File {
+        val file = c.sync.fetchAttachment(itemId, attachment.id)
+        return withContext(Dispatchers.IO) { c.files.shareable(attachment.id, attachment.name) } ?: file
+    }
+
+    /** Сохранить файл вложения туда, куда выбрал человек. Бросает FetchException и IOException. */
+    suspend fun saveAttachment(itemId: String, attachment: Attachment, target: Uri) {
+        val file = c.sync.fetchAttachment(itemId, attachment.id)
+        withContext(Dispatchers.IO) {
+            val out = c.appContext.contentResolver.openOutputStream(target) ?: throw IOException("нет доступа")
+            out.use { stream -> file.inputStream().use { it.copyTo(stream) } }
         }
     }
 

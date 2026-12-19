@@ -1,18 +1,25 @@
 package com.programulsky.forgetmenot.data
 
 import android.content.Context
+import android.net.Uri
 import com.programulsky.forgetmenot.alarm.AlarmScheduler
 import com.programulsky.forgetmenot.alarm.ReminderActions
+import com.programulsky.forgetmenot.domain.Attachment
+import com.programulsky.forgetmenot.domain.Category
+import com.programulsky.forgetmenot.domain.ContentRules
 import com.programulsky.forgetmenot.domain.Item
 import com.programulsky.forgetmenot.domain.Priority
 import com.programulsky.forgetmenot.domain.Reminders
 import com.programulsky.forgetmenot.domain.Status
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.time.Duration
 import java.time.Instant
+import java.util.Locale
 import java.util.UUID
 
 /** Кому сообщать о правках: синхронизации — чтобы отправить их на сервер. */
@@ -22,6 +29,11 @@ interface ItemsListener {
     suspend fun onDeletedForever(id: String, rev: Long)
 }
 
+/** Почему категория не сохранилась. */
+enum class CategoryProblem { EMPTY, TAKEN }
+
+class CategoryException(val problem: CategoryProblem) : Exception(problem.name)
+
 /**
  * Задачи на телефоне. Любое изменение сразу переставляет будильник задачи,
  * а действие человека (закрыл, перенёс, удалил) ещё и глушит её звонок,
@@ -30,24 +42,39 @@ interface ItemsListener {
  * Правка человека помечает запись «изменено здесь» — синхронизация отправит
  * её на сервер. Повтор звонка после «отложить» живёт только на этом
  * устройстве и такой отметки не ставит.
+ *
+ * Содержимое этапа 4 (категории, теги, чек-лист, вложения) лежит отдельной
+ * базой (data/ContentDatabase.kt), но для экранов и синхронизации запись одна:
+ * всё содержимое пишется до отметки «изменено здесь», и обмен всегда видит
+ * запись целиком.
  */
 class ItemsRepository(
     private val context: Context,
     private val dao: ItemDao,
+    private val contentDao: ContentDao,
+    val files: AttachmentFiles,
     private val scheduler: AlarmScheduler,
 ) {
     @Volatile
     var listener: ItemsListener? = null
 
-    fun observeAll(): Flow<List<Item>> = dao.observeAll().map { rows -> rows.map { it.toDomain() } }
+    fun observeAll(): Flow<List<Item>> = combine(dao.observeAll(), contentDao.observeAll()) { rows, contents ->
+        val byId = contents.associateBy({ it.id }, { it.json })
+        rows.map { row -> row.toDomain().withContent(ContentCodec.decode(byId[row.id])) }
+    }
 
     fun observeUnsent(): Flow<Int> = dao.observeDirtyCount()
 
-    suspend fun get(id: String): Item? = withContext(Dispatchers.IO) { dao.get(id)?.toDomain() }
+    fun observeCategories(): Flow<List<Category>> = contentDao.observeCategories().map { rows -> rows.map { it.toDomain() } }
+
+    fun observeFiles(): Flow<List<FileEntity>> = contentDao.observeFiles()
+
+    suspend fun get(id: String): Item? = withContext(Dispatchers.IO) { load(id) }
 
     /** Запись как она лежит в базе: с ревизией сервера и отметкой «изменено здесь». */
     suspend fun raw(id: String): ItemEntity? = withContext(Dispatchers.IO) { dao.get(id) }
 
+    /** Для будильников: содержимое им не нужно. */
     suspend fun schedulable(): List<Item> = withContext(Dispatchers.IO) { dao.schedulable().map { it.toDomain() } }
 
     suspend fun create(
@@ -56,28 +83,48 @@ class ItemsRepository(
         deadlineAt: Instant?,
         priority: Priority,
         reminders: List<Int>,
+        categoryIds: List<String> = emptyList(),
+        tags: List<String> = emptyList(),
         now: Instant = Instant.now(),
     ): Item {
-        val item = Item(
-            id = UUID.randomUUID().toString(),
-            title = title.trim().take(Item.MAX_TITLE),
-            body = body.take(Item.MAX_BODY),
-            deadlineAt = deadlineAt,
-            priority = priority,
-            // Без срока напоминаний не бывает — так же проверяет и сервер.
-            reminders = if (deadlineAt == null) emptyList() else Reminders.clean(reminders),
-            createdAt = now,
-            updatedAt = now,
+        val item = ContentRules.clean(
+            Item(
+                id = UUID.randomUUID().toString(),
+                title = title.trim().take(Item.MAX_TITLE),
+                body = body.take(Item.MAX_BODY),
+                deadlineAt = deadlineAt,
+                priority = priority,
+                // Без срока напоминаний не бывает — так же проверяет и сервер.
+                reminders = if (deadlineAt == null) emptyList() else Reminders.clean(reminders),
+                createdAt = now,
+                updatedAt = now,
+                categoryIds = categoryIds,
+                tags = tags,
+            ),
         )
-        put(item)
+        withContext(Dispatchers.IO) {
+            saveContent(item)
+            saveRow(item, markDirty = true)
+        }
+        listener?.onLocalChange()
         return item
     }
 
-    /** Записать задачу целиком: правка в редакторе и «Отменить» после смахивания. */
+    /**
+     * Записать задачу целиком: правка в редакторе и «Отменить» после смахивания.
+     * Вложения меняются только своими действиями: файл должен лежать там, куда указывает запись.
+     */
     suspend fun put(item: Item) {
         withContext(Dispatchers.IO) {
-            val clean = item.copy(reminders = if (item.deadlineAt == null) emptyList() else Reminders.clean(item.reminders))
-            save(clean, markDirty = true)
+            val stored = contentDao.get(item.id)?.let { ContentCodec.decode(it.json) }
+            val clean = ContentRules.clean(
+                item.copy(
+                    reminders = if (item.deadlineAt == null) emptyList() else Reminders.clean(item.reminders),
+                    attachments = stored?.attachments.orEmpty(),
+                ),
+            )
+            saveContent(clean)
+            saveRow(clean, markDirty = true)
             ReminderActions.silence(context, item.id)
         }
         listener?.onLocalChange()
@@ -108,7 +155,9 @@ class ItemsRepository(
     suspend fun deleteForever(id: String) {
         val rev = withContext(Dispatchers.IO) {
             val existing = dao.get(id)
+            forgetFiles(id)
             dao.delete(id)
+            contentDao.delete(id)
             ReminderActions.silence(context, id)
             scheduler.cancel(id)
             existing?.rev ?: 0L
@@ -125,7 +174,9 @@ class ItemsRepository(
 
     /** Корзина хранит 30 дней. Сервер чистит свою так же, поэтому на него это не отправляется. */
     suspend fun purgeTrash(now: Instant = Instant.now()): Int = withContext(Dispatchers.IO) {
-        dao.purgeTrash(now.minus(TRASH_KEEP).toEpochMilli())
+        val purged = dao.purgeTrash(now.minus(TRASH_KEEP).toEpochMilli())
+        if (purged > 0) cleanupLocked()
+        purged
     }
 
     /** «Отложить 10/30/60 минут» на звонке: срок не меняется, появляется повтор. */
@@ -133,7 +184,7 @@ class ItemsRepository(
         val item = dao.get(id)?.toDomain() ?: return@withContext null
         if (!item.isOpen) return@withContext null
         val next = item.copy(snoozeAt = until)
-        save(next, markDirty = false)
+        saveRow(next, markDirty = false)
         next
     }
 
@@ -141,15 +192,184 @@ class ItemsRepository(
     suspend fun clearSnooze(id: String): Item? = withContext(Dispatchers.IO) {
         val item = dao.get(id)?.toDomain() ?: return@withContext null
         val next = item.copy(snoozeAt = null)
-        save(next, markDirty = false)
+        saveRow(next, markDirty = false)
         next
+    }
+
+    // ---------------------------------------------------------------- чек-лист
+
+    suspend fun checkAdd(id: String, text: String) =
+        modifyContent(id) { it.copy(checklist = ContentRules.addEntry(it.checklist, text)) }
+
+    suspend fun checkSet(id: String, entryId: String, text: String? = null, done: Boolean? = null) =
+        modifyContent(id) { it.copy(checklist = ContentRules.setEntry(it.checklist, entryId, text, done)) }
+
+    suspend fun checkRemove(id: String, entryId: String) =
+        modifyContent(id) { it.copy(checklist = ContentRules.removeEntry(it.checklist, entryId)) }
+
+    /** Переставить пункт на место [index] (считая с нуля). */
+    suspend fun checkMove(id: String, entryId: String, index: Int) =
+        modifyContent(id) { it.copy(checklist = ContentRules.moveEntry(it.checklist, entryId, index)) }
+
+    // ---------------------------------------------------------------- категории
+
+    suspend fun categories(): List<Category> = withContext(Dispatchers.IO) { contentDao.categories().map { it.toDomain() } }
+
+    private fun sameName(a: String, b: String): Boolean = a.lowercase(Locale.ROOT) == b.lowercase(Locale.ROOT)
+
+    suspend fun createCategory(name: String, color: String): Category {
+        val category = withContext(Dispatchers.IO) {
+            val clean = ContentRules.cleanLine(name, ContentRules.MAX_CATEGORY_NAME)
+            if (clean.isEmpty()) throw CategoryException(CategoryProblem.EMPTY)
+            val all = contentDao.categories()
+            if (all.any { sameName(it.name, clean) }) throw CategoryException(CategoryProblem.TAKEN)
+            val position = ((all.maxOfOrNull { it.position } ?: -1) + 1).coerceAtMost(ContentRules.MAX_CATEGORY_POSITION)
+            val created = Category(UUID.randomUUID().toString(), clean, ContentRules.cleanColor(color), position)
+            contentDao.putCategory(created.toEntity(dirty = true, known = false))
+            created
+        }
+        listener?.onLocalChange()
+        return category
+    }
+
+    suspend fun updateCategory(category: Category) {
+        withContext(Dispatchers.IO) {
+            val row = contentDao.category(category.id) ?: return@withContext
+            val clean = ContentRules.cleanLine(category.name, ContentRules.MAX_CATEGORY_NAME)
+            if (clean.isEmpty()) throw CategoryException(CategoryProblem.EMPTY)
+            if (contentDao.categories().any { it.id != category.id && sameName(it.name, clean) }) {
+                throw CategoryException(CategoryProblem.TAKEN)
+            }
+            contentDao.putCategory(row.copy(name = clean, color = ContentRules.cleanColor(category.color), dirty = true))
+        }
+        listener?.onLocalChange()
+    }
+
+    /** Порядок категорий: id по порядку. */
+    suspend fun reorderCategories(ids: List<String>) {
+        withContext(Dispatchers.IO) {
+            ids.forEachIndexed { index, id ->
+                val row = contentDao.category(id) ?: return@forEachIndexed
+                val position = index.coerceAtMost(ContentRules.MAX_CATEGORY_POSITION)
+                if (row.position != position) contentDao.putCategory(row.copy(position = position, dirty = true))
+            }
+        }
+        listener?.onLocalChange()
+    }
+
+    /**
+     * Удалить категорию. Записи остаются — только без неё. Записи не помечаются
+     * изменёнными: сервер, получив удаление, сам уберёт категорию у своих записей.
+     */
+    suspend fun deleteCategory(id: String) {
+        withContext(Dispatchers.IO) {
+            val row = contentDao.category(id) ?: return@withContext
+            contentDao.deleteCategory(id)
+            if (row.known) contentDao.putCategoryDeletion(CategoryDeletionEntity(id, System.currentTimeMillis()))
+            replaceCategoryLocked(id, null)
+        }
+        listener?.onLocalChange()
+    }
+
+    /**
+     * Сменить категорию во всех записях (повтор категории с другого устройства)
+     * или убрать её (удалена). Записи не помечаются изменёнными: сервер сделал
+     * ту же замену у себя. Возвращает id затронутых записей.
+     */
+    suspend fun replaceCategoryInItems(from: String, to: String?): List<String> =
+        withContext(Dispatchers.IO) { replaceCategoryLocked(from, to) }
+
+    private suspend fun replaceCategoryLocked(from: String, to: String?): List<String> {
+        val touched = mutableListOf<String>()
+        for (row in contentDao.all()) {
+            val parts = ContentCodec.decode(row.json)
+            if (from !in parts.categoryIds) continue
+            val ids = parts.categoryIds.mapNotNull { if (it == from) to else it }.distinct()
+            contentDao.put(ContentEntity(row.id, ContentCodec.encode(parts.copy(categoryIds = ids))))
+            touched += row.id
+        }
+        return touched
+    }
+
+    /** Отметить запись изменённой — чтобы она уехала на сервер ещё раз. */
+    suspend fun touch(id: String) {
+        modify(id, silence = false) { it.copy(updatedAt = later(it.updatedAt)) }
+    }
+
+    // ----------------------------------------------------------------- вложения
+
+    /** Прикрепить файл, выбранный человеком: копия ложится к приложению, описание — в запись. */
+    suspend fun attach(id: String, uri: Uri): Attachment {
+        val attachment = withContext(Dispatchers.IO) {
+            val item = load(id) ?: throw AttachException(AttachProblem.NO_ITEM)
+            if (item.inTrash) throw AttachException(AttachProblem.NO_ITEM)
+            if (item.attachments.size >= ContentRules.MAX_ATTACHMENTS) throw AttachException(AttachProblem.TOO_MANY)
+            val attachmentId = UUID.randomUUID().toString()
+            val imported = files.importUri(attachmentId, uri)
+            contentDao.putFile(FileEntity(attachmentId, id, FileEntity.UPLOAD))
+            Attachment(
+                id = attachmentId,
+                name = imported.name,
+                mime = imported.mime,
+                size = imported.size,
+                sha256 = imported.sha256,
+                createdAt = Instant.now(),
+                uploaded = false,
+            )
+        }
+        modifyContent(id) { it.copy(attachments = it.attachments + attachment) }
+        return attachment
+    }
+
+    suspend fun detach(id: String, attachmentId: String) {
+        modifyContent(id) { item -> item.copy(attachments = item.attachments.filter { it.id != attachmentId }) }
+        withContext(Dispatchers.IO) {
+            files.remove(attachmentId)
+            contentDao.deleteFile(attachmentId)
+        }
+    }
+
+    /** Копия файла здесь есть — путь к ней. */
+    fun localFile(attachmentId: String): File? = files.file(attachmentId)?.takeIf { it.isFile }
+
+    suspend fun markFileLocal(attachmentId: String, itemId: String) = withContext(Dispatchers.IO) {
+        contentDao.putFile(FileEntity(attachmentId, itemId, FileEntity.LOCAL))
+    }
+
+    /** Убрать содержимое и файлы, которые больше не принадлежат ни одной записи. */
+    suspend fun cleanup() = withContext(Dispatchers.IO) { cleanupLocked() }
+
+    private suspend fun cleanupLocked() {
+        val ids = dao.ids().toHashSet()
+        val keep = HashSet<String>()
+        for (row in contentDao.all()) {
+            if (row.id !in ids) {
+                contentDao.delete(row.id)
+            } else {
+                ContentCodec.decode(row.json).attachments.mapTo(keep) { it.id }
+            }
+        }
+        for (f in contentDao.files()) {
+            if (f.id !in keep) contentDao.deleteFile(f.id)
+        }
+        files.retain(keep)
+    }
+
+    /** Файлы записи, которой больше не будет. */
+    private suspend fun forgetFiles(id: String, keep: Set<String> = emptySet()) {
+        val parts = ContentCodec.decode(contentDao.get(id)?.json)
+        for (a in parts.attachments) {
+            if (a.id in keep) continue
+            files.remove(a.id)
+            contentDao.deleteFile(a.id)
+        }
     }
 
     // ------------------------------------------------------------ для синхронизации
 
     /** Изменённое здесь и не отправленное: запись и момент её последней правки. */
     suspend fun unsent(limit: Int): List<Pair<Item, ItemEntity>> = withContext(Dispatchers.IO) {
-        dao.dirty(limit).map { it.toDomain() to it }
+        dao.dirty(limit).map { it.toDomain().withContent(ContentCodec.decode(contentDao.get(it.id)?.json)) to it }
     }
 
     /** Сервер принял правку с ревизией [rev]. false — запись успели поменять ещё раз. */
@@ -163,6 +383,9 @@ class ItemsRepository(
 
     /** Версия с сервера: записывается как отправленная, будильник переставляется. */
     suspend fun applyFromServer(item: Item, rev: Long) = withContext(Dispatchers.IO) {
+        // Файлы вложений, которые убрали на другом устройстве, здесь больше не нужны.
+        forgetFiles(item.id, keep = item.attachments.map { it.id }.toSet())
+        saveContent(item)
         dao.upsert(item.toEntity(rev = rev, dirty = false))
         // Задачу закрыли или удалили на другом устройстве — здесь она тоже замолкает.
         if (!item.isOpen) ReminderActions.silence(context, item.id)
@@ -171,12 +394,33 @@ class ItemsRepository(
 
     /** Запись удалили навсегда на другом устройстве. */
     suspend fun deleteFromServer(id: String) = withContext(Dispatchers.IO) {
+        forgetFiles(id)
         dao.delete(id)
+        contentDao.delete(id)
         ReminderActions.silence(context, id)
         scheduler.cancel(id)
     }
 
     suspend fun markAllForUpload() = withContext(Dispatchers.IO) { dao.markAllForUpload() }
+
+    /**
+     * Переход на этап 4: содержимое, которое сервер уже знал, а прежняя версия
+     * приложения не хранила, — объединить со своим (своё могли добавить уже
+     * после обновления). Записи не помечаются изменёнными: это и так версия сервера.
+     */
+    suspend fun mergeContentFromServer(id: String, server: ContentParts) = withContext(Dispatchers.IO) {
+        if (dao.get(id) == null) return@withContext
+        val local = ContentCodec.decode(contentDao.get(id)?.json)
+        val merged = mergeContent(server, local)
+        if (merged != local) contentDao.put(ContentEntity(id, ContentCodec.encode(merged)))
+    }
+
+    /** Содержимое записи по версии сервера — без правки самой записи (та же ревизия). */
+    suspend fun setContentFromServer(id: String, server: ContentParts) = withContext(Dispatchers.IO) {
+        if (dao.get(id) == null) return@withContext
+        forgetFiles(id, keep = server.attachments.map { it.id }.toSet())
+        contentDao.put(ContentEntity(id, ContentCodec.encode(server)))
+    }
 
     /**
      * Такой id на сервере уже занят записью другой учётной записи (телефон вошёл
@@ -185,8 +429,11 @@ class ItemsRepository(
     suspend fun rekey(id: String): String? = withContext(Dispatchers.IO) {
         val old = dao.get(id) ?: return@withContext null
         val fresh = old.copy(id = UUID.randomUUID().toString(), rev = 0, dirty = true)
+        contentDao.get(id)?.let { contentDao.put(ContentEntity(fresh.id, it.json)) }
+        contentDao.moveFiles(id, fresh.id)
         dao.upsert(fresh)
         dao.delete(id)
+        contentDao.delete(id)
         ReminderActions.silence(context, id)
         scheduler.cancel(id)
         scheduler.reschedule(fresh.toDomain())
@@ -195,20 +442,43 @@ class ItemsRepository(
 
     // ----------------------------------------------------------------- внутреннее
 
-    /** Изменить задачу по действию человека. Возвращает пару «было — стало» для «Отменить». */
-    private suspend fun modify(id: String, transform: (Item) -> Item): Pair<Item, Item>? {
+    private suspend fun load(id: String): Item? =
+        dao.get(id)?.toDomain()?.withContent(ContentCodec.decode(contentDao.get(id)?.json))
+
+    /**
+     * Изменить задачу по действию человека. Возвращает пару «было — стало» для «Отменить».
+     * [silence] — заглушить её звонок, если он идёт (закрыл, перенёс, удалил).
+     */
+    private suspend fun modify(id: String, silence: Boolean = true, transform: (Item) -> Item): Pair<Item, Item>? {
         val result = withContext(Dispatchers.IO) {
-            val before = dao.get(id)?.toDomain() ?: return@withContext null
-            val after = transform(before)
-            save(after, markDirty = true)
-            ReminderActions.silence(context, id)
+            val before = load(id) ?: return@withContext null
+            val after = ContentRules.clean(transform(before))
+            if (after.contentParts() != before.contentParts()) saveContent(after)
+            saveRow(after, markDirty = true)
+            if (silence) ReminderActions.silence(context, id)
             before to after
         }
         if (result != null) listener?.onLocalChange()
         return result
     }
 
-    private suspend fun save(item: Item, markDirty: Boolean) {
+    /** Правка содержимого: чек-лист, вложения. Звонок она не глушит. */
+    private suspend fun modifyContent(id: String, transform: (Item) -> Item) =
+        modify(id, silence = false) { before -> transform(before).copy(updatedAt = later(before.updatedAt)) }
+
+    /** «Сейчас», но строго позже прежней правки: по этому моменту синхронизация узнаёт новую правку. */
+    private fun later(previous: Instant): Instant {
+        val now = Instant.now()
+        return if (now.isAfter(previous)) now else previous.plusMillis(1)
+    }
+
+    private suspend fun saveContent(item: Item) {
+        val parts = item.contentParts()
+        if (parts.isEmpty && contentDao.get(item.id) == null) return
+        contentDao.put(ContentEntity(item.id, ContentCodec.encode(parts)))
+    }
+
+    private suspend fun saveRow(item: Item, markDirty: Boolean) {
         val existing = dao.get(item.id)
         val dirty = markDirty || existing?.dirty ?: true
         dao.upsert(item.toEntity(rev = existing?.rev ?: 0, dirty = dirty))
@@ -219,3 +489,8 @@ class ItemsRepository(
         val TRASH_KEEP: Duration = Duration.ofDays(30)
     }
 }
+
+fun CategoryEntity.toDomain(): Category = Category(id = id, name = name, color = color, position = position)
+
+fun Category.toEntity(dirty: Boolean, known: Boolean): CategoryEntity =
+    CategoryEntity(id = id, name = name, color = color, position = position, dirty = dirty, known = known)

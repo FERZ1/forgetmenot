@@ -39,11 +39,41 @@ enum class Priority(val wire: String) {
     }
 }
 
+/** Пункт чек-листа: текст и отметка. Срока и напоминаний у пунктов нет — они у задачи. */
+data class ChecklistEntry(
+    val id: String,
+    val text: String,
+    val done: Boolean = false,
+    val position: Int = 0,
+)
+
+/** Описание вложения. Сам файл лежит отдельно; на сервере — зашифрованным. */
+data class Attachment(
+    val id: String,
+    val name: String,
+    val mime: String,
+    val size: Long,
+    val sha256: String,
+    val createdAt: Instant,
+    /** Загружено ли содержимое на сервер — со слов сервера. */
+    val uploaded: Boolean = false,
+)
+
+/** Категория — верхний уровень, с цветом «#RRGGBB». Запись может быть в нескольких. */
+data class Category(
+    val id: String,
+    val name: String,
+    val color: String,
+    val position: Int,
+)
+
 /**
  * Заметка и задача — одна сущность: пустой срок означает заметку.
  *
  * [snoozeAt] живёт только на устройстве: это момент повторного звонка после
  * «отложить 10/30/60 минут», сам срок при этом не меняется.
+ *
+ * Категории, теги, чек-лист и вложения — содержимое этапа 4 (domain/Content.kt).
  */
 data class Item(
     val id: String,
@@ -58,6 +88,10 @@ data class Item(
     val completedAt: Instant? = null,
     val deletedAt: Instant? = null,
     val snoozeAt: Instant? = null,
+    val categoryIds: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
+    val checklist: List<ChecklistEntry> = emptyList(),
+    val attachments: List<Attachment> = emptyList(),
 ) {
     val isNote: Boolean get() = deadlineAt == null
     val inTrash: Boolean get() = deletedAt != null

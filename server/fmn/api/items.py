@@ -43,6 +43,15 @@ DEFAULT_REMINDERS = [60, 15, 0]
 ITEM_PAYLOAD = "item-payload"
 CATEGORY_NAME = "category-name"
 TAG = "tag"
+CHECKLIST_TEXT = "checklist-text"
+ATTACHMENT_NAME = "attachment-name"
+ATTACHMENT_SHA256 = "attachment-sha256"
+ATTACHMENT_CONTENT = "attachment-content"
+
+
+def bump_categories(conn, user_id: UUID) -> None:
+    """Список категорий поменялся: устройства заберут его целиком при следующем обмене."""
+    conn.execute("update users set categories_version = categories_version + 1 where id = %s", (user_id,))
 
 
 # ------------------------------------------------------------------ помощники
@@ -399,7 +408,7 @@ def create_category_row(conn, dk: DataKey, user_id: UUID, name: str,
     """Вставка категории. None — такая уже есть (без учёта регистра).
     Вынесено отдельно: тем же путём создаёт стартовые категории команда create-user."""
     category_id = uuid4()
-    return conn.execute(
+    row = conn.execute(
         """
         insert into categories (id, user_id, name_enc, name_bidx, color, position)
              values (%s, %s, %s, %s, %s, %s)
@@ -409,6 +418,9 @@ def create_category_row(conn, dk: DataKey, user_id: UUID, name: str,
         (category_id, user_id, dk.encrypt_text(name, CATEGORY_NAME, category_id),
          dk.blind_index(CATEGORY_NAME, name), color, position),
     ).fetchone()
+    if row is not None:
+        bump_categories(conn, user_id)
+    return row
 
 
 @router.get("/categories", response_model=list[CategoryOut], summary="Категории")
@@ -458,10 +470,21 @@ def create_category(body: CategoryIn, caller: Caller = Depends(current_caller)) 
                summary="Удалить категорию")
 def delete_category(category_id: UUID, caller: Caller = Depends(current_caller)) -> None:
     with connection() as conn:
+        # Записи с этой категорией уходят на устройства заново — уже без неё.
+        conn.execute(
+            """
+            update items set updated_by_device = %s
+             where user_id = %s
+               and id in (select item_id from item_categories where category_id = %s)
+            """,
+            (caller.device_id, caller.user_id, category_id),
+        )
         row = conn.execute(
             "delete from categories where id = %s and user_id = %s returning id",
             (category_id, caller.user_id),
         ).fetchone()
+        if row is not None:
+            bump_categories(conn, caller.user_id)
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Категория не найдена")
 

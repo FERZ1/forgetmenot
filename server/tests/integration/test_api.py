@@ -225,6 +225,9 @@ def test_content_is_encrypted_at_rest(client, make_user, database):
 
     category = client.post("/api/v1/categories", headers=headers, json={"name": MARK_CATEGORY})
     assert category.status_code == 201
+    # Стартовых категорий больше нет (их заводят в приложении) — заводим сами.
+    for name in ("Основная работа", "ВПН"):
+        assert client.post("/api/v1/categories", headers=headers, json={"name": name}).status_code == 201
     created = client.post("/api/v1/items", headers=headers, json={
         "title": MARK_TITLE, "body": MARK_BODY, "deadline_at": _deadline(5),
         "tags": [MARK_TAG, "ПК"], "category_ids": [category.json()["id"]],
@@ -268,6 +271,7 @@ def test_tags_and_categories_ignore_case(client, make_user):
     item = client.post("/api/v1/items", headers=headers,
                        json={"title": "x", "tags": ["ПК", "пк", " ПК "]}).json()
     assert item["tags"] == ["ПК"]
+    assert client.post("/api/v1/categories", headers=headers, json={"name": "Магазин"}).status_code == 201
     assert client.post("/api/v1/categories", headers=headers, json={"name": "магазин"}).status_code == 409
     filtered = client.get("/api/v1/items", headers=headers, params={"view": "all", "tag": "пк"}).json()
     assert [i["id"] for i in filtered["items"]] == [item["id"]]

@@ -6,7 +6,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
+import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URISyntaxException
@@ -61,6 +63,57 @@ class Api {
         call("DELETE", "${account.server}/api/v1/devices/${enc(deviceId)}", account.token, body = null)
     }
 
+    /**
+     * Загрузить файл вложения. Описание вложения должно быть уже на сервере
+     * (запись синхронизирована), иначе — 404. Файл идёт потоком, не целиком в памяти.
+     */
+    suspend fun uploadAttachment(account: AccountState, attachmentId: String, file: File) {
+        withContext(Dispatchers.IO) {
+            val connection = URL("${account.server}/api/v1/attachments/${enc(attachmentId)}").openConnection() as HttpURLConnection
+            try {
+                connection.requestMethod = "PUT"
+                connection.connectTimeout = CONNECT_TIMEOUT_MS
+                connection.readTimeout = TRANSFER_TIMEOUT_MS
+                connection.useCaches = false
+                connection.doOutput = true
+                connection.setRequestProperty("Authorization", "Bearer ${account.token}")
+                connection.setRequestProperty("Content-Type", "application/octet-stream")
+                connection.setFixedLengthStreamingMode(file.length())
+                connection.outputStream.use { out -> file.inputStream().use { it.copyTo(out, 64 * 1024) } }
+                ensureOk(connection)
+            } finally {
+                connection.disconnect()
+            }
+        }
+    }
+
+    /** Скачать файл вложения; [read] получает поток с содержимым. Пока файл не загружен — 409. */
+    suspend fun <T> downloadAttachment(account: AccountState, attachmentId: String, read: (InputStream) -> T): T =
+        withContext(Dispatchers.IO) {
+            val connection = URL("${account.server}/api/v1/attachments/${enc(attachmentId)}").openConnection() as HttpURLConnection
+            try {
+                connection.requestMethod = "GET"
+                connection.connectTimeout = CONNECT_TIMEOUT_MS
+                connection.readTimeout = TRANSFER_TIMEOUT_MS
+                connection.useCaches = false
+                connection.setRequestProperty("Authorization", "Bearer ${account.token}")
+                ensureOk(connection)
+                connection.inputStream.use(read)
+            } finally {
+                connection.disconnect()
+            }
+        }
+
+    /** Ответ не 2xx — исключение с объяснением сервера. */
+    private fun ensureOk(connection: HttpURLConnection) {
+        val code = connection.responseCode
+        if (code == HttpURLConnection.HTTP_UNAUTHORIZED) throw AuthException()
+        if (code !in 200..299) {
+            val text = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            throw ServerException(code, detailOf(text))
+        }
+    }
+
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
 
     private suspend fun call(method: String, url: String, token: String?, body: JSONObject?): Any? =
@@ -107,6 +160,9 @@ class Api {
     companion object {
         private const val CONNECT_TIMEOUT_MS = 15_000
         private const val READ_TIMEOUT_MS = 30_000
+
+        /** Файл до 25 МБ на медленной связи идёт долго — для передачи файлов ожидание длиннее. */
+        private const val TRANSFER_TIMEOUT_MS = 5 * 60_000
 
         /**
          * Адрес сервера в каноническом виде: только https, с именем сервера, без

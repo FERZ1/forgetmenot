@@ -1,6 +1,7 @@
 package com.programulsky.forgetmenot.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -12,15 +13,21 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.programulsky.forgetmenot.ui.components.LocalCategories
 import com.programulsky.forgetmenot.ui.screens.AccountScreen
 import com.programulsky.forgetmenot.ui.screens.ArchiveScreen
+import com.programulsky.forgetmenot.ui.screens.CategoriesScreen
+import com.programulsky.forgetmenot.ui.screens.CategoryScreen
 import com.programulsky.forgetmenot.ui.screens.EditorScreen
 import com.programulsky.forgetmenot.ui.screens.HomeScreen
 import com.programulsky.forgetmenot.ui.screens.ItemScreen
 import com.programulsky.forgetmenot.ui.screens.NotesScreen
+import com.programulsky.forgetmenot.ui.screens.SearchScreen
 import com.programulsky.forgetmenot.ui.screens.SettingsScreen
 import com.programulsky.forgetmenot.ui.screens.TrashScreen
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,7 +41,14 @@ class Navigator(private val nav: NavHostController) {
 
     fun edit(id: String) = nav.navigate("edit/$id")
 
-    fun create() = nav.navigate("new")
+    /** Новая запись; [categoryId] — сразу в этой категории. */
+    fun create(categoryId: String? = null) = nav.navigate(if (categoryId == null) "new" else "new?category=$categoryId")
+
+    fun search() = nav.navigate("search") { launchSingleTop = true }
+
+    fun categories() = nav.navigate("categories") { launchSingleTop = true }
+
+    fun category(id: String) = nav.navigate("category/$id") { launchSingleTop = true }
 
     fun notes() = nav.navigate("notes")
 
@@ -60,16 +74,32 @@ fun AppNav(vm: MainViewModel, openRequests: MutableStateFlow<String?>) {
         openRequests.value = null
     }
 
-    NavHost(navController = controller, startDestination = "home") {
-        composable("home") { HomeScreen(vm, nav) }
-        composable("item/{id}") { entry -> ItemScreen(vm, entry.arguments?.getString("id").orEmpty(), nav) }
-        composable("edit/{id}") { entry -> EditorScreen(vm, entry.arguments?.getString("id"), nav) }
-        composable("new") { EditorScreen(vm, null, nav) }
-        composable("notes") { NotesScreen(vm, nav) }
-        composable("archive") { ArchiveScreen(vm, nav) }
-        composable("trash") { TrashScreen(vm, nav) }
-        composable("settings") { SettingsScreen(vm, nav) }
-        composable("account") { AccountScreen(vm, nav) }
+    // Категории нужны строкам списков и карточкам на всех экранах.
+    val categories by vm.categories.collectAsStateWithLifecycle()
+    CompositionLocalProvider(LocalCategories provides categories) {
+        NavHost(navController = controller, startDestination = "home") {
+            composable("home") { HomeScreen(vm, nav) }
+            composable("item/{id}") { entry -> ItemScreen(vm, entry.arguments?.getString("id").orEmpty(), nav) }
+            composable("edit/{id}") { entry -> EditorScreen(vm, entry.arguments?.getString("id"), nav) }
+            composable(
+                "new?category={category}",
+                arguments = listOf(
+                    navArgument("category") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = null
+                    },
+                ),
+            ) { entry -> EditorScreen(vm, null, nav, categoryId = entry.arguments?.getString("category")) }
+            composable("notes") { NotesScreen(vm, nav) }
+            composable("archive") { ArchiveScreen(vm, nav) }
+            composable("trash") { TrashScreen(vm, nav) }
+            composable("settings") { SettingsScreen(vm, nav) }
+            composable("account") { AccountScreen(vm, nav) }
+            composable("search") { SearchScreen(vm, nav) }
+            composable("categories") { CategoriesScreen(vm, nav) }
+            composable("category/{id}") { entry -> CategoryScreen(vm, entry.arguments?.getString("id").orEmpty(), nav) }
+        }
     }
 }
 

@@ -32,6 +32,10 @@ function task(id: string, deadline: string | null, extra: Partial<Item> = {}): I
     completedAt: null,
     deletedAt: null,
     snoozeAt: null,
+    categoryIds: [],
+    tags: [],
+    checklist: [],
+    attachments: [],
     ...extra,
   };
 }

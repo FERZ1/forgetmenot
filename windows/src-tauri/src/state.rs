@@ -1,9 +1,10 @@
 //! Общее состояние приложения и то, что уходит на экран.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use fmn_core::model::Item;
+use fmn_core::model::{Category, Item};
 use fmn_core::protocol;
 use fmn_core::settings::Settings;
 use fmn_core::sync::SyncStatus;
@@ -24,6 +25,9 @@ pub struct AppState {
     pub ui_dirty: Arc<Notify>,
     /// Язык, который выбрал экран («ru» или «en»), — для меню в трее.
     pub ui_lang: Mutex<String>,
+    /// Файлы, брошенные мышью в окно: экран решает, к какой записи их прикрепить,
+    /// но путей не видит — прикрепляет команда, которая берёт их отсюда.
+    pub dropped: Mutex<Vec<PathBuf>>,
 }
 
 impl AppState {
@@ -126,6 +130,20 @@ pub struct Snapshot {
     pub version: String,
     pub pinned: bool,
     pub autostart_active: bool,
+    pub categories: Vec<Category>,
+    pub files: FilesDto,
+    /// Сервер не принял файл: «quota» — кончилось место пользователя, «disk» — диск сервера.
+    pub storage_problem: Option<String>,
+}
+
+/// Что с файлами вложений на этом компьютере.
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct FilesDto {
+    /// Копия есть здесь — открывается сразу.
+    pub local: Vec<String>,
+    /// Добавлены здесь и ждут загрузки на сервер.
+    pub pending: Vec<String>,
 }
 
 pub fn snapshot(state: &AppState, autostart_active: bool) -> Snapshot {
@@ -143,8 +161,18 @@ pub fn snapshot(state: &AppState, autostart_active: bool) -> Snapshot {
             detail: c.detail,
         })
         .collect();
+    let items = core.repo.items().unwrap_or_default();
+    let mut files = FilesDto::default();
+    for item in &items {
+        for attachment in &item.content.attachments {
+            if core.repo.local_file(&attachment.id).is_some() {
+                files.local.push(attachment.id.clone());
+            }
+        }
+    }
+    files.pending = core.store.pending_uploads().unwrap_or_default().into_iter().map(|(id, _)| id).collect();
     Snapshot {
-        items: core.repo.items().unwrap_or_default(),
+        items,
         settings: core.settings.get(),
         account: core.account.current().map(|s| AccountDto {
             server: s.state.server,
@@ -161,6 +189,9 @@ pub fn snapshot(state: &AppState, autostart_active: bool) -> Snapshot {
         version: env!("CARGO_PKG_VERSION").to_string(),
         pinned: state.panel.pinned.load(Ordering::SeqCst),
         autostart_active,
+        categories: core.repo.categories().unwrap_or_default(),
+        files,
+        storage_problem: core.sync.storage_problem(),
     }
 }
 

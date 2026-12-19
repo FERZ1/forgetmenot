@@ -4,6 +4,7 @@
 
 mod commands;
 mod logfile;
+mod main_window;
 mod panel;
 mod platform;
 mod ring;
@@ -20,7 +21,7 @@ use fmn_core::settings::Language;
 use fmn_core::sync::SyncStatus;
 use fmn_core::time::now_ms;
 use fmn_core::{Core, CoreEvent};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, DragDropEvent, Emitter, Manager};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt as _};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt as _, ShortcutState};
 use tokio::sync::broadcast::error::RecvError;
@@ -60,6 +61,23 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::snapshot,
             commands::create_item,
+            commands::category_create,
+            commands::category_update,
+            commands::category_delete,
+            commands::category_reorder,
+            commands::check_add,
+            commands::check_set,
+            commands::check_remove,
+            commands::check_move,
+            commands::attach_pick,
+            commands::attach_dropped,
+            commands::drop_clear,
+            commands::attach_remove,
+            commands::attach_open,
+            commands::attach_save,
+            commands::open_url,
+            commands::main_open,
+            commands::main_intent,
             commands::put_item,
             commands::mark_done,
             commands::set_status,
@@ -117,7 +135,7 @@ fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         Arc::new(tokens::FileTokens(dir.join("token")))
     };
     let runtime = tauri::async_runtime::handle().inner().clone();
-    let core = Arc::new(Core::open(&dir.join("forgetmenot.db"), tokens, runtime)?);
+    let core = Arc::new(Core::open(&dir.join("forgetmenot.db"), dir.join("attachments"), tokens, runtime)?);
     let settings = core.settings.get();
     let ringer = Ringer::new(app.clone(), core.clone());
     let lang = match settings.language {
@@ -131,6 +149,7 @@ fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         alarms_wake: Arc::new(Notify::new()),
         ui_dirty: Arc::new(Notify::new()),
         ui_lang: Mutex::new(lang.to_string()),
+        dropped: Mutex::new(Vec::new()),
     });
 
     tray::create(app, lang)?;
@@ -151,6 +170,29 @@ fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         panel::show(app, Intent::None, false);
     }
     Ok(())
+}
+
+/// Файлы, брошенные мышью в окно: пути остаются здесь, экран узнаёт только,
+/// сколько их, и решает, к какой записи прикрепить (команда attach_dropped).
+pub(crate) fn on_drag_drop(app: &AppHandle, label: &str, event: &DragDropEvent) {
+    match event {
+        DragDropEvent::Enter { paths, .. } => {
+            let _ = app.emit_to(label, "drop-hover", !paths.is_empty());
+        }
+        DragDropEvent::Drop { paths, .. } => {
+            let files: Vec<std::path::PathBuf> = paths.iter().filter(|p| p.is_file()).cloned().collect();
+            let count = files.len();
+            *app.state::<AppState>().dropped.lock().unwrap_or_else(|p| p.into_inner()) = files;
+            let _ = app.emit_to(label, "drop-hover", false);
+            if count > 0 {
+                let _ = app.emit_to(label, "files-dropped", count);
+            }
+        }
+        DragDropEvent::Leave => {
+            let _ = app.emit_to(label, "drop-hover", false);
+        }
+        _ => {}
+    }
 }
 
 /// Горячая клавиша: открыть панель с полем новой записи или спрятать её.
@@ -226,6 +268,9 @@ fn spawn_ui_emitter(app: AppHandle) {
             let autostart = app.autolaunch().is_enabled().unwrap_or(false);
             let snapshot = state::snapshot(&state, autostart);
             let _ = app.emit_to(panel::LABEL, "state", &snapshot);
+            if app.get_webview_window(main_window::LABEL).is_some() {
+                let _ = app.emit_to(main_window::LABEL, "state", &snapshot);
+            }
         }
     });
 }

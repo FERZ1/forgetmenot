@@ -26,6 +26,17 @@ object Format {
 
     fun time(t: LocalTime): String = TIME.format(t)
 
+    /** «180 КБ», «2,5 МБ». */
+    fun fileSize(context: Context, bytes: Long): String {
+        if (bytes < 1024L * 1024L) {
+            val kb = Math.round(bytes / 1024.0).coerceAtLeast(1L)
+            return context.getString(R.string.size_kb, kb.toString())
+        }
+        val mb = bytes / (1024.0 * 1024.0)
+        val text = if (mb < 10) String.format(locale(context), "%.1f", mb) else Math.round(mb).toString()
+        return context.getString(R.string.size_mb, text)
+    }
+
     /** «17 дек» — без точки сокращения, как на макете. */
     fun shortDate(context: Context, date: LocalDate): String {
         val month = date.month.getDisplayName(TextStyle.SHORT, locale(context)).trimEnd('.')

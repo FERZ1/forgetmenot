@@ -1,25 +1,33 @@
 // Выдвижная панель: данные приходят снимком от приложения, экраны — стопкой.
+// Отсюда же общие части окон: контекст, снимок, тема, язык, подтверждение внизу —
+// главное окно показывает те же экраны в своей правой колонке.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { call, errorText, on } from "../lib/backend";
 import { setLanguage, t } from "../lib/i18n";
-import type { Intent, Snapshot } from "../lib/types";
+import type { Intent, Item, Snapshot } from "../lib/types";
+import { DropOverlay, useFileDrop } from "./content";
 import { Account } from "./screens/Account";
+import { CategoriesScreen, CategoryScreen } from "./screens/Categories";
 import { Editor } from "./screens/Editor";
 import { Home } from "./screens/Home";
 import { ItemCard } from "./screens/ItemCard";
 import { ArchiveList, NotesList, TrashList } from "./screens/Lists";
+import { SearchScreen } from "./screens/Search";
 import { SettingsScreen } from "./screens/Settings";
 
 export type Route =
   | { name: "home" }
   | { name: "item"; id: string }
-  | { name: "edit"; id?: string; title?: string }
+  | { name: "edit"; id?: string; title?: string; categoryId?: string }
   | { name: "notes" }
   | { name: "archive" }
   | { name: "trash" }
   | { name: "settings" }
-  | { name: "account" };
+  | { name: "account" }
+  | { name: "search" }
+  | { name: "categories" }
+  | { name: "category"; id: string };
 
 interface Snack {
   message: string;
@@ -40,18 +48,102 @@ export interface Ctx {
   run: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T | undefined>;
   /** Счётчик «панель снова открыта для быстрой записи» — поле ввода берёт фокус. */
   quickFocus: number;
+  /** Запись создана в редакторе. Панель просто возвращается назад, главное окно показывает запись. */
+  afterCreate?: (id: string) => void;
+  /** Кнопка слева вверху закрывает колонку, а не ведёт назад (главное окно). */
+  closeTop?: boolean;
+  /** Редактор сообщает, есть ли в нём несохранённое (главное окно). */
+  setDirty?: (dirty: boolean) => void;
 }
 
-const Context = createContext<Ctx | null>(null);
+export const AppContext = createContext<Ctx | null>(null);
 
 export function useApp(): Ctx {
-  const ctx = useContext(Context);
+  const ctx = useContext(AppContext);
   if (!ctx) throw new Error("нет контекста панели");
   return ctx;
 }
 
+/** Запись, к которой относятся брошенные файлы: открытая карточка или правка. */
+export function routeItem(route: Route, snap: Snapshot | null): Item | null {
+  if (!snap || (route.name !== "item" && route.name !== "edit") || !route.id) return null;
+  return snap.items.find((i) => i.id === route.id) ?? null;
+}
+
+/** Снимок данных от приложения: сразу при открытии и при каждом изменении. */
+export function useSnapshot(): Snapshot | null {
+  const [snap, setSnap] = useState<Snapshot | null>(null);
+  useEffect(() => {
+    call<Snapshot>("snapshot").then(setSnap);
+    const off = on<Snapshot>("state", setSnap);
+    return () => {
+      off.then((f) => f());
+    };
+  }, []);
+  return snap;
+}
+
+/** Тема и язык — по настройкам; «как в системе» следит за Windows. */
+export function useLook(snap: Snapshot | null) {
+  const theme = snap?.settings.theme;
+  const language = snap?.settings.language;
+  useEffect(() => {
+    if (!theme) return;
+    applyTheme(theme);
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const listener = () => applyTheme(theme);
+    media.addEventListener("change", listener);
+    return () => media.removeEventListener("change", listener);
+  }, [theme]);
+  const [, setLangTick] = useState(0);
+  useEffect(() => {
+    if (!language) return;
+    const resolved = setLanguage(language);
+    setLangTick((n) => n + 1);
+    call("ui_language", { lang: resolved });
+  }, [language]);
+}
+
+/** Подтверждение внизу и выполнение команд с ошибкой в него. */
+export function useSnack() {
+  const [snackState, setSnackState] = useState<Snack | null>(null);
+  const snackTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const snack = useCallback((message: string, undo?: () => void) => {
+    clearTimeout(snackTimer.current);
+    setSnackState({ message, undo, key: Date.now() });
+    snackTimer.current = setTimeout(() => setSnackState(null), 5_000);
+  }, []);
+  const run = useCallback(
+    async <T,>(cmd: string, args?: Record<string, unknown>): Promise<T | undefined> => {
+      try {
+        return await call<T>(cmd, args);
+      } catch (e) {
+        snack(t("save_failed", errorText(e)));
+        return undefined;
+      }
+    },
+    [snack],
+  );
+  const view = snackState && (
+    <div className="snackbar" key={snackState.key} role="status">
+      <span className="grow">{snackState.message}</span>
+      {snackState.undo && (
+        <button
+          onClick={() => {
+            snackState.undo?.();
+            setSnackState(null);
+          }}
+        >
+          {t("undo")}
+        </button>
+      )}
+    </div>
+  );
+  return { snack, run, view };
+}
+
 /** «Сейчас», обновляемое в начале каждой минуты: цвета срочности и «осталось» живые. */
-function useNow(): [number, () => void] {
+export function useNow(): [number, () => void] {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
@@ -71,18 +163,16 @@ function applyTheme(theme: Snapshot["settings"]["theme"]) {
 }
 
 export function App() {
-  const [snap, setSnap] = useState<Snapshot | null>(null);
+  const snap = useSnapshot();
   const [stack, setStack] = useState<Route[]>([{ name: "home" }]);
-  const [snackState, setSnackState] = useState<Snack | null>(null);
   const [quickFocus, setQuickFocus] = useState(0);
   const [entering, setEntering] = useState(false);
   const [now, refreshNow] = useNow();
-  const snackTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const { snack, run, view: snackView } = useSnack();
   const touchedSent = useRef(false);
+  useLook(snap);
 
   useEffect(() => {
-    call<Snapshot>("snapshot").then(setSnap);
-    const offState = on<Snapshot>("state", setSnap);
     const offShown = on<Intent>("panel-shown", (intent) => {
       touchedSent.current = false;
       refreshNow();
@@ -104,47 +194,9 @@ export function App() {
       }
     });
     return () => {
-      offState.then((f) => f());
       offShown.then((f) => f());
     };
   }, []);
-
-  // Тема и язык — по настройкам; «как в системе» следит за Windows.
-  const theme = snap?.settings.theme;
-  const language = snap?.settings.language;
-  useEffect(() => {
-    if (!theme) return;
-    applyTheme(theme);
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const listener = () => applyTheme(theme);
-    media.addEventListener("change", listener);
-    return () => media.removeEventListener("change", listener);
-  }, [theme]);
-  const [, setLangTick] = useState(0);
-  useEffect(() => {
-    if (!language) return;
-    const resolved = setLanguage(language);
-    setLangTick((n) => n + 1);
-    call("ui_language", { lang: resolved });
-  }, [language]);
-
-  const snack = useCallback((message: string, undo?: () => void) => {
-    clearTimeout(snackTimer.current);
-    setSnackState({ message, undo, key: Date.now() });
-    snackTimer.current = setTimeout(() => setSnackState(null), 5_000);
-  }, []);
-
-  const run = useCallback(
-    async <T,>(cmd: string, args?: Record<string, unknown>): Promise<T | undefined> => {
-      try {
-        return await call<T>(cmd, args);
-      } catch (e) {
-        snack(t("save_failed", errorText(e)));
-        return undefined;
-      }
-    },
-    [snack],
-  );
 
   const route = stack[stack.length - 1];
   const push = useCallback((r: Route) => setStack((s) => [...s, r]), []);
@@ -178,6 +230,9 @@ export function App() {
     };
   }, []);
 
+  // Файлы, брошенные в панель, — к открытой записи.
+  const dropHover = useFileDrop(() => routeItem(route, snap), snack);
+
   const ctx = useMemo<Ctx | null>(
     () => (snap ? { snap, now, route, push, back, home, snack, run, quickFocus } : null),
     [snap, now, route, push, back, home, snack, run, quickFocus],
@@ -186,41 +241,28 @@ export function App() {
   if (!ctx) return <div className="app" />;
 
   return (
-    <Context.Provider value={ctx}>
+    <AppContext.Provider value={ctx}>
       <div className={entering ? "app entering" : "app"}>
         <Screen route={route} key={screenKey(route)} />
-        {snackState && (
-          <div className="snackbar" key={snackState.key} role="status">
-            <span className="grow">{snackState.message}</span>
-            {snackState.undo && (
-              <button
-                onClick={() => {
-                  snackState.undo?.();
-                  setSnackState(null);
-                }}
-              >
-                {t("undo")}
-              </button>
-            )}
-          </div>
-        )}
+        <DropOverlay show={dropHover} />
+        {snackView}
       </div>
-    </Context.Provider>
+    </AppContext.Provider>
   );
 }
 
-function screenKey(route: Route): string {
+export function screenKey(route: Route): string {
   return route.name + ("id" in route && route.id ? `:${route.id}` : "");
 }
 
-function Screen({ route }: { route: Route }) {
+export function Screen({ route }: { route: Route }) {
   switch (route.name) {
     case "home":
       return <Home />;
     case "item":
       return <ItemCard id={route.id} />;
     case "edit":
-      return <Editor id={route.id} title={route.title} />;
+      return <Editor id={route.id} title={route.title} categoryId={route.categoryId} />;
     case "notes":
       return <NotesList />;
     case "archive":
@@ -231,5 +273,11 @@ function Screen({ route }: { route: Route }) {
       return <SettingsScreen />;
     case "account":
       return <Account />;
+    case "search":
+      return <SearchScreen />;
+    case "categories":
+      return <CategoriesScreen />;
+    case "category":
+      return <CategoryScreen id={route.id} />;
   }
 }

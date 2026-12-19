@@ -7,6 +7,13 @@
 
 Как сливаются правки одной записи с разных устройств — в fmn/sync.py.
 
+Категории, теги, чек-лист и описания вложений (этап 4) едут вместе с записью и
+сливаются сами. Список категорий — отдельно: он у пользователя один на все
+устройства и приходит целиком, когда поменялся (см. categories_tag). Правки
+категорий применяются раньше правок записей: новая запись может ссылаться на
+только что заведённую категорию. Содержимое вложений передаётся отдельными
+запросами — fmn/api/attachments.py.
+
 Курсор приёма — момент изменения записи и её id, с перекрытием в пару минут
 на последней странице. Перекрытие нужно из-за транзакций: запись, изменённая
 чуть раньше чтения, но подтверждённая чуть позже, иначе проскочила бы мимо.
@@ -15,13 +22,16 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Optional
 from uuid import UUID
 
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from ..config import settings
 from ..crypto import DataKey
 from ..db import connection
 from ..keys import data_key
@@ -30,6 +40,11 @@ from ..schemas import (
     AckIn,
     AckOut,
     AckState,
+    AttachmentOut,
+    CategoryResult,
+    ChecklistEntry,
+    SyncCategoryIn,
+    SyncCategoryOut,
     SyncChange,
     SyncDeletion,
     SyncItemIn,
@@ -39,9 +54,11 @@ from ..schemas import (
     SyncResult,
     SyncSettings,
 )
-from ..sync import merge, normalize, same
+from ..sync import fill_missing, merge, normalize, same
 from .deps import Caller, current_caller
-from .items import _content, _seal
+from .items import ATTACHMENT_NAME, ATTACHMENT_SHA256, CATEGORY_NAME, CHECKLIST_TEXT, TAG, _content, _seal, bump_categories
+
+log = logging.getLogger("fmn.sync")
 
 router = APIRouter(tags=["Синхронизация"])
 
@@ -77,6 +94,9 @@ def _instance_id(conn) -> str:
     return conn.execute("select value from server_meta where key = 'instance_id'").fetchone()["value"]
 
 
+EMPTY_CHILDREN: dict[str, list] = {"categories": [], "tags": [], "checklist": [], "attachments": []}
+
+
 def _from_in(item: SyncItemIn) -> dict[str, Any]:
     return {
         "title": item.title,
@@ -88,10 +108,21 @@ def _from_in(item: SyncItemIn) -> dict[str, Any]:
         "created_at": item.created_at,
         "completed_at": item.completed_at,
         "deleted_at": item.deleted_at,
+        # None — устройство о поле не знает (старое приложение), см. fill_missing.
+        "categories": None if item.category_ids is None else [str(c) for c in item.category_ids],
+        "tags": item.tags,
+        "checklist": None if item.checklist is None else [
+            {"id": str(e.id), "text": e.text, "done": e.done, "position": e.position} for e in item.checklist
+        ],
+        "attachments": None if item.attachments is None else [
+            {"id": str(a.id), "name": a.name, "mime": a.mime, "size": a.size, "sha256": a.sha256,
+             "created_at": a.created_at}
+            for a in item.attachments
+        ],
     }
 
 
-def _from_row(dk: DataKey, row: dict[str, Any]) -> dict[str, Any]:
+def _from_row(dk: DataKey, row: dict[str, Any], children: dict[str, list]) -> dict[str, Any]:
     content = _content(dk, row)
     return {
         "title": content["title"],
@@ -103,7 +134,141 @@ def _from_row(dk: DataKey, row: dict[str, Any]) -> dict[str, Any]:
         "created_at": row["created_at"],
         "completed_at": row["completed_at"],
         "deleted_at": row["deleted_at"],
+        **{key: list(children[key]) for key in EMPTY_CHILDREN},
     }
+
+
+def _load_children(conn, dk: DataKey, item_ids: list[UUID]) -> dict[UUID, dict[str, list]]:
+    """Категории, теги, чек-листы и вложения набора записей — четырьмя запросами
+    на всю страницу, а не по запросу на запись. Вызывается только с id, уже
+    отобранными по владельцу."""
+    children: dict[UUID, dict[str, list]] = {
+        item_id: {key: [] for key in EMPTY_CHILDREN} for item_id in item_ids
+    }
+    if not item_ids:
+        return children
+    for row in conn.execute(
+        "select item_id, category_id from item_categories where item_id = any(%s)", (item_ids,)
+    ).fetchall():
+        children[row["item_id"]]["categories"].append(str(row["category_id"]))
+    for row in conn.execute(
+        "select item_id, tag_bidx, tag_enc from item_tags where item_id = any(%s)", (item_ids,)
+    ).fetchall():
+        children[row["item_id"]]["tags"].append(dk.decrypt_text(row["tag_enc"], TAG, row["tag_bidx"]))
+    for row in conn.execute(
+        "select id, item_id, text_enc, done, position from checklist_items where item_id = any(%s)",
+        (item_ids,),
+    ).fetchall():
+        children[row["item_id"]]["checklist"].append({
+            "id": str(row["id"]),
+            "text": dk.decrypt_text(row["text_enc"], CHECKLIST_TEXT, row["id"]),
+            "done": row["done"],
+            "position": row["position"],
+        })
+    for row in conn.execute(
+        """
+        select id, item_id, filename_enc, mime, size_bytes, sha256_enc, created_at, uploaded_at
+          from attachments where item_id = any(%s)
+        """,
+        (item_ids,),
+    ).fetchall():
+        children[row["item_id"]]["attachments"].append({
+            "id": str(row["id"]),
+            "name": dk.decrypt_text(row["filename_enc"], ATTACHMENT_NAME, row["id"]),
+            "mime": row["mime"],
+            "size": row["size_bytes"],
+            "sha256": dk.decrypt_text(row["sha256_enc"], ATTACHMENT_SHA256, row["id"]) if row["sha256_enc"] else "",
+            "created_at": row["created_at"],
+            "uploaded": row["uploaded_at"] is not None,
+        })
+    return children
+
+
+def _existing_categories(conn, user_id: UUID, ids: list[str]) -> list[str]:
+    """Только категории этого пользователя, которые есть сейчас: ссылка на
+    удалённую или чужую категорию молча отбрасывается."""
+    if not ids:
+        return []
+    rows = conn.execute(
+        "select id from categories where user_id = %s and id = any(%s)",
+        (user_id, [UUID(i) for i in ids]),
+    ).fetchall()
+    found = {str(r["id"]) for r in rows}
+    return sorted(i for i in ids if i in found)
+
+
+def _write_children(conn, dk: DataKey, caller: Caller, item_id: UUID, new: dict[str, Any],
+                    old: dict[str, Any], doomed: list[str]) -> None:
+    """Записать категории, теги, чек-лист и вложения, если они поменялись.
+    Ключи хранения удалённых вложений складываются в doomed: файлы стираются
+    после фиксации транзакции, иначе откат оставил бы запись без файла."""
+    if new["categories"] != old["categories"]:
+        conn.execute("delete from item_categories where item_id = %s", (item_id,))
+        if new["categories"]:
+            conn.execute(
+                """
+                insert into item_categories (item_id, category_id)
+                select %s, id from categories where id = any(%s) and user_id = %s
+                """,
+                (item_id, [UUID(c) for c in new["categories"]], caller.user_id),
+            )
+
+    if [t.casefold() for t in new["tags"]] != [t.casefold() for t in old["tags"]] or new["tags"] != old["tags"]:
+        conn.execute("delete from item_tags where item_id = %s", (item_id,))
+        for tag in new["tags"]:
+            bidx = dk.blind_index(TAG, tag)
+            conn.execute(
+                "insert into item_tags (item_id, tag_bidx, tag_enc) values (%s, %s, %s) on conflict do nothing",
+                (item_id, bidx, dk.encrypt_text(tag, TAG, bidx)),
+            )
+
+    if new["checklist"] != old["checklist"]:
+        conn.execute("delete from checklist_items where item_id = %s", (item_id,))
+        for entry in new["checklist"]:
+            entry_id = UUID(entry["id"])
+            conn.execute(
+                """
+                insert into checklist_items (id, item_id, text_enc, done, position)
+                     values (%s, %s, %s, %s, %s)
+                """,
+                (entry_id, item_id, dk.encrypt_text(entry["text"], CHECKLIST_TEXT, entry_id),
+                 entry["done"], entry["position"]),
+            )
+
+    old_ids = {a["id"] for a in old["attachments"]}
+    new_ids = {a["id"] for a in new["attachments"]}
+    removed = old_ids - new_ids
+    if removed:
+        for row in conn.execute(
+            "delete from attachments where item_id = %s and id = any(%s) returning storage_key",
+            (item_id, [UUID(a) for a in removed]),
+        ).fetchall():
+            doomed.append(row["storage_key"])
+    for meta in new["attachments"]:
+        if meta["id"] in old_ids:
+            continue
+        attachment_id = UUID(meta["id"])
+        conn.execute(
+            """
+            insert into attachments (id, item_id, filename_enc, mime, size_bytes, sha256_enc,
+                                     storage_key, created_at)
+                 values (%s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (attachment_id, item_id, dk.encrypt_text(meta["name"], ATTACHMENT_NAME, attachment_id),
+             meta["mime"], meta["size"], dk.encrypt_text(meta["sha256"], ATTACHMENT_SHA256, attachment_id),
+             f"{caller.user_id}/{attachment_id}", meta["created_at"]),
+        )
+
+
+def remove_files(storage_keys: list[str]) -> None:
+    """Стереть файлы вложений, чьи описания уже удалены из базы."""
+    root = Path(settings().attachments_dir)
+    for key in storage_keys:
+        try:
+            (root / key).unlink(missing_ok=True)
+        except OSError as exc:
+            # Не страшно: оставшийся файл подберёт обслуживание (housekeeping).
+            log.warning("файл вложения не удалён (%s): %s", key, exc)
 
 
 def _device_name(conn, device_id: Optional[UUID]) -> Optional[str]:
@@ -113,8 +278,10 @@ def _device_name(conn, device_id: Optional[UUID]) -> Optional[str]:
     return row["name"] if row else None
 
 
-def _out(dk: DataKey, row: dict[str, Any], device: Optional[str]) -> SyncItemOut:
+def _out(dk: DataKey, row: dict[str, Any], device: Optional[str], children: dict[str, list]) -> SyncItemOut:
     content = _content(dk, row)
+    checklist = sorted(children["checklist"], key=lambda e: (e["position"], e["id"]))
+    attachments = sorted(children["attachments"], key=lambda a: (a["created_at"], a["id"]))
     return SyncItemOut(
         id=row["id"],
         title=content["title"],
@@ -129,6 +296,10 @@ def _out(dk: DataKey, row: dict[str, Any], device: Optional[str]) -> SyncItemOut
         deleted_at=row["deleted_at"],
         rev=row["rev"],
         updated_by=device,
+        category_ids=sorted(children["categories"]),
+        tags=sorted(children["tags"], key=lambda t: (t.casefold(), t)),
+        checklist=[ChecklistEntry(**e) for e in checklist],
+        attachments=[AttachmentOut(**a) for a in attachments],
     )
 
 
@@ -179,9 +350,21 @@ def _update(conn, dk: DataKey, caller: Caller, row: dict[str, Any], data: dict[s
     ).fetchone()
 
 
-def apply_change(conn, dk: DataKey, caller: Caller, change: SyncChange) -> SyncResult:
+def _result_item(conn, dk: DataKey, row: dict[str, Any]) -> SyncItemOut:
+    children = _load_children(conn, dk, [row["id"]])[row["id"]]
+    return _out(dk, row, _device_name(conn, row["updated_by_device"]), children)
+
+
+def apply_change(conn, dk: DataKey, caller: Caller, change: SyncChange, doomed: list[str],
+                 aliases: Optional[dict[str, str]] = None) -> SyncResult:
     item_id = change.item.id
-    mine = normalize(_from_in(change.item))
+    sent = normalize(_from_in(change.item))
+    mine = dict(sent)
+    if aliases and mine["categories"] is not None:
+        # Категория этого же обмена оказалась повтором уже существующей —
+        # запись сразу получает существующую, а не теряет категорию.
+        mine["categories"] = [aliases.get(c, c) for c in mine["categories"]]
+    mine = normalize(mine)
 
     row = conn.execute("select * from items where id = %s for update", (item_id,)).fetchone()
 
@@ -191,18 +374,26 @@ def apply_change(conn, dk: DataKey, caller: Caller, change: SyncChange) -> SyncR
         # нельзя, молча терять правку — тоже: решает человек.
         if change.base_rev > 0 and not change.force and _deleted_forever(conn, caller.user_id, item_id):
             return SyncResult(id=item_id, result="conflict", detail="удалена навсегда на другом устройстве")
-        row = _insert(conn, dk, caller, item_id, mine)
-        return SyncResult(id=item_id, result="ok", rev=row["rev"])
+        data = normalize(fill_missing(mine, None))
+        data["categories"] = _existing_categories(conn, caller.user_id, data["categories"])
+        row = _insert(conn, dk, caller, item_id, data)
+        _write_children(conn, dk, caller, item_id, data, EMPTY_CHILDREN, doomed)
+        if same(data, fill_missing(sent, None)):
+            return SyncResult(id=item_id, result="ok", rev=row["rev"])
+        return SyncResult(id=item_id, result="merged", rev=row["rev"], item=_result_item(conn, dk, row))
 
     if row["user_id"] != caller.user_id:
         # Совпадение id с чужой записью: ни подтверждать, ни раскрывать её нельзя.
         return SyncResult(id=item_id, result="rejected", detail="id занят")
 
-    theirs = _from_row(dk, row)
+    children = _load_children(conn, dk, [item_id])[item_id]
+    theirs = normalize(_from_row(dk, row, children))
+    mine = normalize(fill_missing(mine, theirs))
+    sent = normalize(fill_missing(sent, theirs))
 
     if change.force or change.base_rev == row["rev"]:
         # Человек выбрал эту версию — или с момента базы запись никто не трогал.
-        merged, conflicts = mine, []
+        merged, conflicts = dict(mine), []
     else:
         base = _from_in(change.base) if change.base is not None else None
         outcome = merge(base, mine, theirs)
@@ -213,24 +404,22 @@ def apply_change(conn, dk: DataKey, caller: Caller, change: SyncChange) -> SyncR
             id=item_id,
             result="conflict",
             rev=row["rev"],
-            item=_out(dk, row, _device_name(conn, row["updated_by_device"])),
+            item=_out(dk, row, _device_name(conn, row["updated_by_device"]), children),
             detail=", ".join(conflicts),
         )
 
+    merged["categories"] = _existing_categories(conn, caller.user_id, merged["categories"])
     if not same(merged, theirs):
         row = _update(conn, dk, caller, row, merged)
+        _write_children(conn, dk, caller, item_id, merged, theirs, doomed)
 
-    if same(merged, mine):
+    # «Принято как есть» — только если на сервере теперь ровно то, что устройство прислало.
+    if same(merged, sent):
         return SyncResult(id=item_id, result="ok", rev=row["rev"])
-    return SyncResult(
-        id=item_id,
-        result="merged",
-        rev=row["rev"],
-        item=_out(dk, row, _device_name(conn, row["updated_by_device"])),
-    )
+    return SyncResult(id=item_id, result="merged", rev=row["rev"], item=_result_item(conn, dk, row))
 
 
-def apply_deletion(conn, dk: DataKey, caller: Caller, deletion: SyncDeletion) -> SyncResult:
+def apply_deletion(conn, dk: DataKey, caller: Caller, deletion: SyncDeletion, doomed: list[str]) -> SyncResult:
     row = conn.execute(
         "select * from items where id = %s and user_id = %s for update",
         (deletion.id, caller.user_id),
@@ -245,15 +434,121 @@ def apply_deletion(conn, dk: DataKey, caller: Caller, deletion: SyncDeletion) ->
             id=deletion.id,
             result="conflict",
             rev=row["rev"],
-            item=_out(dk, row, _device_name(conn, row["updated_by_device"])),
+            item=_result_item(conn, dk, row),
             detail="изменена на другом устройстве",
         )
 
+    doomed.extend(
+        r["storage_key"]
+        for r in conn.execute("select storage_key from attachments where item_id = %s", (deletion.id,)).fetchall()
+    )
     # Удаление записывается в журнал с этим устройством: по журналу остальные
     # устройства узнают, что запись ушла навсегда.
     conn.execute("update items set updated_by_device = %s where id = %s", (caller.device_id, deletion.id))
     conn.execute("delete from items where id = %s and user_id = %s", (deletion.id, caller.user_id))
     return SyncResult(id=deletion.id, result="gone")
+
+
+# --------------------------------------------------------------- категории
+
+def categories_tag(conn, user_id: UUID) -> str:
+    version = conn.execute(
+        "select categories_version from users where id = %s", (user_id,)
+    ).fetchone()["categories_version"]
+    return f"v{version}"
+
+
+def list_categories(conn, dk: DataKey, user_id: UUID) -> list[SyncCategoryOut]:
+    rows = conn.execute(
+        "select id, name_enc, color, position from categories where user_id = %s", (user_id,)
+    ).fetchall()
+    result = [
+        SyncCategoryOut(
+            id=row["id"],
+            name=dk.decrypt_text(row["name_enc"], CATEGORY_NAME, row["id"]),
+            color=row["color"],
+            position=row["position"],
+        )
+        for row in rows
+    ]
+    # Порядок — здесь, после расшифровки: база имён не видит.
+    result.sort(key=lambda c: (c.position, c.name.casefold(), str(c.id)))
+    return result
+
+
+def _category_out(dk: DataKey, row: dict[str, Any]) -> SyncCategoryOut:
+    return SyncCategoryOut(
+        id=row["id"],
+        name=dk.decrypt_text(row["name_enc"], CATEGORY_NAME, row["id"]),
+        color=row["color"],
+        position=row["position"],
+    )
+
+
+def apply_category_change(conn, dk: DataKey, caller: Caller, category: SyncCategoryIn) -> CategoryResult:
+    row = conn.execute("select * from categories where id = %s for update", (category.id,)).fetchone()
+    if row is not None and row["user_id"] != caller.user_id:
+        return CategoryResult(id=category.id, result="rejected", detail="id занят")
+
+    bidx = dk.blind_index(CATEGORY_NAME, category.name)
+    clash = conn.execute(
+        "select * from categories where user_id = %s and name_bidx = %s and id <> %s",
+        (caller.user_id, bidx, category.id),
+    ).fetchone()
+    if clash is not None:
+        if row is None:
+            # Такую же категорию завели на другом устройстве, пока не было связи:
+            # устройство переводит свои записи на неё, а свою убирает.
+            return CategoryResult(id=category.id, result="duplicate", category=_category_out(dk, clash))
+        return CategoryResult(
+            id=category.id, result="rejected", category=_category_out(dk, row),
+            detail="категория с таким именем уже есть",
+        )
+
+    if row is None:
+        conn.execute(
+            """
+            insert into categories (id, user_id, name_enc, name_bidx, color, position, updated_by_device)
+                 values (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (category.id, caller.user_id, dk.encrypt_text(category.name, CATEGORY_NAME, category.id),
+             bidx, category.color, category.position, caller.device_id),
+        )
+        bump_categories(conn, caller.user_id)
+        return CategoryResult(id=category.id, result="ok")
+
+    current = _category_out(dk, row)
+    if (current.name, current.color.upper(), current.position) != (category.name, category.color, category.position):
+        conn.execute(
+            """
+            update categories
+               set name_enc = %s, name_bidx = %s, color = %s, position = %s, updated_by_device = %s
+             where id = %s
+            """,
+            (dk.encrypt_text(category.name, CATEGORY_NAME, category.id), bidx, category.color,
+             category.position, caller.device_id, category.id),
+        )
+        bump_categories(conn, caller.user_id)
+    return CategoryResult(id=category.id, result="ok")
+
+
+def apply_category_deletion(conn, caller: Caller, category_id: UUID) -> CategoryResult:
+    row = conn.execute(
+        "select id from categories where id = %s and user_id = %s for update", (category_id, caller.user_id)
+    ).fetchone()
+    if row is None:
+        return CategoryResult(id=category_id, result="gone")
+    # Записи с этой категорией уходят на устройства заново — уже без неё.
+    conn.execute(
+        """
+        update items set updated_by_device = %s
+         where id in (select item_id from item_categories where category_id = %s)
+        """,
+        (caller.device_id, category_id),
+    )
+    conn.execute("delete from categories where id = %s", (category_id,))
+    bump_categories(conn, caller.user_id)
+    return CategoryResult(id=category_id, result="gone")
 
 
 def insert_acks(conn, caller: Caller, acks: list[AckIn]) -> None:
@@ -270,13 +565,17 @@ def insert_acks(conn, caller: Caller, acks: list[AckIn]) -> None:
         )
 
 
-def _guarded(conn, action, fallback_id: UUID) -> SyncResult:
-    """Каждая правка — в своей точке сохранения: одна некорректная не ломает остальные."""
+def _guarded(conn, action, fallback_id: UUID, doomed: list[str], result_type=SyncResult):
+    """Каждая правка — в своей точке сохранения: одна некорректная не ломает остальные.
+    Файлы, которые правка собралась стереть, стираются, только если она прошла."""
+    mine: list[str] = []
     try:
         with conn.transaction():
-            return action()
+            result = action(mine)
     except psycopg.errors.IntegrityError as exc:
-        return SyncResult(id=fallback_id, result="rejected", detail=exc.diag.constraint_name or "ограничение базы")
+        return result_type(id=fallback_id, result="rejected", detail=exc.diag.constraint_name or "ограничение базы")
+    doomed.extend(mine)
+    return result
 
 
 # -------------------------------------------------------------- обработчики
@@ -290,13 +589,32 @@ def sync(body: SyncRequest, caller: Caller = Depends(current_caller)) -> SyncRes
 
         results: list[SyncResult] = []
         deletion_results: list[SyncResult] = []
+        category_results: list[CategoryResult] = []
+        doomed: list[str] = []
         if not reset:
+            for category in body.category_changes:
+                category_results.append(_guarded(
+                    conn, lambda _, c=category: apply_category_change(conn, dk, caller, c),
+                    category.id, doomed, CategoryResult,
+                ))
+            for category_id in body.category_deletions:
+                category_results.append(_guarded(
+                    conn, lambda _, i=category_id: apply_category_deletion(conn, caller, i),
+                    category_id, doomed, CategoryResult,
+                ))
+            aliases = {
+                str(r.id): str(r.category.id)
+                for r in category_results
+                if r.result == "duplicate" and r.category is not None
+            }
             for change in body.changes:
-                results.append(_guarded(conn, lambda c=change: apply_change(conn, dk, caller, c), change.item.id))
+                results.append(_guarded(
+                    conn, lambda d, c=change: apply_change(conn, dk, caller, c, d, aliases), change.item.id, doomed,
+                ))
             for deletion in body.deletions:
-                deletion_results.append(
-                    _guarded(conn, lambda d=deletion: apply_deletion(conn, dk, caller, d), deletion.id)
-                )
+                deletion_results.append(_guarded(
+                    conn, lambda d, x=deletion: apply_deletion(conn, dk, caller, x, d), deletion.id, doomed,
+                ))
             insert_acks(conn, caller, body.acks)
 
         since_at, since_id = (EPOCH, ZERO_ID) if reset else decode_cursor(body.cursor)
@@ -332,7 +650,8 @@ def sync(body: SyncRequest, caller: Caller = Depends(current_caller)) -> SyncRes
             ).fetchall()
         ]
 
-        items = [_out(dk, row, row["device_name"]) for row in rows]
+        page_children = _load_children(conn, dk, [row["id"] for row in rows])
+        items = [_out(dk, row, row["device_name"], page_children[row["id"]]) for row in rows]
         cursor = (
             encode_cursor(rows[-1]["updated_at"], rows[-1]["id"])
             if more
@@ -348,7 +667,13 @@ def sync(body: SyncRequest, caller: Caller = Depends(current_caller)) -> SyncRes
             "select timezone, quiet_enabled, quiet_from, quiet_to from users where id = %s",
             (caller.user_id,),
         ).fetchone()
-        settings = SyncSettings(**user)
+        quiet = SyncSettings(**user)
+
+        tag = categories_tag(conn, caller.user_id)
+        categories = None if (tag == body.categories_tag and not reset) else list_categories(conn, dk, caller.user_id)
+
+    # Транзакция зафиксирована — теперь можно стереть файлы удалённых вложений.
+    remove_files(doomed)
 
     return SyncResponse(
         instance_id=instance_id,
@@ -359,7 +684,10 @@ def sync(body: SyncRequest, caller: Caller = Depends(current_caller)) -> SyncRes
         deleted=deleted,
         cursor=cursor,
         more=more,
-        settings=settings,
+        settings=quiet,
+        category_results=category_results,
+        categories=categories,
+        categories_tag=tag,
     )
 
 

@@ -1,13 +1,15 @@
 // Общие части экранов панели.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { urgencyOf, type Urgency } from "../lib/domain";
 import * as F from "../lib/format";
 import { plural, t } from "../lib/i18n";
 import type { Conflict, Item, Priority, Status, SyncStatus } from "../lib/types";
 import { isOpen } from "../lib/types";
 import { useApp } from "./App";
-import { IconBack, IconCheck, IconLater } from "./icons";
+import { ContentMarks, hasContentMarks } from "./content";
+import { IconBack, IconCheck, IconClose, IconLater } from "./icons";
 
 export const urgencyColor: Record<Urgency, string> = {
   none: "var(--line)",
@@ -21,11 +23,12 @@ export const urgencyColor: Record<Urgency, string> = {
 // ------------------------------------------------------------------ верх экрана
 
 export function TopBar({ title, onBack, children }: { title: string; onBack?: () => void; children?: ReactNode }) {
-  const { back } = useApp();
+  const { back, closeTop } = useApp();
+  const label = closeTop ? t("close") : t("back");
   return (
     <div className="topbar">
-      <button className="icon-btn" onClick={onBack ?? back} title={t("back")} aria-label={t("back")}>
-        <IconBack />
+      <button className="icon-btn" onClick={onBack ?? back} title={label} aria-label={label}>
+        {closeTop ? <IconClose /> : <IconBack />}
       </button>
       <div className="titles">
         <h2>{title}</h2>
@@ -120,9 +123,11 @@ export function StatusLabel({ status }: { status: Status }) {
  * наведении — «выполнить» и «на день позже» (на телефоне это смахивания).
  */
 export function ItemRow({ item, compact }: { item: Item; compact?: boolean }) {
-  const { now, push, run, snack } = useApp();
+  const { now, push, run, snack, route } = useApp();
   const urgency = urgencyOf(item, now);
   const open = isOpen(item);
+  // В главном окне карточка открыта рядом со списком — её строка подсвечена.
+  const selected = (route.name === "item" || route.name === "edit") && route.id === item.id;
 
   const done = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -136,17 +141,23 @@ export function ItemRow({ item, compact }: { item: Item; compact?: boolean }) {
   };
 
   return (
-    <div className={open ? "row" : "row closed"} onClick={() => push({ name: "item", id: item.id })} role="button">
+    <div
+      className={["row", open ? "" : "closed", selected ? "selected" : ""].join(" ")}
+      onClick={() => push({ name: "item", id: item.id })}
+      role="button"
+      aria-current={selected || undefined}
+    >
       <div className="stripe" style={{ background: open ? urgencyColor[urgency] : "transparent" }} />
       <div className="body">
         <div className="title">{item.title}</div>
-        {open && (item.deadlineAt !== null || item.priority !== "normal" || item.status === "active") && (
+        {open && (item.deadlineAt !== null || item.priority !== "normal" || item.status === "active" || hasContentMarks(item)) && (
           <div className="meta">
             {item.deadlineAt !== null && (
               <span className={urgency === "overdue" ? "overdue" : ""}>{F.deadline(item.deadlineAt, now)}</span>
             )}
             <PriorityLabel priority={item.priority} />
             {item.status === "active" && <StatusLabel status="active" />}
+            <ContentMarks item={item} />
           </div>
         )}
         {!open && !compact && (
@@ -274,8 +285,15 @@ export function Confirm({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onCancel]);
-  return (
-    <div className="scrim" onPointerDown={(e) => e.target === e.currentTarget && onCancel()}>
+  // Окно — поверх всего окна приложения, а не внутри колонки, где его открыли.
+  // Щелчки в нём не уходят к строкам и карточкам под ним.
+  return createPortal(
+    <div
+      className="scrim"
+      onPointerDown={(e) => e.target === e.currentTarget && onCancel()}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.stopPropagation()}
+    >
       <div className="dialog" role="dialog" aria-modal="true">
         <h3>{title}</h3>
         {text && <p>{text}</p>}
@@ -289,11 +307,24 @@ export function Confirm({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
 // ---------------------------------------------------------------- конфликты
+
+/** Плашка: сервер не принимает файлы — кончилось место. Правки задач при этом уходят. */
+export function StorageBanner() {
+  const { snap } = useApp();
+  if (snap.storageProblem !== "quota" && snap.storageProblem !== "disk") return null;
+  return (
+    <div className="banner warn" role="status">
+      <span className="dot" />
+      <span>{t(snap.storageProblem === "quota" ? "storage_quota" : "storage_disk")}</span>
+    </div>
+  );
+}
 
 /** Плашка над списками: есть записи, у которых нужно выбрать версию. */
 export function ConflictsBanner() {

@@ -78,7 +78,14 @@ def database(master_key_file):
 
 
 @pytest.fixture(scope="session")
-def app(database, master_key_file):
+def attachments_dir(workdir):
+    path = workdir / "attachments"
+    path.mkdir()
+    return path
+
+
+@pytest.fixture(scope="session")
+def app(database, master_key_file, attachments_dir):
     # Настройки читаются один раз за процесс — поэтому окружение задаётся до
     # первого импорта приложения. Пороги занижены, чтобы проверки шли быстро.
     os.environ.update({
@@ -87,6 +94,8 @@ def app(database, master_key_file):
         "LOGIN_MAX_FAILURES": "3",
         "LOGIN_MAX_FAILURES_PER_IP": "6",
         "MAX_REQUEST_BYTES": str(64 * 1024),
+        "MAX_ATTACHMENT_BYTES": str(300 * 1024),
+        "ATTACHMENTS_DIR": str(attachments_dir),
         "EXPOSE_API_DOCS": "0",
     })
     from fmn import config, keys

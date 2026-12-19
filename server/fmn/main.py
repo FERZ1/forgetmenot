@@ -9,11 +9,11 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from . import db, keys, security
-from .api import auth, items, sync
+from .api import attachments, auth, items, sync
 from .config import settings
 from .crypto import DecryptionError, MasterKeyError
 
-VERSION = "0.2.0"
+VERSION = "0.4.0"
 
 logging.basicConfig(
     level=logging.INFO,
@@ -65,16 +65,23 @@ class BodySizeLimit:
     Основное ограничение стоит в Caddy. Это — второй рубеж на случай, если
     приложение когда-нибудь окажется доступно мимо прокси. Проверяется и
     заголовок Content-Length, и фактически прочитанный объём: тело без
-    заголовка длины (передача кусками) тоже не пройдёт.
+    заголовка длины (передача кусками) тоже не пройдёт. Больше — только у
+    загрузки файла вложения, и только на её адресе.
     """
 
-    def __init__(self, app, max_bytes: int) -> None:
+    UPLOAD_PREFIX = "/api/v1/attachments/"
+
+    def __init__(self, app, max_bytes: int, upload_bytes: int) -> None:
         self.app = app
-        self.max_bytes = max_bytes
+        self.default_bytes = max_bytes
+        self.upload_bytes = upload_bytes
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
+
+        upload = scope.get("method") == "PUT" and scope.get("path", "").startswith(self.UPLOAD_PREFIX)
+        max_bytes = self.upload_bytes if upload else self.default_bytes
 
         for name, value in scope.get("headers", []):
             if name == b"content-length":
@@ -82,7 +89,7 @@ class BodySizeLimit:
                     declared = int(value)
                 except ValueError:
                     return await self._reply(scope, send, 400, "Неверный заголовок Content-Length")
-                if declared > self.max_bytes:
+                if declared > max_bytes:
                     return await self._reply(scope, send, 413, "Запрос слишком большой")
 
         received = 0
@@ -92,7 +99,7 @@ class BodySizeLimit:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > self.max_bytes:
+                if received > max_bytes:
                     raise RequestTooLarge()
             return message
 
@@ -106,11 +113,12 @@ class BodySizeLimit:
         await response(scope, no_body, send)
 
 
-app.add_middleware(BodySizeLimit, max_bytes=_cfg.max_request_bytes)
+app.add_middleware(BodySizeLimit, max_bytes=_cfg.max_request_bytes, upload_bytes=_cfg.max_attachment_bytes)
 
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(items.router, prefix="/api/v1")
 app.include_router(sync.router, prefix="/api/v1")
+app.include_router(attachments.router, prefix="/api/v1")
 
 
 @app.exception_handler(DecryptionError)

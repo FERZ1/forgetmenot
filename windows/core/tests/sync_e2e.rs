@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use chrono::NaiveTime;
 use fmn_core::account::MemoryTokens;
-use fmn_core::model::{Item, Priority, Status};
+use fmn_core::model::{Content, Item, Priority, Status};
 use fmn_core::reminders::QuietHours;
 use fmn_core::store::Store;
 use fmn_core::sync::SyncStatus;
@@ -17,7 +17,12 @@ use fmn_core::Core;
 use tokio::runtime::Handle;
 
 fn device() -> Core {
-    Core::with_store(Arc::new(Store::in_memory().unwrap()), Arc::new(MemoryTokens::default()), Handle::current())
+    let files = std::env::temp_dir().join(format!("fmn-e2e-files-{}", uuid::Uuid::new_v4()));
+    Core::with_store(Arc::new(Store::in_memory().unwrap()), files, Arc::new(MemoryTokens::default()), Handle::current())
+}
+
+fn none() -> Content {
+    Content::default()
 }
 
 fn get(c: &Core, id: &str) -> Option<Item> {
@@ -72,8 +77,8 @@ async fn two_devices_against_real_server() {
     let deadline = (now_ms() / MINUTE) * MINUTE + DAY;
 
     // 0. Компьютер до входа: записи есть, тихие часы свои.
-    let milk = pc.repo.create("Купить молоко", "", Some(deadline), Priority::Normal, &[60, 0], now_ms()).unwrap();
-    let note = pc.repo.create("Идея без срока", "текст", None, Priority::Low, &[], now_ms()).unwrap();
+    let milk = pc.repo.create("Купить молоко", "", Some(deadline), Priority::Normal, &[60, 0], &none(), now_ms()).unwrap();
+    let note = pc.repo.create("Идея без срока", "текст", None, Priority::Low, &[], &none(), now_ms()).unwrap();
     let custom = QuietHours { enabled: true, from: NaiveTime::from_hms_opt(22, 0, 0).unwrap(), to: NaiveTime::from_hms_opt(7, 0, 0).unwrap() };
     pc.settings.update(|s| s.quiet = custom.into());
     ok!(pc.sync.status() == SyncStatus::Off && dirty(&pc) == 2, "без входа: обмена нет, 2 записи ждут");
@@ -138,7 +143,7 @@ async fn two_devices_against_real_server() {
     ok!(get(&pc, &note.id).is_none(), "удалено навсегда → исчезло с компьютера");
 
     // 8. Удалили там, а здесь правили — выбор; «вернуть».
-    let call = pc.repo.create("Позвонить маме", "", None, Priority::Normal, &[], now_ms()).unwrap();
+    let call = pc.repo.create("Позвонить маме", "", None, Priority::Normal, &[], &none(), now_ms()).unwrap();
     pc.sync.sync_now().await;
     phone.sync.sync_now().await;
     phone.repo.delete_forever(&call.id, now_ms()).unwrap();
@@ -160,7 +165,7 @@ async fn two_devices_against_real_server() {
     ok!(pc.settings.get().quiet_hours() == q, "тихие часы телефона → на компьютере");
 
     // 10. Реакция на звонок и эхо.
-    let task = pc.repo.create("Звонок", "", Some(deadline), Priority::High, &[15], now_ms()).unwrap();
+    let task = pc.repo.create("Звонок", "", Some(deadline), Priority::High, &[15], &none(), now_ms()).unwrap();
     pc.sync.sync_now().await;
     phone.sync.sync_now().await;
     let fire_at = deadline - 15 * MINUTE;
@@ -169,6 +174,106 @@ async fn two_devices_against_real_server() {
     let session = pc.account.current().unwrap();
     let state = pc.sync.api().ack_state(&session, &task.id, fire_at).await.unwrap();
     ok!(state.answered_elsewhere(true), "компьютер видит ответ на звонок с телефона");
+
+    // 10а. Категории: заведённая на компьютере — у телефона, вместе с записью в ней.
+    // Имена со своей меткой: сервер проверок помнит категории прошлых прогонов.
+    let run = uuid::Uuid::new_v4().to_string()[..6].to_string();
+    let shop = pc.repo.create_category(&format!("Магазин {run}"), "#D9A422").unwrap();
+    let build = pc.repo.create("Собрать ПК Иванову", "", Some(deadline), Priority::High, &[60],
+        &Content { category_ids: vec![shop.id.clone()], tags: vec!["ПК".into()], ..none() }, now_ms()).unwrap();
+    pc.sync.sync_now().await;
+    phone.sync.sync_now().await;
+    ok!(phone.repo.categories().unwrap().iter().any(|c| c.id == shop.id && c.name == shop.name && c.color == "#D9A422"),
+        "категория компьютера — на телефоне");
+    ok!(get(&phone, &build.id).unwrap().content.category_ids == vec![shop.id.clone()], "запись приехала в своей категории");
+
+    // 10б. Та же категория, заведённая на телефоне без сверки, — становится одной.
+    let dup = phone.repo.create_category(&format!("Работа {run}"), "#2F5FC4").unwrap();
+    let pc_work = pc.repo.create_category(&format!("работа {run}"), "#8FB4E8").unwrap();
+    let report = phone.repo.create("Отчёт по заявкам", "", None, Priority::Normal, &[],
+        &Content { category_ids: vec![dup.id.clone()], ..none() }, now_ms()).unwrap();
+    pc.sync.sync_now().await;
+    phone.sync.sync_now().await;
+    let phone_cats = phone.repo.categories().unwrap();
+    ok!(phone_cats.iter().filter(|c| c.name.to_lowercase() == format!("работа {run}")).count() == 1
+        && phone_cats.iter().any(|c| c.id == pc_work.id), "повтор категории слит в одну");
+    ok!(get(&phone, &report.id).unwrap().content.category_ids == vec![pc_work.id.clone()], "запись переехала в существующую");
+    pc.sync.sync_now().await;
+    ok!(get(&pc, &report.id).unwrap().content.category_ids == vec![pc_work.id.clone()], "и на компьютере она там же");
+
+    // 10в. Чек-лист: отмечено на телефоне, переписано на компьютере — сходится.
+    let mem = pc.repo.check_add(&build.id, "Память").unwrap().unwrap();
+    let psu = pc.repo.check_add(&build.id, "Блок питания").unwrap().unwrap();
+    pc.sync.sync_now().await;
+    phone.sync.sync_now().await;
+    phone.repo.check_set(&build.id, &mem.id, None, Some(true)).unwrap();
+    pc.repo.check_set(&build.id, &psu.id, Some("Блок питания 750 Вт"), None).unwrap();
+    phone.sync.sync_now().await;
+    pc.sync.sync_now().await;
+    phone.sync.sync_now().await;
+    let checks = |c: &Core| -> Vec<(String, bool)> {
+        get(c, &build.id).unwrap().content.checklist.into_iter().map(|e| (e.text, e.done)).collect()
+    };
+    let expected = vec![("Память".to_string(), true), ("Блок питания 750 Вт".to_string(), false)];
+    ok!(checks(&pc) == expected && checks(&phone) == expected && conflicts(&pc).is_empty(), "чек-лист слит с двух устройств");
+
+    // 10г. Теги с двух сторон объединяются.
+    edit(&phone, &build.id, |i| i.content.tags.push("клиент".into()));
+    phone.sync.sync_now().await;
+    pc.sync.sync_now().await;
+    let mut tags = get(&pc, &build.id).unwrap().content.tags;
+    tags.sort();
+    ok!(tags == vec!["ПК".to_string(), "клиент".to_string()], "теги объединены");
+
+    // 10д. Вложение: добавлено на компьютере — скачивается на телефоне.
+    let source = std::env::temp_dir().join(format!("fmn-e2e-{}-схема.pdf", uuid::Uuid::new_v4()));
+    let bytes: Vec<u8> = (0..150_000u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&source, &bytes).unwrap();
+    let file = pc.repo.attach(&build.id, &source).unwrap();
+    pc.sync.sync_now().await;
+    pc.sync.sync_now().await;
+    phone.sync.sync_now().await;
+    let on_phone = get(&phone, &build.id).unwrap().content.attachments;
+    ok!(on_phone.len() == 1 && on_phone[0].uploaded && on_phone[0].size == bytes.len() as i64, "описание и «загружено» — на телефоне");
+    let path = phone.sync.fetch_attachment(&build.id, &file.id).await.unwrap();
+    ok!(std::fs::read(&path).unwrap() == bytes, "телефон скачал тот же файл");
+
+    // 10е. Убрано на телефоне — уходит и с компьютера, вместе с файлом.
+    phone.repo.detach(&build.id, &file.id).unwrap();
+    phone.sync.sync_now().await;
+    pc.sync.sync_now().await;
+    ok!(get(&pc, &build.id).unwrap().content.attachments.is_empty() && pc.repo.local_file(&file.id).is_none(),
+        "вложение убрано везде, файл стёрт");
+
+    // 10ж. Категорию удалили на телефоне — у компьютера её нет, записи без неё.
+    phone.repo.delete_category(&shop.id).unwrap();
+    phone.sync.sync_now().await;
+    pc.sync.sync_now().await;
+    ok!(pc.repo.categories().unwrap().iter().all(|c| c.id != shop.id)
+        && get(&pc, &build.id).unwrap().content.category_ids.is_empty(), "удалённая категория пропала, записи на месте");
+    let _ = std::fs::remove_file(&source);
+
+    // 10з. Переход со старой версии программы: она не хранила содержимое записей,
+    // а база (версия сервера) с ним есть. Правка после обновления не должна его стереть,
+    // а само содержимое — вернуться и на это устройство.
+    phone.sync.sync_now().await;
+    pc.repo.check_add(&build.id, "Кулер").unwrap();
+    pc.sync.sync_now().await;
+    phone.sync.sync_now().await;
+    let mut old = phone.repo.raw(&build.id).unwrap().unwrap();
+    ok!(old.item.content.checklist.len() == 3, "до перехода: чек-лист из трёх пунктов на телефоне");
+    old.item.content = none();
+    phone.store.upsert(&old).unwrap();
+    for key in ["content_from_bases", "content_refresh", "content_ready"] {
+        phone.store.kv_del(key).unwrap();
+    }
+    edit(&phone, &build.id, |i| i.title = "Собрать ПК Иванову (срочно)".into());
+    phone.sync.sync_now().await;
+    pc.sync.sync_now().await;
+    let texts = |c: &Core| -> Vec<String> { get(c, &build.id).unwrap().content.checklist.into_iter().map(|e| e.text).collect() };
+    ok!(texts(&pc).len() == 3 && texts(&pc).contains(&"Кулер".to_string()), "правка после перехода не стёрла чек-лист");
+    ok!(texts(&phone) == texts(&pc) && get(&pc, &build.id).unwrap().title.ends_with("(срочно)"), "содержимое вернулось, правка дошла");
+    ok!(phone.account.content_ready(), "перекачка после перехода закончена");
 
     // 11. Компьютер отключили: «нужен вход», после входа всё на месте.
     let pc_device = pc.account.current().unwrap().state.device_id;

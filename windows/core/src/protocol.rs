@@ -3,7 +3,7 @@
 
 use serde_json::{json, Value};
 
-use crate::model::{Item, Priority, Status};
+use crate::model::{Attachment, Category, ChecklistEntry, Content, Item, Priority, Status};
 use crate::reminders::{self, QuietHours};
 use crate::time;
 
@@ -23,6 +23,7 @@ pub struct ServerItem {
     pub deleted_at: Option<i64>,
     pub rev: i64,
     pub updated_by: Option<String>,
+    pub content: Content,
     pub json: String,
 }
 
@@ -42,8 +43,18 @@ impl ServerItem {
             completed_at: self.completed_at,
             deleted_at: self.deleted_at,
             snooze_at: local.and_then(|l| l.snooze_at),
+            content: self.content.clone(),
         }
     }
+}
+
+/// Что стало с правкой категории (server/fmn/schemas.py, CategoryResult).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CategoryResultEntry {
+    pub id: String,
+    pub result: String,
+    pub category: Option<Category>,
+    pub detail: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -66,6 +77,10 @@ pub struct SyncReply {
     pub cursor: String,
     pub more: bool,
     pub quiet: Option<QuietHours>,
+    pub category_results: Vec<CategoryResultEntry>,
+    /// Весь список категорий — только если он поменялся с прошлого раза.
+    pub categories: Option<Vec<Category>>,
+    pub categories_tag: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -137,6 +152,7 @@ fn req_moment(o: &Value, key: &str) -> R<i64> {
 
 /// Запись этого устройства для сервера.
 pub fn item_json(item: &Item) -> Value {
+    let c = &item.content;
     json!({
         "id": item.id,
         "title": item.title,
@@ -148,6 +164,76 @@ pub fn item_json(item: &Item) -> Value {
         "created_at": time::iso(item.created_at),
         "completed_at": item.completed_at.map(time::iso),
         "deleted_at": item.deleted_at.map(time::iso),
+        "category_ids": c.category_ids,
+        "tags": c.tags,
+        "checklist": c.checklist.iter().map(|e| json!({
+            "id": e.id, "text": e.text, "done": e.done, "position": e.position,
+        })).collect::<Vec<_>>(),
+        "attachments": c.attachments.iter().map(|a| json!({
+            "id": a.id, "name": a.name, "mime": a.mime, "size": a.size, "sha256": a.sha256,
+            "created_at": time::iso(a.created_at),
+        })).collect::<Vec<_>>(),
+    })
+}
+
+pub fn category_json(category: &Category) -> Value {
+    json!({"id": category.id, "name": category.name, "color": category.color, "position": category.position})
+}
+
+fn strings(o: &Value, key: &str) -> Vec<String> {
+    o.get(key)
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+/// Поля этапа 4. У записи от сервера до этапа 4 (и у баз, сохранённых тогда) их нет — пусто.
+/// Годится и для баз в виде устройства (без ревизии и времени правки).
+pub fn parse_content(o: &Value) -> Content {
+    let checklist = o
+        .get("checklist")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|e| {
+                    Some(ChecklistEntry {
+                        id: str_of(e, "id")?,
+                        text: str_of(e, "text")?,
+                        done: e.get("done").and_then(Value::as_bool).unwrap_or(false),
+                        position: e.get("position").and_then(Value::as_i64).unwrap_or(0) as i32,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let attachments = o
+        .get("attachments")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|e| {
+                    Some(Attachment {
+                        id: str_of(e, "id")?,
+                        name: str_of(e, "name")?,
+                        mime: str_of(e, "mime").unwrap_or_else(|| "application/octet-stream".into()),
+                        size: e.get("size").and_then(Value::as_i64)?,
+                        sha256: str_of(e, "sha256").unwrap_or_default(),
+                        created_at: moment(e, "created_at").ok().flatten()?,
+                        uploaded: e.get("uploaded").and_then(Value::as_bool).unwrap_or(false),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Content { category_ids: strings(o, "category_ids"), tags: strings(o, "tags"), checklist, attachments }
+}
+
+fn parse_category(o: &Value) -> Option<Category> {
+    Some(Category {
+        id: str_of(o, "id")?,
+        name: str_of(o, "name")?,
+        color: str_of(o, "color").unwrap_or_else(|| crate::model::DEFAULT_CATEGORY_COLOR.into()),
+        position: o.get("position").and_then(Value::as_i64).unwrap_or(0) as i32,
     })
 }
 
@@ -171,6 +257,7 @@ pub fn parse_item(o: &Value) -> R<ServerItem> {
         deleted_at: moment(o, "deleted_at")?,
         rev: o.get("rev").and_then(Value::as_i64).ok_or_else(|| bad("rev"))?,
         updated_by: str_of(o, "updated_by"),
+        content: parse_content(o),
         json: o.to_string(),
     })
 }
@@ -226,6 +313,27 @@ pub fn parse_reply(o: &Value) -> R<SyncReply> {
         cursor: req_str(o, "cursor")?,
         more: o.get("more").and_then(Value::as_bool).unwrap_or(false),
         quiet,
+        category_results: o
+            .get("category_results")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|r| {
+                        Some(CategoryResultEntry {
+                            id: str_of(r, "id")?,
+                            result: str_of(r, "result")?,
+                            category: r.get("category").and_then(parse_category),
+                            detail: str_of(r, "detail"),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        categories: o
+            .get("categories")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(parse_category).collect()),
+        categories_tag: str_of(o, "categories_tag").unwrap_or_default(),
     })
 }
 
@@ -327,6 +435,7 @@ mod tests {
             completed_at: None,
             deleted_at: None,
             snooze_at: Some(5),
+            content: Default::default(),
         };
         let v = item_json(&item);
         assert_eq!(v["deadline_at"], "2026-12-18T09:00:00.000Z");

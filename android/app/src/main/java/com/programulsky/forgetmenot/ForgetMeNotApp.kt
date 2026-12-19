@@ -9,6 +9,9 @@ import com.programulsky.forgetmenot.alarm.PendingQueue
 import com.programulsky.forgetmenot.data.Account
 import com.programulsky.forgetmenot.data.AppDatabase
 import com.programulsky.forgetmenot.data.AppSettings
+import com.programulsky.forgetmenot.data.AttachmentFiles
+import com.programulsky.forgetmenot.data.ContentDao
+import com.programulsky.forgetmenot.data.ContentDatabase
 import com.programulsky.forgetmenot.data.ItemsRepository
 import com.programulsky.forgetmenot.sync.Api
 import com.programulsky.forgetmenot.sync.SyncDao
@@ -42,8 +45,14 @@ class AppContainer(app: Context) {
     val scheduler = AlarmScheduler(app, settings, mirror)
 
     private val database: AppDatabase by lazy { AppDatabase.create(app) }
+
+    // Содержимое этапа 4 (категории, теги, чек-листы, вложения) — своей базой, рядом с основной.
+    private val contentDatabase: ContentDatabase by lazy { ContentDatabase.create(app) }
+    val contentDao: ContentDao by lazy { contentDatabase.content() }
+    val files: AttachmentFiles by lazy { AttachmentFiles(app) }
+
     val repository: ItemsRepository by lazy {
-        ItemsRepository(app, database.items(), scheduler).also { it.listener = sync }
+        ItemsRepository(app, database.items(), contentDao, files, scheduler).also { it.listener = sync }
     }
 
     // Синхронизация (этап 2). Вход хранится в обычном хранилище, поэтому всё это —

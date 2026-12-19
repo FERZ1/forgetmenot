@@ -2,7 +2,7 @@
 // браузере (просмотр вёрстки, снимки экранов) — подставное приложение в памяти.
 
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 
 const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -14,9 +14,13 @@ export async function call<T>(cmd: string, args?: Record<string, unknown>): Prom
   return (await loadMock()).call<T>(cmd, args);
 }
 
-/** Подписка на событие приложения; возвращает отписку. */
+/**
+ * Подписка на событие приложения; возвращает отписку. Слушает своё окно:
+ * события, адресованные другому окну (брошенные файлы, снимок), сюда не попадают,
+ * а общие — попадают.
+ */
 export async function on<T>(event: string, handler: (payload: T) => void): Promise<() => void> {
-  if (inTauri) return listen<T>(event, (e) => handler(e.payload));
+  if (inTauri) return getCurrentWebviewWindow().listen<T>(event, (e) => handler(e.payload));
   return (await loadMock()).on(event, handler as (payload: unknown) => void);
 }
 

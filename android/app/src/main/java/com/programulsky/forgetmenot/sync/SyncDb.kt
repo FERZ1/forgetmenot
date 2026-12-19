@@ -60,6 +60,9 @@ interface SyncDao {
     @Query("SELECT * FROM bases WHERE id = :id")
     suspend fun base(id: String): BaseEntity?
 
+    @Query("SELECT * FROM bases")
+    suspend fun bases(): List<BaseEntity>
+
     @Upsert
     suspend fun putBase(base: BaseEntity)
 

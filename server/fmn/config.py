@@ -61,6 +61,10 @@ class Settings:
     # Куда складывать вложения внутри контейнера.
     attachments_dir: str = field(default_factory=lambda: _env("ATTACHMENTS_DIR", "/data/attachments"))
     max_attachment_bytes: int = field(default_factory=lambda: _env_int("MAX_ATTACHMENT_BYTES", 25 * 1024 * 1024))
+    # Сколько места под вложения у одного пользователя.
+    attachments_quota_bytes: int = field(
+        default_factory=lambda: _env_int("ATTACHMENTS_QUOTA_MB", 4096) * 1024 * 1024
+    )
 
     # Ограничение перебора пароля: неудачи по паре «логин + адрес» и по адресу вообще.
     login_window_minutes: int = field(default_factory=lambda: _env_int("LOGIN_WINDOW_MINUTES", 15))

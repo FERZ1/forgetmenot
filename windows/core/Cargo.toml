@@ -15,6 +15,8 @@ reqwest = { version = "=0.13.5", default-features = false, features = ["json", "
 rusqlite = { version = "=0.43.0", features = ["bundled"] }
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.154"
+# Отпечаток содержимого вложения: сервер сверяет по нему загруженный файл.
+sha2 = "=0.11.3"
 thiserror = "=2.0.21"
 tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 uuid = { version = "=1.29.3", features = ["v4"] }

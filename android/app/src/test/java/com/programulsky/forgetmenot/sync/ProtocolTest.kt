@@ -1,5 +1,7 @@
 package com.programulsky.forgetmenot.sync
 
+import com.programulsky.forgetmenot.domain.Attachment
+import com.programulsky.forgetmenot.domain.ChecklistEntry
 import com.programulsky.forgetmenot.domain.Item
 import com.programulsky.forgetmenot.domain.Priority
 import com.programulsky.forgetmenot.domain.Status
@@ -146,6 +148,93 @@ class ProtocolTest {
         )
         assertEquals(Status.DONE, state.status)
         assertEquals(RemoteAck("done", "ПК"), state.acks.single())
+    }
+
+    @Test
+    fun contentGoesOutAndComesBack() {
+        val now = Instant.parse("2026-12-18T09:00:00Z")
+        val item = Item(
+            id = "abc2bb03-3977-44bb-b5a7-9c6f6136dca2",
+            title = "Сборка",
+            createdAt = now,
+            categoryIds = listOf("c1"),
+            tags = listOf("ПК", "пк"),
+            checklist = listOf(ChecklistEntry("e1", "Проверить БП", done = true, position = 3)),
+            attachments = listOf(Attachment("a1", "смета.pdf", "application/pdf", 1024, "a".repeat(64), now)),
+        )
+        val json = Protocol.itemJson(item)
+        val tags = json.getJSONArray("tags")
+        assertEquals(listOf("ПК"), List(tags.length()) { tags.getString(it) })
+        // Места пунктов — подряд с нуля, как их хранит сервер.
+        val entry = json.getJSONArray("checklist").getJSONObject(0)
+        assertEquals(0, entry.getInt("position"))
+        assertTrue(entry.getBoolean("done"))
+        val file = json.getJSONArray("attachments").getJSONObject(0)
+        assertEquals("2026-12-18T09:00:00Z", file.getString("created_at"))
+        // «Загружено» говорит только сервер.
+        assertFalse(file.has("uploaded"))
+
+        // Ответ сервера: то же плюс ревизия и отметка о загрузке.
+        json.put("updated_at", "2026-12-18T09:00:01Z").put("rev", 3)
+        json.getJSONArray("attachments").getJSONObject(0).put("uploaded", true)
+        val back = Protocol.parseItem(json).toItem(null)
+        assertEquals(listOf("c1"), back.categoryIds)
+        assertEquals(listOf("ПК"), back.tags)
+        assertEquals("Проверить БП", back.checklist.single().text)
+        assertTrue(back.attachments.single().uploaded)
+        assertEquals(1024L, back.attachments.single().size)
+    }
+
+    @Test
+    fun itemFromOldServerHasNoContent() {
+        val server = Protocol.parseReply(JSONObject(reply)).items.single()
+        assertTrue(server.categoryIds.isEmpty())
+        assertTrue(server.tags.isEmpty())
+        assertTrue(server.checklist.isEmpty())
+        assertTrue(server.attachments.isEmpty())
+        // Список категорий не менялся (или сервер до этапа 4) — его нет.
+        assertNull(Protocol.parseReply(JSONObject(reply)).categories)
+    }
+
+    @Test
+    fun contentIsReadFromBasesOfAnyShape() {
+        val item = Item(
+            id = "x",
+            title = "t",
+            createdAt = Instant.EPOCH,
+            tags = listOf("ПК"),
+            checklist = listOf(ChecklistEntry("e", "пункт")),
+        )
+        // База в виде телефона (после «принято как есть»).
+        val fromPhone = Protocol.contentOf(Protocol.itemJson(item))
+        assertEquals(listOf("ПК"), fromPhone.tags)
+        assertEquals("пункт", fromPhone.checklist.single().text)
+        // База прежней версии — без полей этапа 4.
+        assertTrue(Protocol.contentOf(JSONObject("""{"id": "x", "title": "t"}""")).isEmpty)
+    }
+
+    @Test
+    fun categoriesInReply() {
+        val r = Protocol.parseReply(
+            JSONObject(
+                """
+                {"instance_id": "i", "cursor": "c", "results": [], "deletion_results": [], "items": [], "deleted": [],
+                 "more": false,
+                 "category_results": [
+                   {"id": "k1", "result": "duplicate",
+                    "category": {"id": "k0", "name": "Магазин", "color": "#d9a422", "position": 1}, "detail": null},
+                   {"id": "k2", "result": "gone", "category": null, "detail": null}],
+                 "categories": [{"id": "k0", "name": "Магазин", "color": "#d9a422", "position": 1}],
+                 "categories_tag": "v7"}
+                """.trimIndent(),
+            ),
+        )
+        assertEquals("duplicate", r.categoryResults[0].result)
+        assertEquals("k0", r.categoryResults[0].category?.id)
+        assertEquals("#D9A422", r.categoryResults[0].category?.color)
+        assertNull(r.categoryResults[1].category)
+        assertEquals(listOf("k0"), r.categories?.map { it.id })
+        assertEquals("v7", r.categoriesTag)
     }
 
     @Test

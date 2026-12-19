@@ -60,8 +60,12 @@ const K_BOUND: &str = "bound_to";
 const K_NEEDS_LOGIN: &str = "needs_login";
 const K_CURSOR: &str = "cursor";
 const K_INSTANCE: &str = "instance_id";
+const K_CATEGORIES_TAG: &str = "categories_tag";
 const K_SETTINGS_DIRTY: &str = "settings_dirty";
 const K_LAST_SYNC: &str = "last_sync_at";
+const K_CONTENT_FROM_BASES: &str = "content_from_bases";
+const K_CONTENT_REFRESH: &str = "content_refresh";
+const K_CONTENT_READY: &str = "content_ready";
 
 pub struct Account {
     store: Arc<Store>,
@@ -146,6 +150,43 @@ impl Account {
 
     pub fn set_instance_id(&self, value: Option<&str>) {
         self.set_opt(K_INSTANCE, value);
+    }
+
+    /// Версия списка категорий, которую сервер присылал последней.
+    pub fn categories_tag(&self) -> Option<String> {
+        self.get(K_CATEGORIES_TAG)
+    }
+
+    pub fn set_categories_tag(&self, value: Option<&str>) {
+        self.set_opt(K_CATEGORIES_TAG, value);
+    }
+
+    /// Переход на этап 4 (один раз после обновления): содержимое записей восстановлено
+    /// из баз — версий сервера, которые прежняя версия видела, но не хранила.
+    pub fn content_from_bases(&self) -> bool {
+        self.flag(K_CONTENT_FROM_BASES)
+    }
+
+    pub fn set_content_from_bases(&self, value: bool) {
+        self.set_flag(K_CONTENT_FROM_BASES, value);
+    }
+
+    /// Идёт полная перекачка записей ради их содержимого (продолжается после обрыва связи).
+    pub fn content_refresh(&self) -> bool {
+        self.flag(K_CONTENT_REFRESH)
+    }
+
+    pub fn set_content_refresh(&self, value: bool) {
+        self.set_flag(K_CONTENT_REFRESH, value);
+    }
+
+    /// Перекачка закончена: содержимое всех записей здесь.
+    pub fn content_ready(&self) -> bool {
+        self.flag(K_CONTENT_READY)
+    }
+
+    pub fn set_content_ready(&self, value: bool) {
+        self.set_flag(K_CONTENT_READY, value);
     }
 
     /// Тихие часы поменяли здесь и ещё не отправили на сервер.

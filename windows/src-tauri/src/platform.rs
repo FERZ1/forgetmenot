@@ -46,3 +46,41 @@ pub fn fullscreen_app() -> bool {
 pub fn fullscreen_app() -> bool {
     false
 }
+
+/// Открыть файл или адрес программой по умолчанию.
+#[cfg(windows)]
+pub fn open(target: &std::ffi::OsStr) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide = |s: &std::ffi::OsStr| s.encode_wide().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let verb = wide(std::ffi::OsStr::new("open"));
+    let file = wide(target);
+    let result = unsafe {
+        ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL)
+    };
+    // По документации успех — любое значение больше 32.
+    if result as isize > 32 {
+        Ok(())
+    } else {
+        Err(format!("ShellExecute: {}", result as isize))
+    }
+}
+
+#[cfg(not(windows))]
+pub fn open(target: &std::ffi::OsStr) -> Result<(), String> {
+    std::process::Command::new("xdg-open").arg(target).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Показать файл в Проводнике, выделенным.
+#[cfg(windows)]
+pub fn reveal(path: &std::path::Path) -> Result<(), String> {
+    let mut arg = std::ffi::OsString::from("/select,");
+    arg.push(path.as_os_str());
+    std::process::Command::new("explorer.exe").arg(arg).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[cfg(not(windows))]
+pub fn reveal(path: &std::path::Path) -> Result<(), String> {
+    open(path.parent().unwrap_or(path).as_os_str())
+}

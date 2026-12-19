@@ -1,22 +1,26 @@
 //! Команды экрана. Экран сам в сеть не ходит и к файлам не обращается:
 //! всё — через эти команды.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use fmn_core::api::normalize_server;
-use fmn_core::model::{Item, Priority, Status};
+use fmn_core::files::{self, FileError};
+use fmn_core::model::{Category, ChecklistEntry, Content, Item, Priority, Status};
 use fmn_core::protocol::RemoteDevice;
 use fmn_core::reminders;
+use fmn_core::repo::{AttachError, CategoryError};
 use fmn_core::settings::{Settings, SoundMode};
-use fmn_core::sync::SyncStatus;
+use fmn_core::sync::{FetchError, SyncStatus};
 use fmn_core::time::now_ms;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_dialog::DialogExt as _;
 use tauri_plugin_global_shortcut::GlobalShortcutExt as _;
 
+use crate::main_window;
 use crate::panel;
+use crate::platform;
 use crate::ring::RingsView;
 use crate::state::{self, AppState, Snapshot};
 use crate::tray;
@@ -41,11 +45,225 @@ pub fn create_item(
     deadline_at: Option<i64>,
     priority: Priority,
     reminders: Vec<i32>,
+    content: Option<Content>,
 ) -> R<Item> {
     if title.trim().is_empty() {
         return Err("пустой заголовок".into());
     }
-    state.core.repo.create(&title, &body, deadline_at, priority, &reminders, now_ms()).map_err(err)
+    let content = content.unwrap_or_default();
+    state.core.repo.create(&title, &body, deadline_at, priority, &reminders, &content, now_ms()).map_err(err)
+}
+
+// ------------------------------------------------------------------ категории
+
+fn category_error(e: CategoryError) -> String {
+    match e {
+        CategoryError::NameTaken => "taken".into(),
+        CategoryError::EmptyName => "empty".into(),
+        CategoryError::Store(e) => e.to_string(),
+    }
+}
+
+#[tauri::command]
+pub fn category_create(state: State<'_, AppState>, name: String, color: String) -> R<Category> {
+    state.core.repo.create_category(&name, &color).map_err(category_error)
+}
+
+#[tauri::command]
+pub fn category_update(state: State<'_, AppState>, category: Category) -> R<()> {
+    state.core.repo.update_category(&category).map_err(category_error)
+}
+
+#[tauri::command]
+pub fn category_delete(state: State<'_, AppState>, id: String) -> R<()> {
+    state.core.repo.delete_category(&id).map_err(err)
+}
+
+#[tauri::command]
+pub fn category_reorder(state: State<'_, AppState>, ids: Vec<String>) -> R<()> {
+    state.core.repo.reorder_categories(&ids).map_err(err)
+}
+
+// ------------------------------------------------------------------- чек-лист
+
+#[tauri::command]
+pub fn check_add(state: State<'_, AppState>, id: String, text: String) -> R<Option<ChecklistEntry>> {
+    state.core.repo.check_add(&id, &text).map_err(err)
+}
+
+#[tauri::command]
+pub fn check_set(state: State<'_, AppState>, id: String, entry_id: String, text: Option<String>, done: Option<bool>) -> R<()> {
+    state.core.repo.check_set(&id, &entry_id, text.as_deref(), done).map_err(err)
+}
+
+#[tauri::command]
+pub fn check_remove(state: State<'_, AppState>, id: String, entry_id: String) -> R<()> {
+    state.core.repo.check_remove(&id, &entry_id).map_err(err)
+}
+
+#[tauri::command]
+pub fn check_move(state: State<'_, AppState>, id: String, entry_id: String, index: usize) -> R<()> {
+    state.core.repo.check_move(&id, &entry_id, index).map_err(err)
+}
+
+// ------------------------------------------------------------------- вложения
+
+fn attach_error(e: AttachError) -> String {
+    match e {
+        AttachError::TooMany => "tooMany".into(),
+        AttachError::File(FileError::TooLarge) => "tooLarge".into(),
+        AttachError::File(FileError::Empty) => "empty".into(),
+        AttachError::NoItem => "noItem".into(),
+        other => other.to_string(),
+    }
+}
+
+/// Прикрепить файлы по путям — только из системного окна выбора или
+/// брошенные в окно мышью: пути приходят от системы, а не от экрана.
+fn attach_paths(state: &AppState, id: &str, paths: &[PathBuf]) -> R<usize> {
+    let mut attached = 0;
+    let mut first_error = None;
+    for path in paths {
+        if !path.is_file() {
+            continue;
+        }
+        match state.core.repo.attach(id, path) {
+            Ok(_) => attached += 1,
+            Err(e) => {
+                first_error.get_or_insert_with(|| attach_error(e));
+            }
+        }
+    }
+    match (attached, first_error) {
+        (0, Some(e)) => Err(e),
+        (n, _) => Ok(n),
+    }
+}
+
+#[tauri::command]
+pub async fn attach_pick(app: AppHandle, state: State<'_, AppState>, id: String) -> R<usize> {
+    state.panel.dialog.store(true, Ordering::SeqCst);
+    let dialog = app.dialog().clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || dialog.file().blocking_pick_files()).await;
+    state.panel.dialog.store(false, Ordering::SeqCst);
+    let paths: Vec<PathBuf> = picked
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|p| p.into_path().ok())
+        .collect();
+    if paths.is_empty() {
+        return Ok(0);
+    }
+    let attached = attach_paths(&state, &id, &paths)?;
+    state.refresh_ui();
+    Ok(attached)
+}
+
+/// Прикрепить файлы, только что брошенные мышью в окно.
+#[tauri::command]
+pub fn attach_dropped(state: State<'_, AppState>, id: String) -> R<usize> {
+    let paths = std::mem::take(&mut *state.dropped.lock().unwrap_or_else(|p| p.into_inner()));
+    let attached = attach_paths(&state, &id, &paths)?;
+    state.refresh_ui();
+    Ok(attached)
+}
+
+#[tauri::command]
+pub fn drop_clear(state: State<'_, AppState>) {
+    state.dropped.lock().unwrap_or_else(|p| p.into_inner()).clear();
+}
+
+#[tauri::command]
+pub fn attach_remove(state: State<'_, AppState>, id: String, attachment_id: String) -> R<()> {
+    state.core.repo.detach(&id, &attachment_id).map_err(err)?;
+    state.refresh_ui();
+    Ok(())
+}
+
+fn fetch_error(e: FetchError) -> String {
+    match e {
+        FetchError::NotUploaded => "notUploaded".into(),
+        FetchError::NotSignedIn => "notSignedIn".into(),
+        FetchError::Offline => "offline".into(),
+        FetchError::Damaged => "damaged".into(),
+        FetchError::Unknown => "unknown".into(),
+        FetchError::Other(e) => e,
+    }
+}
+
+fn attachment(state: &AppState, id: &str, attachment_id: &str) -> R<fmn_core::model::Attachment> {
+    state
+        .core
+        .repo
+        .get(id)
+        .map_err(err)?
+        .and_then(|i| i.content.attachments.into_iter().find(|a| a.id == attachment_id))
+        .ok_or_else(|| "unknown".to_string())
+}
+
+/// Открыть вложение программой по умолчанию. Файл кладётся под своим именем в
+/// папку для открытия: у копии в папке вложений имени нет, только id.
+/// Программы и сценарии не запускаются — Проводник показывает их в папке.
+#[tauri::command]
+pub async fn attach_open(app: AppHandle, state: State<'_, AppState>, id: String, attachment_id: String) -> R<String> {
+    let meta = attachment(&state, &id, &attachment_id)?;
+    let source = state.core.sync.fetch_attachment(&id, &attachment_id).await.map_err(fetch_error)?;
+    state.refresh_ui();
+    let dir = app.path().app_cache_dir().map_err(err)?.join("open").join(&attachment_id);
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    let target = dir.join(files::clean_file_name(&meta.name));
+    std::fs::copy(&source, &target).map_err(err)?;
+    if files::is_executable(&meta.name) {
+        platform::reveal(&target)?;
+        return Ok("revealed".into());
+    }
+    platform::open(target.as_os_str())?;
+    Ok("opened".into())
+}
+
+/// Сохранить вложение туда, куда скажет человек.
+#[tauri::command]
+pub async fn attach_save(app: AppHandle, state: State<'_, AppState>, id: String, attachment_id: String) -> R<bool> {
+    let meta = attachment(&state, &id, &attachment_id)?;
+    let source = state.core.sync.fetch_attachment(&id, &attachment_id).await.map_err(fetch_error)?;
+    state.refresh_ui();
+    state.panel.dialog.store(true, Ordering::SeqCst);
+    let dialog = app.dialog().clone();
+    let name = files::clean_file_name(&meta.name);
+    let picked = tauri::async_runtime::spawn_blocking(move || dialog.file().set_file_name(name).blocking_save_file()).await;
+    state.panel.dialog.store(false, Ordering::SeqCst);
+    let Some(target) = picked.ok().flatten().and_then(|p| p.into_path().ok()) else { return Ok(false) };
+    std::fs::copy(&source, &target).map_err(err)?;
+    Ok(true)
+}
+
+/// Ссылка из текста задачи — в браузере. Только веб-адреса и почта.
+#[tauri::command]
+pub fn open_url(url: String) -> R<()> {
+    let parsed = tauri::Url::parse(url.trim()).map_err(|_| "badUrl".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https" | "mailto") {
+        return Err("badUrl".into());
+    }
+    platform::open(std::ffi::OsStr::new(parsed.as_str()))
+}
+
+/// Главное окно — из меню панели.
+#[tauri::command]
+pub fn main_open(app: AppHandle, item: Option<String>) -> R<()> {
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        panel::hide(&handle);
+        main_window::open(&handle, item);
+    })
+    .map_err(err)
+}
+
+/// Главное окно загрузилось или его вывели вперёд: какую запись показать.
+#[tauri::command]
+pub fn main_intent() -> Option<String> {
+    main_window::take_pending()
 }
 
 /// Записать задачу целиком: правка в редакторе и «Отменить».

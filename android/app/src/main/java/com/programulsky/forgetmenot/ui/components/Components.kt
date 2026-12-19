@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -79,7 +81,8 @@ fun SectionHeader(title: String, count: Int? = null, modifier: Modifier = Modifi
     }
 }
 
-/** Строка записи: полоса срочности слева, заголовок, срок и метки. */
+/** Строка записи: полоса срочности слева, заголовок, срок и метки (категории, теги, чек-лист, вложения). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ItemRow(item: Item, now: Instant, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val p = LocalPalette.current
@@ -109,11 +112,12 @@ fun ItemRow(item: Item, now: Instant, onClick: () -> Unit, modifier: Modifier = 
             val deadline = item.deadlineAt
             val status = Lists.effectiveStatus(item, now)
             val showStatus = item.isOpen && item.status == Status.ACTIVE
-            if (deadline != null || item.priority != Priority.NORMAL || showStatus) {
-                Row(
+            val marks = item.isOpen && hasContentMarks(item)
+            if (deadline != null || item.priority != Priority.NORMAL || showStatus || marks) {
+                FlowRow(
                     Modifier.padding(top = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     if (deadline != null) {
                         Text(
@@ -126,6 +130,7 @@ fun ItemRow(item: Item, now: Instant, onClick: () -> Unit, modifier: Modifier = 
                     if (showStatus) {
                         Text(Format.status(context, status), style = MaterialTheme.typography.bodyMedium, color = p.accent)
                     }
+                    if (marks) ContentMarks(item)
                 }
             }
         }

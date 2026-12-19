@@ -16,14 +16,32 @@ use tokio::sync::{broadcast, watch};
 
 use crate::account::{Account, AccountState, Session};
 use crate::api::{Api, ApiError};
-use crate::model::{Item, ItemRow};
-use crate::protocol::{self, ServerItem, SyncResultEntry};
+use crate::files;
+use crate::model::{Category, Content, Item, ItemRow};
+use crate::protocol::{self, CategoryResultEntry, ServerItem, SyncResultEntry};
 use crate::reminders::QuietHours;
 use crate::repo::Repo;
 use crate::settings::SettingsStore;
-use crate::store::{Ack, Conflict, Store};
+use crate::store::{Ack, CategoryRow, Conflict, FileState, Store};
 use crate::time::{self, now_ms};
 use crate::CoreEvent;
+
+/// Почему вложение не скачалось.
+#[derive(Debug, thiserror::Error)]
+pub enum FetchError {
+    #[error("нет такого вложения")]
+    Unknown,
+    #[error("компьютер не подключён к серверу")]
+    NotSignedIn,
+    #[error("файл ещё не загружен с другого устройства")]
+    NotUploaded,
+    #[error("нет связи с сервером")]
+    Offline,
+    #[error("файл повреждён по дороге")]
+    Damaged,
+    #[error("{0}")]
+    Other(String),
+}
 
 /// Что показывает индикатор связи.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -75,6 +93,7 @@ const MAX_DELETIONS: usize = 200;
 const MAX_ACKS: usize = 200;
 const PULL_LIMIT: i64 = 200;
 const MAX_REQUEST_BYTES: usize = 1_200_000;
+const K_STORAGE_PROBLEM: &str = "storage_problem";
 
 #[derive(Default)]
 struct Requests {
@@ -130,6 +149,11 @@ impl SyncEngine {
 
     pub fn api(&self) -> &Api {
         &self.api
+    }
+
+    /// Последняя жалоба сервера на место для вложений (квота или диск), пусто — всё хорошо.
+    pub fn storage_problem(&self) -> Option<String> {
+        self.store.kv_get(K_STORAGE_PROBLEM).ok().flatten()
     }
 
     pub fn status(&self) -> SyncStatus {
@@ -272,6 +296,8 @@ impl SyncEngine {
         self.store.clear_conflicts()?;
         self.store.clear_deletions()?;
         self.store.clear_acks()?;
+        self.account.set_categories_tag(None);
+        self.store.mark_all_categories_for_upload()?;
         self.repo.mark_all_for_upload()
     }
 
@@ -373,6 +399,7 @@ impl SyncEngine {
     // ------------------------------------------------------------------ обмен
 
     async fn exchange(&self, session: &Session) -> Result<(), SyncError> {
+        self.prepare_content()?;
         for _round in 0..MAX_ROUNDS {
             let conflicted: HashSet<String> = self.store.conflict_ids()?.into_iter().collect();
 
@@ -423,6 +450,10 @@ impl SyncEngine {
                 })
                 .collect();
 
+            let sent_categories: Vec<Category> =
+                self.store.categories()?.into_iter().filter(|r| r.dirty).map(|r| r.category).collect();
+            let category_deletions = self.store.category_deletions()?;
+
             let mut request = json!({
                 "instance_id": self.account.instance_id(),
                 "cursor": self.account.cursor(),
@@ -430,6 +461,9 @@ impl SyncEngine {
                 "deletions": deletions_json,
                 "acks": acks_json,
                 "limit": PULL_LIMIT,
+                "categories_tag": self.account.categories_tag(),
+                "category_changes": sent_categories.iter().map(protocol::category_json).collect::<Vec<_>>(),
+                "category_deletions": category_deletions,
             });
             let send_settings = self.account.settings_dirty();
             let sent_quiet = self.settings.get().quiet_hours();
@@ -450,6 +484,8 @@ impl SyncEngine {
                 // старыми данными, синхронизированное последним, молча затёрло бы свежие правки.
                 self.account.set_instance_id(Some(&reply.instance_id));
                 self.account.set_cursor(None);
+                self.account.set_categories_tag(None);
+                self.store.mark_all_categories_for_upload()?;
                 self.repo.mark_all_for_upload()?;
                 self.store.clear_bases()?;
                 self.store.clear_conflicts()?;
@@ -460,6 +496,16 @@ impl SyncEngine {
             }
 
             let mut again = false;
+            let by_id: HashMap<&str, &Category> = sent_categories.iter().map(|c| (c.id.as_str(), c)).collect();
+            for result in &reply.category_results {
+                if self.apply_category_result(result, by_id.get(result.id.as_str()).copied())? {
+                    again = true;
+                }
+            }
+            if let Some(list) = &reply.categories {
+                self.apply_categories(list)?;
+            }
+            self.account.set_categories_tag(Some(&reply.categories_tag));
             for result in &reply.results {
                 if self.apply_result(result, sent.get(&result.id))? {
                     again = true;
@@ -487,6 +533,12 @@ impl SyncEngine {
             if let Some(quiet) = reply.quiet {
                 self.apply_quiet(quiet);
             }
+            // Полная перекачка ради содержимого дошла до конца.
+            if self.account.content_refresh() && !reply.more {
+                self.account.set_content_refresh(false);
+                self.account.set_content_ready(true);
+            }
+            self.upload_pending(session).await?;
             let _ = self.events.send(CoreEvent::Sync);
 
             let more_to_send =
@@ -496,6 +548,181 @@ impl SyncEngine {
             }
         }
         Ok(())
+    }
+
+    /// Переход на этап 4. Прежняя версия программы не хранила категории, теги,
+    /// чек-листы и вложения, но базы (версии сервера) с ними у неё есть. Правка
+    /// записи без них выглядела бы для сервера как «убрали здесь», поэтому до первой
+    /// отправки содержимое берётся из баз (один раз), а затем все записи
+    /// перекачиваются с сервера — чтобы оно появилось и у тех, чья база его не несёт.
+    fn prepare_content(&self) -> Result<(), SyncError> {
+        if !self.account.content_from_bases() {
+            for (id, json) in self.store.bases()? {
+                let Ok(value) = serde_json::from_str::<Value>(&json) else { continue };
+                let content = protocol::parse_content(&value);
+                if content != Content::default() {
+                    self.repo.merge_content_from_server(&id, &content)?;
+                }
+            }
+            self.account.set_content_from_bases(true);
+        }
+        if !self.account.content_ready() && !self.account.content_refresh() {
+            self.account.set_cursor(None);
+            self.account.set_content_refresh(true);
+        }
+        Ok(())
+    }
+
+    /// Ответ сервера на правку категории. true — нужен ещё один круг обмена.
+    fn apply_category_result(&self, result: &CategoryResultEntry, sent: Option<&Category>) -> Result<bool, SyncError> {
+        match result.result.as_str() {
+            "ok" => {
+                if let Some(sent) = sent {
+                    self.store.mark_category_synced(sent)?;
+                }
+            }
+            "duplicate" => {
+                // Такую же категорию раньше завели на другом устройстве — переходим на неё.
+                if let Some(existing) = &result.category {
+                    let touched = self.store.replace_category_in_items(&result.id, Some(&existing.id))?;
+                    self.store.delete_category(&result.id)?;
+                    self.store.put_category(&CategoryRow { category: existing.clone(), dirty: false, known: true })?;
+                    if !touched.is_empty() {
+                        let _ = self.events.send(CoreEvent::Items { ids: touched, local: false });
+                    }
+                }
+            }
+            "gone" => self.store.delete_category_deletion(&result.id)?,
+            "rejected" => match &result.category {
+                // Имя занято другой категорией — остаётся версия сервера.
+                Some(server) => self.store.put_category(&CategoryRow { category: server.clone(), dirty: false, known: true })?,
+                None if result.detail.as_deref() == Some(ID_TAKEN) => {
+                    // Чужой id (вход под другой учётной записью): категория уходит под новым.
+                    if let Some(row) = self.store.category(&result.id)? {
+                        let fresh = Category { id: uuid::Uuid::new_v4().to_string(), ..row.category };
+                        self.store.put_category(&CategoryRow { category: fresh.clone(), dirty: true, known: false })?;
+                        self.store.delete_category(&result.id)?;
+                        for id in self.store.replace_category_in_items(&result.id, Some(&fresh.id))? {
+                            self.repo.touch(&id)?;
+                        }
+                        return Ok(true);
+                    }
+                }
+                // Сервер такую правку не примет и в следующий раз — не слать её вечно.
+                None => {
+                    if let Some(sent) = sent {
+                        self.store.mark_category_synced(sent)?;
+                    }
+                }
+            },
+            _ => {}
+        }
+        Ok(false)
+    }
+
+    /// Весь список категорий с сервера. Категория, которую сервер уже видел и
+    /// которой в списке нет, удалена на другом устройстве.
+    fn apply_categories(&self, list: &[Category]) -> Result<(), SyncError> {
+        let server: HashSet<&str> = list.iter().map(|c| c.id.as_str()).collect();
+        let mut touched = Vec::new();
+        for row in self.store.categories()? {
+            if server.contains(row.category.id.as_str()) || !row.known || row.dirty {
+                continue;
+            }
+            self.store.delete_category(&row.category.id)?;
+            touched.extend(self.store.replace_category_in_items(&row.category.id, None)?);
+        }
+        for category in list {
+            match self.store.category(&category.id)? {
+                Some(row) if row.dirty => continue,
+                _ => self.store.put_category(&CategoryRow { category: category.clone(), dirty: false, known: true })?,
+            }
+        }
+        if !touched.is_empty() {
+            let _ = self.events.send(CoreEvent::Items { ids: touched, local: false });
+        }
+        Ok(())
+    }
+
+    /// Загрузить файлы, добавленные здесь, — когда их описание уже на сервере.
+    async fn upload_pending(&self, session: &Session) -> Result<(), SyncError> {
+        for (attachment_id, item_id) in self.store.pending_uploads()? {
+            let Some(row) = self.repo.raw(&item_id)? else {
+                self.store.delete_file(&attachment_id)?;
+                continue;
+            };
+            let Some(attachment) = row.item.content.attachments.iter().find(|a| a.id == attachment_id) else {
+                self.repo.files().remove(&attachment_id);
+                self.store.delete_file(&attachment_id)?;
+                continue;
+            };
+            // Описание уже на сервере, если оно есть в базе — последней версии, которую сервер принял.
+            // База бывает и в нашем виде (после «принято как есть»), поэтому — без полного разбора.
+            let on_server = self.store.base(&item_id)?.is_some_and(|text| {
+                serde_json::from_str::<Value>(&text).ok().is_some_and(|base| {
+                    base.get("attachments")
+                        .and_then(Value::as_array)
+                        .is_some_and(|list| list.iter().any(|a| a.get("id").and_then(Value::as_str) == Some(&attachment_id)))
+                })
+            });
+            if !on_server {
+                continue;
+            }
+            let content = match self.repo.files().read(&attachment_id) {
+                Ok(content) => content,
+                Err(e) => {
+                    log::warn!("файл вложения пропал с диска ({}): {e}", attachment.name);
+                    self.store.delete_file(&attachment_id)?;
+                    continue;
+                }
+            };
+            match self.api.upload_attachment(session, &attachment_id, content).await {
+                Ok(()) => {
+                    self.store.put_file(&attachment_id, &item_id, FileState::Local)?;
+                    self.store.kv_del(K_STORAGE_PROBLEM)?;
+                }
+                Err(ApiError::Server { code: 404, .. }) => continue,
+                Err(ApiError::Server { code: 409, .. }) => {
+                    // Файл здесь не совпал со своим описанием — повторять бесполезно.
+                    log::warn!("файл вложения не совпал с описанием: {}", attachment.name);
+                    self.store.put_file(&attachment_id, &item_id, FileState::Local)?;
+                }
+                Err(ApiError::Server { code: 507, detail }) => {
+                    self.store.kv_set(K_STORAGE_PROBLEM, detail.as_deref().unwrap_or("disk"))?;
+                    break;
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(())
+    }
+
+    /// Скачать вложение с сервера (или взять копию, если она уже здесь).
+    pub async fn fetch_attachment(&self, item_id: &str, attachment_id: &str) -> Result<std::path::PathBuf, FetchError> {
+        let attachment = self
+            .repo
+            .get(item_id)
+            .ok()
+            .flatten()
+            .and_then(|i| i.content.attachments.into_iter().find(|a| a.id == attachment_id))
+            .ok_or(FetchError::Unknown)?;
+        if let Some(path) = self.repo.local_file(attachment_id) {
+            return Ok(path);
+        }
+        let session = self.account.current().ok_or(FetchError::NotSignedIn)?;
+        let content = match self.api.download_attachment(&session, attachment_id).await {
+            Ok(content) => content,
+            Err(ApiError::Server { code: 409, .. }) => return Err(FetchError::NotUploaded),
+            Err(ApiError::Server { code: 404, .. }) => return Err(FetchError::Unknown),
+            Err(ApiError::Offline(_)) => return Err(FetchError::Offline),
+            Err(e) => return Err(FetchError::Other(e.to_string())),
+        };
+        if !attachment.sha256.is_empty() && files::sha256_hex(&content) != attachment.sha256 {
+            return Err(FetchError::Damaged);
+        }
+        self.repo.files().write(attachment_id, &content).map_err(|e| FetchError::Other(e.to_string()))?;
+        self.store.put_file(attachment_id, item_id, FileState::Local).map_err(|e| FetchError::Other(e.to_string()))?;
+        self.repo.local_file(attachment_id).ok_or_else(|| FetchError::Other("файл не сохранился".into()))
     }
 
     /// Применить ответ сервера на отправленную правку. true — нужен ещё один круг обмена.
@@ -560,6 +787,11 @@ impl SyncEngine {
             return Ok(());
         };
         if raw.rev >= server.rev {
+            // Перекачка после обновления: ревизия та же, но содержимое этапа 4 прежняя версия не хранила.
+            if self.account.content_refresh() && !raw.dirty && self.store.conflict(&server.id)?.is_none() {
+                self.repo.set_content_from_server(&server.id, &server.content)?;
+                self.store.put_base(&server.id, &server.json)?;
+            }
             return Ok(());
         }
         if let Some(conflict) = self.store.conflict(&server.id)? {

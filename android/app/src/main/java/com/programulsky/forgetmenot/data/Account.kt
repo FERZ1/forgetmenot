@@ -31,6 +31,11 @@ class Account(context: Context) {
     private val _state = MutableStateFlow(read())
     val state: StateFlow<AccountState?> = _state.asStateFlow()
 
+    private val _storageProblem = MutableStateFlow(prefs.getString(KEY_STORAGE_PROBLEM, null))
+
+    /** Сервер не принимает файлы: "quota" — кончилось место пользователя, "disk" — диск сервера. */
+    val storageProblem: StateFlow<String?> = _storageProblem.asStateFlow()
+
     val current: AccountState? get() = _state.value
 
     private fun read(): AccountState? {
@@ -98,6 +103,36 @@ class Account(context: Context) {
         get() = prefs.getLong(KEY_LAST_SYNC, 0L)
         set(value) = prefs.edit().putLong(KEY_LAST_SYNC, value).apply()
 
+    /** Версия списка категорий, которую телефон уже видел (сервер присылает список, только если она другая). */
+    var categoriesTag: String?
+        get() = prefs.getString(KEY_CATEGORIES_TAG, null)
+        set(value) = prefs.edit().putString(KEY_CATEGORIES_TAG, value).apply()
+
+    /**
+     * Переход на этап 4 (один раз после обновления приложения): содержимое записей
+     * (категории, теги, чек-лист, вложения) восстановлено из баз — версий сервера,
+     * которые прежняя версия приложения видела, но не хранила.
+     */
+    var contentFromBases: Boolean
+        get() = prefs.getBoolean(KEY_CONTENT_FROM_BASES, false)
+        set(value) = prefs.edit().putBoolean(KEY_CONTENT_FROM_BASES, value).apply()
+
+    /** Идёт полная перекачка записей с сервера ради их содержимого — продолжается и после обрыва связи. */
+    var contentRefresh: Boolean
+        get() = prefs.getBoolean(KEY_CONTENT_REFRESH, false)
+        set(value) = prefs.edit().putBoolean(KEY_CONTENT_REFRESH, value).apply()
+
+    /** Перекачка закончена: содержимое всех записей на телефоне. */
+    var contentReady: Boolean
+        get() = prefs.getBoolean(KEY_CONTENT_READY, false)
+        set(value) = prefs.edit().putBoolean(KEY_CONTENT_READY, value).apply()
+
+    fun setStorageProblem(value: String?) {
+        if (_storageProblem.value == value) return
+        prefs.edit().putString(KEY_STORAGE_PROBLEM, value).apply()
+        _storageProblem.value = value
+    }
+
     private companion object {
         const val KEY_SERVER = "server"
         const val KEY_LOGIN = "login"
@@ -110,5 +145,10 @@ class Account(context: Context) {
         const val KEY_LAST_SYNC = "last_sync_at"
         const val KEY_BOUND_TO = "bound_to"
         const val KEY_NEEDS_LOGIN = "needs_login"
+        const val KEY_CATEGORIES_TAG = "categories_tag"
+        const val KEY_STORAGE_PROBLEM = "storage_problem"
+        const val KEY_CONTENT_FROM_BASES = "content_from_bases"
+        const val KEY_CONTENT_REFRESH = "content_refresh"
+        const val KEY_CONTENT_READY = "content_ready"
     }
 }

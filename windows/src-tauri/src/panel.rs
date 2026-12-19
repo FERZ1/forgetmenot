@@ -91,8 +91,8 @@ pub fn toggle(app: &AppHandle, intent: Intent) {
 pub fn install_blur_hide(app: &AppHandle) {
     let Some(w) = window(app) else { return };
     let handle = app.clone();
-    w.on_window_event(move |event| {
-        if let WindowEvent::Focused(false) = event {
+    w.on_window_event(move |event| match event {
+        WindowEvent::Focused(false) => {
             let state = handle.state::<AppState>();
             let p = &state.panel;
             if p.is_visible()
@@ -103,6 +103,8 @@ pub fn install_blur_hide(app: &AppHandle) {
                 hide(&handle);
             }
         }
+        WindowEvent::DragDrop(drop) => crate::on_drag_drop(&handle, LABEL, drop),
+        _ => {}
     });
 }
 

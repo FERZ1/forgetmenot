@@ -5,6 +5,16 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_TITLE: usize = 500;
 pub const MAX_BODY: usize = 100_000;
+// Те же пороги, что на сервере (server/fmn/schemas.py).
+pub const MAX_TAG: usize = 64;
+pub const MAX_TAGS: usize = 20;
+pub const MAX_ITEM_CATEGORIES: usize = 20;
+pub const MAX_CATEGORY_NAME: usize = 60;
+pub const MAX_CHECKLIST: usize = 200;
+pub const MAX_CHECKLIST_TEXT: usize = 500;
+pub const MAX_ATTACHMENTS: usize = 20;
+pub const MAX_FILENAME: usize = 255;
+pub const MAX_ATTACHMENT_BYTES: u64 = 25 * 1024 * 1024;
 
 /// Значения совпадают с полем status на сервере.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -91,6 +101,9 @@ pub struct Item {
     pub completed_at: Option<i64>,
     pub deleted_at: Option<i64>,
     pub snooze_at: Option<i64>,
+    /// Категории, теги, чек-лист и вложения — в JSON те же поля, что у записи.
+    #[serde(flatten)]
+    pub content: Content,
 }
 
 impl Item {
@@ -106,6 +119,125 @@ impl Item {
         self.deleted_at.is_none() && self.status.is_open()
     }
 }
+
+/// Пункт чек-листа. Порядок — по `position`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChecklistEntry {
+    pub id: String,
+    pub text: String,
+    #[serde(default)]
+    pub done: bool,
+    #[serde(default)]
+    pub position: i32,
+}
+
+/// Описание вложения. Сам файл — отдельно: на сервере и в папке вложений здесь.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Attachment {
+    pub id: String,
+    pub name: String,
+    pub mime: String,
+    pub size: i64,
+    pub sha256: String,
+    pub created_at: i64,
+    /// Загружено ли содержимое на сервер — со слов сервера.
+    #[serde(default)]
+    pub uploaded: bool,
+}
+
+/// Содержимое записи этапа 4: категории, теги, чек-лист и вложения.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Content {
+    #[serde(default)]
+    pub category_ids: Vec<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub checklist: Vec<ChecklistEntry>,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
+}
+
+/// Строка без управляющих символов и лишних пробелов.
+pub fn clean_line(text: &str, limit: usize) -> String {
+    let printable: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    take_chars(&printable.split_whitespace().collect::<Vec<_>>().join(" "), limit)
+}
+
+impl Content {
+    /// Привести к тем же правилам, что у сервера: теги без повторов без учёта
+    /// регистра, пункты чек-листа по порядку с местами подряд с нуля.
+    pub fn cleaned(&self) -> Content {
+        let mut seen_categories = std::collections::HashSet::new();
+        let category_ids = self
+            .category_ids
+            .iter()
+            .filter(|c| !c.is_empty() && seen_categories.insert(c.to_string()))
+            .take(MAX_ITEM_CATEGORIES)
+            .cloned()
+            .collect();
+
+        let mut seen_tags = std::collections::HashSet::new();
+        let tags = self
+            .tags
+            .iter()
+            .map(|t| clean_line(t, MAX_TAG))
+            .filter(|t| !t.is_empty() && seen_tags.insert(t.to_lowercase()))
+            .take(MAX_TAGS)
+            .collect();
+
+        let mut checklist: Vec<ChecklistEntry> = self
+            .checklist
+            .iter()
+            .map(|e| ChecklistEntry { text: clean_line(&e.text, MAX_CHECKLIST_TEXT), ..e.clone() })
+            .filter(|e| !e.text.is_empty() && !e.id.is_empty())
+            .collect();
+        checklist.sort_by(|a, b| a.position.cmp(&b.position).then_with(|| a.id.cmp(&b.id)));
+        let mut seen_entries = std::collections::HashSet::new();
+        checklist.retain(|e| seen_entries.insert(e.id.clone()));
+        checklist.truncate(MAX_CHECKLIST);
+        for (index, entry) in checklist.iter_mut().enumerate() {
+            entry.position = index as i32;
+        }
+
+        let mut seen_files = std::collections::HashSet::new();
+        let mut attachments: Vec<Attachment> =
+            self.attachments.iter().filter(|a| seen_files.insert(a.id.clone())).cloned().collect();
+        attachments.truncate(MAX_ATTACHMENTS);
+
+        Content { category_ids, tags, checklist, attachments }
+    }
+
+    /// «чек-лист 1/3» в строке списка.
+    pub fn checklist_progress(&self) -> (usize, usize) {
+        (self.checklist.iter().filter(|e| e.done).count(), self.checklist.len())
+    }
+}
+
+/// Категория: верхний уровень, с цветом. Одна запись может быть в нескольких.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Category {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+    pub position: i32,
+}
+
+/// Цвет категории — «#RRGGBB»; всё остальное заменяется цветом по умолчанию.
+pub fn clean_color(color: &str) -> String {
+    let c = color.trim();
+    if c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|ch| ch.is_ascii_hexdigit()) {
+        c.to_uppercase()
+    } else {
+        DEFAULT_CATEGORY_COLOR.to_string()
+    }
+}
+
+pub const DEFAULT_CATEGORY_COLOR: &str = "#2F5FC4";
 
 /// Запись как она лежит в базе: с ревизией сервера и отметкой «изменено здесь».
 #[derive(Clone, Debug, PartialEq)]

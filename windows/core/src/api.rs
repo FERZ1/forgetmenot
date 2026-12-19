@@ -10,6 +10,9 @@ use crate::account::Session;
 use crate::protocol::{self, AckState, RemoteDevice, SyncReply};
 use crate::time;
 
+/// Срок на загрузку и скачивание файла вложения.
+const TRANSFER_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
     /// Токен отозван или истёк — нужно войти заново.
@@ -101,6 +104,63 @@ impl Api {
             .push(device_id);
         self.call_url(Method::DELETE, url, Some(&s.token), None).await?;
         Ok(())
+    }
+
+    fn attachment_url(s: &Session, attachment_id: &str) -> Result<Url, ApiError> {
+        let mut url =
+            Url::parse(&format!("{}/api/v1/attachments/", s.state.server)).map_err(|e| ApiError::Protocol(e.to_string()))?;
+        url.path_segments_mut()
+            .map_err(|_| ApiError::Protocol("адрес сервера".into()))?
+            .pop_if_empty()
+            .push(attachment_id);
+        Ok(url)
+    }
+
+    /// Загрузить содержимое вложения. Файл до 25 МБ идёт по медленной связи
+    /// дольше обычного запроса — у загрузки и скачивания свой, длинный срок.
+    pub async fn upload_attachment(&self, s: &Session, attachment_id: &str, content: Vec<u8>) -> Result<(), ApiError> {
+        let url = Self::attachment_url(s, attachment_id)?;
+        let response = self
+            .http
+            .put(url)
+            .bearer_auth(&s.token)
+            .header("Content-Type", "application/octet-stream")
+            .timeout(TRANSFER_TIMEOUT)
+            .body(content)
+            .send()
+            .await
+            .map_err(|e| ApiError::Offline(e.to_string()))?;
+        let status = response.status();
+        if status == StatusCode::UNAUTHORIZED {
+            return Err(ApiError::Auth);
+        }
+        if !status.is_success() {
+            let text = response.text().await.unwrap_or_default();
+            return Err(ApiError::Server { code: status.as_u16(), detail: detail_of(&text) });
+        }
+        Ok(())
+    }
+
+    pub async fn download_attachment(&self, s: &Session, attachment_id: &str) -> Result<Vec<u8>, ApiError> {
+        let url = Self::attachment_url(s, attachment_id)?;
+        let response = self
+            .http
+            .get(url)
+            .bearer_auth(&s.token)
+            .timeout(TRANSFER_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| ApiError::Offline(e.to_string()))?;
+        let status = response.status();
+        if status == StatusCode::UNAUTHORIZED {
+            return Err(ApiError::Auth);
+        }
+        if !status.is_success() {
+            let text = response.text().await.unwrap_or_default();
+            return Err(ApiError::Server { code: status.as_u16(), detail: detail_of(&text) });
+        }
+        let bytes = response.bytes().await.map_err(|e| ApiError::Offline(e.to_string()))?;
+        Ok(bytes.to_vec())
     }
 
     async fn call(&self, method: Method, url: &str, token: Option<&str>, body: Option<&Value>) -> Result<Option<Value>, ApiError> {

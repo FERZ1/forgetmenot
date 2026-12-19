@@ -41,6 +41,8 @@ services:
       LOGIN_WINDOW_MINUTES: ${LOGIN_WINDOW_MINUTES:-15}
       TOKEN_TTL_DAYS: ${TOKEN_TTL_DAYS:-90}
       TRASH_DAYS: ${TRASH_DAYS:-30}
+      # Место под вложения на одного пользователя, мегабайт; один файл — до 25 МБ.
+      ATTACHMENTS_QUOTA_MB: ${ATTACHMENTS_QUOTA_MB:-4096}
       EXPOSE_API_DOCS: ${EXPOSE_API_DOCS:-0}
       # Одновременных проверок пароля: каждая берёт 128 МиБ памяти.
       HASH_CONCURRENCY: "2"
@@ -74,7 +76,11 @@ services:
       TRASH_DAYS: ${TRASH_DAYS:-30}
       TZ: ${DEFAULT_TIMEZONE:-Europe/Moscow}
     # Мастер-ключ сюда намеренно не передаётся: обслуживание работает только со
-    # служебными полями, и расшифровывать ему нечего.
+    # служебными полями, и расшифровывать ему нечего. Том вложений нужен, чтобы
+    # стирать файлы записей, вычищенных из корзины: файлы на нём зашифрованы,
+    # а ключа у обслуживания нет.
+    volumes:
+      - attachments:/data/attachments
     command: >
       sh -c "sleep 20;
              while true; do

@@ -5,16 +5,46 @@
 //! устройстве и такой отметки не ставит. Обо всём, что поменялось, узнают
 //! подписчики: экран, будильники и синхронизация.
 
+use std::collections::HashSet;
+use std::path::Path;
 use std::sync::Arc;
 
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-use crate::model::{take_chars, Item, ItemRow, Priority, Status, MAX_BODY, MAX_TITLE};
+use crate::files::{self, FileError, Files};
+use crate::model::{
+    clean_color, clean_line, take_chars, Attachment, Category, ChecklistEntry, Content, Item, ItemRow, Priority, Status,
+    MAX_ATTACHMENTS, MAX_BODY, MAX_CATEGORY_NAME, MAX_CHECKLIST, MAX_CHECKLIST_TEXT, MAX_TITLE,
+};
 use crate::reminders;
-use crate::store::{Deletion, Result, Store};
-use crate::time::{self, DAY, HOUR};
+use crate::store::{CategoryRow, Deletion, FileState, Result, Store};
+use crate::time::{self, now_ms, DAY, HOUR};
 use crate::CoreEvent;
+
+/// Почему не получилось с категорией.
+#[derive(Debug, thiserror::Error)]
+pub enum CategoryError {
+    #[error("категория с таким именем уже есть")]
+    NameTaken,
+    #[error("пустое имя")]
+    EmptyName,
+    #[error("база: {0}")]
+    Store(#[from] rusqlite::Error),
+}
+
+/// Почему не получилось с вложением.
+#[derive(Debug, thiserror::Error)]
+pub enum AttachError {
+    #[error("записи нет")]
+    NoItem,
+    #[error("у записи уже 20 вложений")]
+    TooMany,
+    #[error(transparent)]
+    File(#[from] FileError),
+    #[error("база: {0}")]
+    Store(#[from] rusqlite::Error),
+}
 
 /// Корзина хранит 30 дней. Сервер чистит свою так же.
 pub const TRASH_KEEP: i64 = 30 * DAY;
@@ -22,11 +52,16 @@ pub const TRASH_KEEP: i64 = 30 * DAY;
 pub struct Repo {
     store: Arc<Store>,
     events: broadcast::Sender<CoreEvent>,
+    files: Arc<Files>,
 }
 
 impl Repo {
-    pub fn new(store: Arc<Store>, events: broadcast::Sender<CoreEvent>) -> Repo {
-        Repo { store, events }
+    pub fn new(store: Arc<Store>, events: broadcast::Sender<CoreEvent>, files: Arc<Files>) -> Repo {
+        Repo { store, events, files }
+    }
+
+    pub fn files(&self) -> &Arc<Files> {
+        &self.files
     }
 
     fn changed(&self, ids: Vec<String>, local: bool) {
@@ -54,6 +89,7 @@ impl Repo {
         Ok(self.store.dirty_count()? + self.store.deletion_count()?)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn create(
         &self,
         title: &str,
@@ -61,6 +97,7 @@ impl Repo {
         deadline_at: Option<i64>,
         priority: Priority,
         offsets: &[i32],
+        content: &Content,
         now: i64,
     ) -> Result<Item> {
         let item = Item {
@@ -77,6 +114,8 @@ impl Repo {
             completed_at: None,
             deleted_at: None,
             snooze_at: None,
+            // Вложения добавляются к уже созданной записи: файлу нужна запись, к которой он едет.
+            content: Content { attachments: Vec::new(), ..content.cleaned() },
         };
         self.save(&item, true)?;
         self.changed(vec![item.id.clone()], true);
@@ -89,8 +128,208 @@ impl Repo {
         clean.title = take_chars(clean.title.trim(), MAX_TITLE);
         clean.body = take_chars(&clean.body, MAX_BODY);
         clean.reminders = if clean.deadline_at.is_none() { Vec::new() } else { reminders::clean(&clean.reminders) };
+        clean.content = clean.content.cleaned();
+        // Вложения меняются только своими командами: экран не знает, какие файлы лежат здесь.
+        if let Some(existing) = self.get(&clean.id)? {
+            clean.content.attachments = existing.content.attachments;
+        } else {
+            clean.content.attachments.clear();
+        }
         self.save(&clean, true)?;
         self.changed(vec![clean.id.clone()], true);
+        Ok(())
+    }
+
+    // ----------------------------------------------------------------- чек-лист
+
+    fn modify_content(&self, id: &str, f: impl FnOnce(&mut Content)) -> Result<Option<(Item, Item)>> {
+        self.modify(id, |i| {
+            let mut next = i.clone();
+            f(&mut next.content);
+            next.content = next.content.cleaned();
+            next.updated_at = now_ms().max(i.updated_at + 1);
+            next
+        })
+    }
+
+    pub fn check_add(&self, id: &str, text: &str) -> Result<Option<ChecklistEntry>> {
+        let text = clean_line(text, MAX_CHECKLIST_TEXT);
+        if text.is_empty() {
+            return Ok(None);
+        }
+        let entry = ChecklistEntry { id: Uuid::new_v4().to_string(), text, done: false, position: i32::MAX };
+        let Some(item) = self.get(id)? else { return Ok(None) };
+        if item.content.checklist.len() >= MAX_CHECKLIST {
+            return Ok(None);
+        }
+        let added = entry.clone();
+        self.modify_content(id, |c| c.checklist.push(entry))?;
+        Ok(Some(added))
+    }
+
+    pub fn check_set(&self, id: &str, entry_id: &str, text: Option<&str>, done: Option<bool>) -> Result<()> {
+        self.modify_content(id, |c| {
+            for e in c.checklist.iter_mut().filter(|e| e.id == entry_id) {
+                if let Some(text) = text {
+                    let text = clean_line(text, MAX_CHECKLIST_TEXT);
+                    if !text.is_empty() {
+                        e.text = text;
+                    }
+                }
+                if let Some(done) = done {
+                    e.done = done;
+                }
+            }
+        })?;
+        Ok(())
+    }
+
+    pub fn check_remove(&self, id: &str, entry_id: &str) -> Result<()> {
+        self.modify_content(id, |c| c.checklist.retain(|e| e.id != entry_id))?;
+        Ok(())
+    }
+
+    /// Переставить пункт на место `index` (считая с нуля).
+    pub fn check_move(&self, id: &str, entry_id: &str, index: usize) -> Result<()> {
+        self.modify_content(id, |c| {
+            let Some(from) = c.checklist.iter().position(|e| e.id == entry_id) else { return };
+            let entry = c.checklist.remove(from);
+            let to = index.min(c.checklist.len());
+            c.checklist.insert(to, entry);
+            for (position, e) in c.checklist.iter_mut().enumerate() {
+                e.position = position as i32;
+            }
+        })?;
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------- категории
+
+    pub fn categories(&self) -> Result<Vec<Category>> {
+        Ok(self.store.categories()?.into_iter().map(|r| r.category).collect())
+    }
+
+    fn name_taken(&self, name: &str, except: Option<&str>) -> Result<bool> {
+        let lower = name.to_lowercase();
+        Ok(self.store.categories()?.iter().any(|r| Some(r.category.id.as_str()) != except && r.category.name.to_lowercase() == lower))
+    }
+
+    pub fn create_category(&self, name: &str, color: &str) -> std::result::Result<Category, CategoryError> {
+        let name = clean_line(name, MAX_CATEGORY_NAME);
+        if name.is_empty() {
+            return Err(CategoryError::EmptyName);
+        }
+        if self.name_taken(&name, None)? {
+            return Err(CategoryError::NameTaken);
+        }
+        let position = self.store.categories()?.iter().map(|r| r.category.position + 1).max().unwrap_or(0);
+        let category = Category { id: Uuid::new_v4().to_string(), name, color: clean_color(color), position };
+        self.store.put_category(&CategoryRow { category: category.clone(), dirty: true, known: false })?;
+        self.changed(Vec::new(), true);
+        Ok(category)
+    }
+
+    pub fn update_category(&self, category: &Category) -> std::result::Result<(), CategoryError> {
+        let Some(row) = self.store.category(&category.id)? else { return Ok(()) };
+        let name = clean_line(&category.name, MAX_CATEGORY_NAME);
+        if name.is_empty() {
+            return Err(CategoryError::EmptyName);
+        }
+        if self.name_taken(&name, Some(&category.id))? {
+            return Err(CategoryError::NameTaken);
+        }
+        let next = Category { name, color: clean_color(&category.color), ..category.clone() };
+        self.store.put_category(&CategoryRow { category: next, dirty: true, known: row.known })?;
+        self.changed(Vec::new(), true);
+        Ok(())
+    }
+
+    /// Порядок категорий: id по порядку.
+    pub fn reorder_categories(&self, ids: &[String]) -> Result<()> {
+        for (position, id) in ids.iter().enumerate() {
+            if let Some(row) = self.store.category(id)? {
+                if row.category.position != position as i32 {
+                    let category = Category { position: position as i32, ..row.category };
+                    self.store.put_category(&CategoryRow { category, dirty: true, known: row.known })?;
+                }
+            }
+        }
+        self.changed(Vec::new(), true);
+        Ok(())
+    }
+
+    /// Удалить категорию. Записи остаются — только без неё. Записи не помечаются
+    /// изменёнными: сервер, получив удаление, сам уберёт категорию у своих записей.
+    pub fn delete_category(&self, id: &str) -> Result<()> {
+        let Some(row) = self.store.category(id)? else { return Ok(()) };
+        self.store.delete_category(id)?;
+        if row.known {
+            self.store.put_category_deletion(id, now_ms())?;
+        }
+        let touched = self.store.replace_category_in_items(id, None)?;
+        self.changed(touched, true);
+        Ok(())
+    }
+
+    // ----------------------------------------------------------------- вложения
+
+    /// Добавить файл к записи: копия ложится в папку вложений, описание — в запись.
+    pub fn attach(&self, id: &str, source: &Path) -> std::result::Result<Attachment, AttachError> {
+        let Some(item) = self.get(id)? else { return Err(AttachError::NoItem) };
+        if item.content.attachments.len() >= MAX_ATTACHMENTS {
+            return Err(AttachError::TooMany);
+        }
+        let attachment_id = Uuid::new_v4().to_string();
+        let imported = self.files.import(&attachment_id, source)?;
+        let name = files::clean_file_name(&source.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+        let attachment = Attachment {
+            id: attachment_id.clone(),
+            mime: files::mime_for(&name).to_string(),
+            name,
+            size: imported.size,
+            sha256: imported.sha256,
+            created_at: now_ms(),
+            uploaded: false,
+        };
+        self.store.put_file(&attachment_id, id, FileState::Upload)?;
+        let added = attachment.clone();
+        self.modify_content(id, |c| c.attachments.push(attachment))?;
+        Ok(added)
+    }
+
+    pub fn detach(&self, id: &str, attachment_id: &str) -> Result<()> {
+        self.modify_content(id, |c| c.attachments.retain(|a| a.id != attachment_id))?;
+        self.files.remove(attachment_id);
+        self.store.delete_file(attachment_id)?;
+        Ok(())
+    }
+
+    /// Копия файла здесь есть — путь к ней.
+    pub fn local_file(&self, attachment_id: &str) -> Option<std::path::PathBuf> {
+        self.files.path(attachment_id).filter(|p| p.is_file())
+    }
+
+    /// Убрать файлы, на которые больше не ссылается ни одна запись.
+    pub fn cleanup_files(&self) -> Result<usize> {
+        let mut keep: HashSet<String> = HashSet::new();
+        for row in self.store.all()? {
+            keep.extend(row.item.content.attachments.iter().map(|a| a.id.clone()));
+        }
+        for (attachment_id, _) in self.store.files()? {
+            if !keep.contains(&attachment_id) {
+                self.store.delete_file(&attachment_id)?;
+            }
+        }
+        Ok(self.files.retain(&keep))
+    }
+
+    fn forget_files(&self, item: &Item, keep: &HashSet<String>) -> Result<()> {
+        for attachment in &item.content.attachments {
+            if !keep.contains(&attachment.id) {
+                self.files.remove(&attachment.id);
+                self.store.delete_file(&attachment.id)?;
+            }
+        }
         Ok(())
     }
 
@@ -152,6 +391,7 @@ impl Repo {
         let existing = self.store.get(id)?;
         self.store.delete(id)?;
         if let Some(row) = existing {
+            self.forget_files(&row.item, &HashSet::new())?;
             if row.rev > 0 {
                 self.store.put_deletion(&Deletion { id: id.to_string(), base_rev: row.rev, at: now })?;
             }
@@ -174,6 +414,7 @@ impl Repo {
     pub fn purge_trash(&self, now: i64) -> Result<usize> {
         let n = self.store.purge_trash(now - TRASH_KEEP)?;
         if n > 0 {
+            self.cleanup_files()?;
             self.changed(Vec::new(), false);
         }
         Ok(n)
@@ -221,15 +462,77 @@ impl Repo {
         self.store.set_rev(id, rev)
     }
 
-    /// Версия с сервера: записывается как отправленная.
+    /// Версия с сервера: записывается как отправленная. Файлы вложений, которых
+    /// в ней больше нет, — убираются и отсюда.
     pub fn apply_from_server(&self, item: &Item, rev: i64) -> Result<()> {
+        if let Some(old) = self.store.get(&item.id)? {
+            let keep: HashSet<String> = item.content.attachments.iter().map(|a| a.id.clone()).collect();
+            self.forget_files(&old.item, &keep)?;
+        }
         self.store.upsert(&ItemRow { item: item.clone(), rev, dirty: false })?;
         self.changed(vec![item.id.clone()], false);
         Ok(())
     }
 
+    /// Переход на этап 4: содержимое, которое сервер уже знал (из базы), а прежняя
+    /// версия программы не хранила, — объединить со своим (своё могли добавить уже
+    /// после обновления). Запись не помечается изменённой: это и так версия сервера.
+    pub fn merge_content_from_server(&self, id: &str, server: &Content) -> Result<bool> {
+        let Some(mut row) = self.store.get(id)? else { return Ok(false) };
+        let local = row.item.content.clone();
+        let mut category_ids = server.category_ids.clone();
+        for c in &local.category_ids {
+            if !category_ids.contains(c) {
+                category_ids.push(c.clone());
+            }
+        }
+        let mut tags = server.tags.clone();
+        tags.extend(local.tags.iter().cloned());
+        let known: HashSet<&str> = server.checklist.iter().map(|e| e.id.as_str()).collect();
+        let mut checklist = server.checklist.clone();
+        // Свои пункты — после серверных, в своём порядке.
+        checklist.extend(
+            local
+                .checklist
+                .iter()
+                .filter(|e| !known.contains(e.id.as_str()))
+                .map(|e| ChecklistEntry { position: e.position.saturating_add(LOCAL_AFTER), ..e.clone() }),
+        );
+        let mut attachments = server.attachments.clone();
+        for a in &local.attachments {
+            if !attachments.iter().any(|x| x.id == a.id) {
+                attachments.push(a.clone());
+            }
+        }
+        let merged = Content { category_ids, tags, checklist, attachments }.cleaned();
+        if merged == local {
+            return Ok(false);
+        }
+        row.item.content = merged;
+        self.store.upsert(&row)?;
+        self.changed(vec![id.to_string()], false);
+        Ok(true)
+    }
+
+    /// Содержимое записи по версии сервера — без правки самой записи (та же ревизия).
+    pub fn set_content_from_server(&self, id: &str, content: &Content) -> Result<()> {
+        let Some(mut row) = self.store.get(id)? else { return Ok(()) };
+        let keep: HashSet<String> = content.attachments.iter().map(|a| a.id.clone()).collect();
+        self.forget_files(&row.item, &keep)?;
+        if row.item.content == *content {
+            return Ok(());
+        }
+        row.item.content = content.clone();
+        self.store.upsert(&row)?;
+        self.changed(vec![id.to_string()], false);
+        Ok(())
+    }
+
     /// Запись удалили навсегда на другом устройстве.
     pub fn delete_from_server(&self, id: &str) -> Result<()> {
+        if let Some(old) = self.store.get(id)? {
+            self.forget_files(&old.item, &HashSet::new())?;
+        }
         self.store.delete(id)?;
         self.changed(vec![id.to_string()], false);
         Ok(())
@@ -237,6 +540,16 @@ impl Repo {
 
     pub fn mark_all_for_upload(&self) -> Result<()> {
         self.store.mark_all_for_upload()
+    }
+
+    /// Пометить запись изменённой без правки содержимого — чтобы она ушла на сервер снова.
+    pub fn touch(&self, id: &str) -> Result<()> {
+        if let Some(mut row) = self.store.get(id)? {
+            row.dirty = true;
+            row.item.updated_at = now_ms().max(row.item.updated_at + 1);
+            self.store.upsert(&row)?;
+        }
+        Ok(())
     }
 
     /// Такой id на сервере уже занят записью другой учётной записи (вход под
@@ -247,6 +560,12 @@ impl Repo {
         let fresh = ItemRow { item: Item { id: fresh_id.clone(), ..old.item }, rev: 0, dirty: true };
         self.store.upsert(&fresh)?;
         self.store.delete(id)?;
+        // Файлы вложений едут за записью под новым id.
+        for attachment in &fresh.item.content.attachments {
+            if let Some(FileState::Upload) = self.store.file_state(&attachment.id)? {
+                self.store.put_file(&attachment.id, &fresh_id, FileState::Upload)?;
+            }
+        }
         self.changed(vec![id.to_string(), fresh_id.clone()], false);
         Ok(Some(fresh_id))
     }
@@ -258,6 +577,9 @@ impl Repo {
         self.store.upsert(&ItemRow { item: item.clone(), rev, dirty })
     }
 }
+
+/// Сдвиг мест своих пунктов чек-листа при объединении с серверными: они встают после.
+const LOCAL_AFTER: i32 = 1_000_000;
 
 /// «Отложить» смахиванием на телефоне и кнопкой здесь: на день позже, но не
 /// раньше завтрашнего дня, время суток сохраняется.
@@ -276,13 +598,14 @@ mod tests {
 
     fn repo() -> (Repo, broadcast::Receiver<CoreEvent>) {
         let (tx, rx) = broadcast::channel(64);
-        (Repo::new(Arc::new(Store::in_memory().unwrap()), tx), rx)
+        let dir = std::env::temp_dir().join(format!("fmn-repo-{}-{}", std::process::id(), Uuid::new_v4()));
+        (Repo::new(Arc::new(Store::in_memory().unwrap()), tx, Arc::new(Files::new(dir))), rx)
     }
 
     #[test]
     fn create_trims_and_cleans() {
         let (r, mut rx) = repo();
-        let item = r.create("  Купить хлеб  ", "", None, Priority::Normal, &[60], 1).unwrap();
+        let item = r.create("  Купить хлеб  ", "", None, Priority::Normal, &[60], &Content::default(), 1).unwrap();
         assert_eq!(item.title, "Купить хлеб");
         assert!(item.reminders.is_empty());
         assert!(matches!(rx.try_recv(), Ok(CoreEvent::Items { local: true, .. })));
@@ -292,7 +615,7 @@ mod tests {
     #[test]
     fn snooze_does_not_mark_dirty() {
         let (r, _rx) = repo();
-        let item = r.create("Позвонить", "", Some(10_000_000), Priority::Normal, &[0], 1).unwrap();
+        let item = r.create("Позвонить", "", Some(10_000_000), Priority::Normal, &[0], &Content::default(), 1).unwrap();
         r.mark_synced(&item.id, 1, item.updated_at).unwrap();
         r.snooze(&item.id, 5_000).unwrap();
         let row = r.raw(&item.id).unwrap().unwrap();
@@ -305,8 +628,8 @@ mod tests {
     #[test]
     fn delete_forever_records_deletion_only_for_synced() {
         let (r, _rx) = repo();
-        let local_only = r.create("a", "", None, Priority::Normal, &[], 1).unwrap();
-        let synced = r.create("b", "", None, Priority::Normal, &[], 1).unwrap();
+        let local_only = r.create("a", "", None, Priority::Normal, &[], &Content::default(), 1).unwrap();
+        let synced = r.create("b", "", None, Priority::Normal, &[], &Content::default(), 1).unwrap();
         r.mark_synced(&synced.id, 4, synced.updated_at).unwrap();
         r.delete_forever(&local_only.id, 2).unwrap();
         r.delete_forever(&synced.id, 2).unwrap();
@@ -329,9 +652,45 @@ mod tests {
     }
 
     #[test]
+    fn content_from_server_is_merged_with_own_additions() {
+        let (r, _rx) = repo();
+        let item = r.create("Сборка", "", None, Priority::Normal, &[], &Content::default(), 1).unwrap();
+        r.store.upsert(&ItemRow { item: item.clone(), rev: 4, dirty: false }).unwrap();
+        // После обновления здесь успели добавить свой пункт и тег.
+        let own = r.check_add(&item.id, "Свой пункт").unwrap().unwrap();
+        r.modify_content(&item.id, |c| c.tags.push("пк".into())).unwrap();
+        let server = Content {
+            category_ids: vec!["cat".into()],
+            tags: vec!["ПК".into()],
+            checklist: vec![
+                ChecklistEntry { id: "s1".into(), text: "Память".into(), done: true, position: 0 },
+                ChecklistEntry { id: "s2".into(), text: "Блок питания".into(), done: false, position: 1 },
+            ],
+            attachments: Vec::new(),
+        };
+        assert!(r.merge_content_from_server(&item.id, &server).unwrap());
+        let row = r.raw(&item.id).unwrap().unwrap();
+        let texts: Vec<&str> = row.item.content.checklist.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(texts, ["Память", "Блок питания", "Свой пункт"]);
+        assert_eq!(row.item.content.checklist.iter().map(|e| e.position).collect::<Vec<_>>(), [0, 1, 2]);
+        assert!(row.item.content.checklist.iter().any(|e| e.id == own.id));
+        assert_eq!(row.item.content.category_ids, ["cat"]);
+        assert_eq!(row.item.content.tags, ["ПК"], "«ПК» и «пк» — один тег");
+        assert!(row.dirty, "своя правка по-прежнему ждёт отправки");
+        assert_eq!(row.rev, 4);
+        // Повторно — ничего не меняется.
+        assert!(!r.merge_content_from_server(&item.id, &server).unwrap());
+
+        // Версия сервера целиком — запись при этом не правится.
+        r.set_content_from_server(&item.id, &Content::default()).unwrap();
+        let row = r.raw(&item.id).unwrap().unwrap();
+        assert!(row.item.content.checklist.is_empty() && row.rev == 4);
+    }
+
+    #[test]
     fn rekey_moves_item_to_new_id() {
         let (r, _rx) = repo();
-        let item = r.create("a", "", None, Priority::Normal, &[], 1).unwrap();
+        let item = r.create("a", "", None, Priority::Normal, &[], &Content::default(), 1).unwrap();
         r.mark_synced(&item.id, 3, item.updated_at).unwrap();
         let fresh = r.rekey(&item.id).unwrap().unwrap();
         assert!(r.get(&item.id).unwrap().is_none());

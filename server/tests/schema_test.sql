@@ -259,5 +259,25 @@ begin
         raise exception 'ПРОВАЛ: у реакций на звонок нет момента срабатывания';
     end if;
 
-    raise notice '=== все 16 проверок схемы пройдены ===';
+    -- 17 ---------------------------------------------------------------------
+    raise notice '17. правка категории растит её ревизию, отпечаток вложения — только зашифрованным';
+    insert into categories (id, user_id, name_enc, name_bidx) values (gen_random_uuid(), u_id, '\x01aa'::bytea, 'bidx-17')
+      returning id into c_shop;
+    update categories set color = '#E3B848' where id = c_shop;
+    select rev into n from categories where id = c_shop;
+    if n <> 2 then
+        raise exception 'ПРОВАЛ: ревизия категории не выросла (%)', n;
+    end if;
+    select count(*) into n from information_schema.columns
+     where table_name = 'attachments' and column_name = 'sha256';
+    if n <> 0 then
+        raise exception 'ПРОВАЛ: отпечаток вложения лежит открытым текстом';
+    end if;
+    select count(*) into n from information_schema.columns
+     where table_name = 'attachments' and column_name = 'sha256_enc' and data_type = 'bytea';
+    if n <> 1 then
+        raise exception 'ПРОВАЛ: нет зашифрованного отпечатка вложения';
+    end if;
+
+    raise notice '=== все 17 проверок схемы пройдены ===';
 end $$;

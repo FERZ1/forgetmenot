@@ -8,7 +8,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
-use crate::model::{Item, ItemRow, Priority, Status};
+use crate::model::{Category, Content, Item, ItemRow, Priority, Status};
 
 pub type Result<T> = std::result::Result<T, rusqlite::Error>;
 
@@ -44,6 +44,64 @@ create table if not exists acks (
 );
 create table if not exists kv (key text primary key, value text not null);
 ";
+
+/// Изменения схемы по версиям (pragma user_version). Каждая — одна транзакция:
+/// компьютер, выключенный посреди обновления, не останется с половиной схемы.
+const MIGRATIONS: &[&str] = &[
+    // 1 — этап 4: категории, теги, чек-лист и вложения записи — одним полем JSON;
+    // категории — своей таблицей; файлы вложений — что лежит здесь и что ждёт загрузки.
+    "
+    alter table items add column extra text not null default '{}';
+    create table categories (
+        id       text primary key,
+        name     text    not null,
+        color    text    not null,
+        position integer not null default 0,
+        dirty    integer not null default 1,
+        known    integer not null default 0
+    );
+    create table category_deletions (id text primary key, at integer not null);
+    create table files (
+        id      text primary key,
+        item_id text not null,
+        state   text not null
+    );
+    ",
+];
+
+/// Категория как она лежит здесь: с отметками «изменена здесь» и «сервер её видел».
+#[derive(Clone, Debug, PartialEq)]
+pub struct CategoryRow {
+    pub category: Category,
+    pub dirty: bool,
+    pub known: bool,
+}
+
+/// Файл вложения на этом компьютере.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileState {
+    /// Добавлен здесь и ещё не загружен на сервер.
+    Upload,
+    /// Копия лежит здесь (загружена отсюда или скачана).
+    Local,
+}
+
+impl FileState {
+    fn wire(self) -> &'static str {
+        match self {
+            FileState::Upload => "upload",
+            FileState::Local => "local",
+        }
+    }
+
+    fn from_wire(value: &str) -> FileState {
+        if value == "upload" {
+            FileState::Upload
+        } else {
+            FileState::Local
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Conflict {
@@ -84,6 +142,10 @@ pub fn parse_reminders(text: &str) -> Vec<i32> {
     text.split(',').filter_map(|part| part.trim().parse().ok()).collect()
 }
 
+fn parse_content(text: &str) -> Content {
+    serde_json::from_str(text).unwrap_or_default()
+}
+
 fn row_to_item(row: &Row<'_>) -> rusqlite::Result<ItemRow> {
     Ok(ItemRow {
         item: Item {
@@ -99,6 +161,7 @@ fn row_to_item(row: &Row<'_>) -> rusqlite::Result<ItemRow> {
             completed_at: row.get("completed_at")?,
             deleted_at: row.get("deleted_at")?,
             snooze_at: row.get("snooze_at")?,
+            content: parse_content(&row.get::<_, String>("extra")?),
         },
         rev: row.get("rev")?,
         dirty: row.get::<_, i64>("dirty")? != 0,
@@ -121,7 +184,23 @@ impl Store {
         let _mode: String = conn.query_row("pragma journal_mode = wal", [], |r| r.get(0))?;
         conn.execute_batch("pragma synchronous = normal; pragma foreign_keys = on;")?;
         conn.execute_batch(SCHEMA)?;
+        Self::migrate(&conn)?;
         Ok(Store { conn: Mutex::new(conn) })
+    }
+
+    fn migrate(conn: &Connection) -> Result<()> {
+        let version: i64 = conn.query_row("pragma user_version", [], |r| r.get(0))?;
+        for (index, sql) in MIGRATIONS.iter().enumerate() {
+            let target = index as i64 + 1;
+            if version >= target {
+                continue;
+            }
+            conn.execute_batch(&format!("begin; {sql} pragma user_version = {target}; commit;"))
+                .inspect_err(|_| {
+                    let _ = conn.execute_batch("rollback;");
+                })?;
+        }
+        Ok(())
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {
@@ -157,14 +236,15 @@ impl Store {
         let i = &row.item;
         self.db().execute(
             "insert into items (id, title, body, deadline_at, status, priority, reminders, created_at,
-                                updated_at, completed_at, deleted_at, snooze_at, rev, dirty)
-             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                                updated_at, completed_at, deleted_at, snooze_at, rev, dirty, extra)
+             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
              on conflict (id) do update set
                 title = excluded.title, body = excluded.body, deadline_at = excluded.deadline_at,
                 status = excluded.status, priority = excluded.priority, reminders = excluded.reminders,
                 created_at = excluded.created_at, updated_at = excluded.updated_at,
                 completed_at = excluded.completed_at, deleted_at = excluded.deleted_at,
-                snooze_at = excluded.snooze_at, rev = excluded.rev, dirty = excluded.dirty",
+                snooze_at = excluded.snooze_at, rev = excluded.rev, dirty = excluded.dirty,
+                extra = excluded.extra",
             params![
                 i.id,
                 i.title,
@@ -180,6 +260,7 @@ impl Store {
                 i.snooze_at,
                 row.rev,
                 row.dirty as i64,
+                serde_json::to_string(&i.content).unwrap_or_else(|_| "{}".into()),
             ],
         )?;
         Ok(())
@@ -245,6 +326,14 @@ impl Store {
             params![id, json],
         )?;
         Ok(())
+    }
+
+    /// Все базы: (id записи, JSON).
+    pub fn bases(&self) -> Result<Vec<(String, String)>> {
+        let db = self.db();
+        let mut stmt = db.prepare("select id, json from bases")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect();
+        rows
     }
 
     pub fn delete_base(&self, id: &str) -> Result<()> {
@@ -379,6 +468,149 @@ impl Store {
         Ok(())
     }
 
+    // -------------------------------------------------------------- категории
+
+    fn row_to_category(row: &Row<'_>) -> rusqlite::Result<CategoryRow> {
+        Ok(CategoryRow {
+            category: Category {
+                id: row.get("id")?,
+                name: row.get("name")?,
+                color: row.get("color")?,
+                position: row.get("position")?,
+            },
+            dirty: row.get::<_, i64>("dirty")? != 0,
+            known: row.get::<_, i64>("known")? != 0,
+        })
+    }
+
+    pub fn categories(&self) -> Result<Vec<CategoryRow>> {
+        let db = self.db();
+        let mut stmt = db.prepare("select * from categories order by position, name collate nocase, id")?;
+        let rows = stmt.query_map([], Self::row_to_category)?.collect();
+        rows
+    }
+
+    pub fn category(&self, id: &str) -> Result<Option<CategoryRow>> {
+        self.db().query_row("select * from categories where id = ?1", [id], Self::row_to_category).optional()
+    }
+
+    pub fn put_category(&self, row: &CategoryRow) -> Result<()> {
+        let c = &row.category;
+        self.db().execute(
+            "insert into categories (id, name, color, position, dirty, known) values (?1, ?2, ?3, ?4, ?5, ?6)
+             on conflict (id) do update set name = excluded.name, color = excluded.color,
+                position = excluded.position, dirty = excluded.dirty, known = excluded.known",
+            params![c.id, c.name, c.color, c.position, row.dirty as i64, row.known as i64],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_category(&self, id: &str) -> Result<()> {
+        self.db().execute("delete from categories where id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Сервер принял правку категории. Если её успели поменять ещё раз, она остаётся неотправленной.
+    pub fn mark_category_synced(&self, sent: &Category) -> Result<()> {
+        self.db().execute(
+            "update categories set known = 1,
+                    dirty = case when name = ?2 and color = ?3 and position = ?4 then 0 else dirty end
+              where id = ?1",
+            params![sent.id, sent.name, sent.color, sent.position],
+        )?;
+        Ok(())
+    }
+
+    pub fn put_category_deletion(&self, id: &str, at: i64) -> Result<()> {
+        self.db().execute(
+            "insert into category_deletions (id, at) values (?1, ?2) on conflict (id) do nothing",
+            params![id, at],
+        )?;
+        Ok(())
+    }
+
+    pub fn category_deletions(&self) -> Result<Vec<String>> {
+        let db = self.db();
+        let mut stmt = db.prepare("select id from category_deletions order by at")?;
+        let ids = stmt.query_map([], |r| r.get(0))?.collect();
+        ids
+    }
+
+    pub fn delete_category_deletion(&self, id: &str) -> Result<()> {
+        self.db().execute("delete from category_deletions where id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Всё своё — заново на выгрузку (сброс сервера, другая учётная запись).
+    pub fn mark_all_categories_for_upload(&self) -> Result<()> {
+        let db = self.db();
+        db.execute("update categories set dirty = 1, known = 0", [])?;
+        db.execute("delete from category_deletions", [])?;
+        Ok(())
+    }
+
+    /// Сменить id категории во всех записях (повтор категории с другого устройства).
+    /// Записи не помечаются изменёнными: сервер сделал ту же замену у себя.
+    pub fn replace_category_in_items(&self, from: &str, to: Option<&str>) -> Result<Vec<String>> {
+        let mut touched = Vec::new();
+        for mut row in self.all()? {
+            if !row.item.content.category_ids.iter().any(|c| c == from) {
+                continue;
+            }
+            let mut ids: Vec<String> = Vec::new();
+            for id in &row.item.content.category_ids {
+                let next = if id == from { to.map(str::to_string) } else { Some(id.clone()) };
+                if let Some(next) = next {
+                    if !ids.contains(&next) {
+                        ids.push(next);
+                    }
+                }
+            }
+            row.item.content.category_ids = ids;
+            self.upsert(&row)?;
+            touched.push(row.item.id.clone());
+        }
+        Ok(touched)
+    }
+
+    // ---------------------------------------------------------- файлы вложений
+
+    pub fn put_file(&self, id: &str, item_id: &str, state: FileState) -> Result<()> {
+        self.db().execute(
+            "insert into files (id, item_id, state) values (?1, ?2, ?3)
+             on conflict (id) do update set item_id = excluded.item_id, state = excluded.state",
+            params![id, item_id, state.wire()],
+        )?;
+        Ok(())
+    }
+
+    pub fn file_state(&self, id: &str) -> Result<Option<FileState>> {
+        self.db()
+            .query_row("select state from files where id = ?1", [id], |r| r.get::<_, String>(0))
+            .optional()
+            .map(|s| s.map(|s| FileState::from_wire(&s)))
+    }
+
+    /// Файлы, добавленные здесь и ещё не загруженные: (id вложения, id записи).
+    pub fn pending_uploads(&self) -> Result<Vec<(String, String)>> {
+        let db = self.db();
+        let mut stmt = db.prepare("select id, item_id from files where state = 'upload' order by rowid")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect();
+        rows
+    }
+
+    pub fn files(&self) -> Result<Vec<(String, String)>> {
+        let db = self.db();
+        let mut stmt = db.prepare("select id, item_id from files")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect();
+        rows
+    }
+
+    pub fn delete_file(&self, id: &str) -> Result<()> {
+        self.db().execute("delete from files where id = ?1", [id])?;
+        Ok(())
+    }
+
     // --------------------------------------------------------- ключ — значение
 
     pub fn kv_get(&self, key: &str) -> Result<Option<String>> {
@@ -418,6 +650,7 @@ mod tests {
                 completed_at: None,
                 deleted_at: None,
                 snooze_at: None,
+                content: Default::default(),
             },
             rev: 0,
             dirty: true,

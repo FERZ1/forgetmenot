@@ -9,10 +9,12 @@ on:
     tags: ["windows-v*"]
     paths:
       - "windows/**"
+      - "tools/strings/**"
       - ".github/workflows/windows.yml"
   pull_request:
     paths:
       - "windows/**"
+      - "tools/strings/**"
       - ".github/workflows/windows.yml"
   workflow_dispatch:
 
@@ -49,6 +51,14 @@ jobs:
 
       - name: Номер сборки
         run: echo "FMN_BUILD=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
+
+      # Тексты экранов общие с телефоном (tools/strings): сгенерированный файл
+      # должен совпадать с источником — иначе правку забыли перегенерировать.
+      - name: Тексты экранов совпадают с общим источником
+        run: python ../tools/strings/windows.py --check
+        env:
+          # Вывод по-русски: в Windows без этого Python пишет в кодировке cp1252 и падает.
+          PYTHONUTF8: "1"
 
       - name: Зависимости интерфейса (строго по package-lock.json)
         run: npm ci

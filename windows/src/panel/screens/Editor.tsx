@@ -7,15 +7,17 @@ import * as F from "../../lib/format";
 import { t } from "../../lib/i18n";
 import type { Item, Priority } from "../../lib/types";
 import { PRIORITIES } from "../../lib/types";
+import { knownTags } from "../../lib/search";
 import { useApp } from "../App";
 import { Chip, TopBar } from "../components";
+import { CategoryPicker, TagInput } from "../content";
 import { PickDateTime } from "./ItemCard";
 
 const MAX_TITLE = 500;
 const MAX_BODY = 100_000;
 
-export function Editor({ id, title: initialTitle }: { id?: string; title?: string }) {
-  const { snap, back, run } = useApp();
+export function Editor({ id, title: initialTitle, categoryId }: { id?: string; title?: string; categoryId?: string }) {
+  const { snap, back, run, afterCreate, setDirty } = useApp();
   const existing = id ? snap.items.find((i) => i.id === id) : undefined;
   const openedAt = useMemo(() => Date.now(), []);
 
@@ -26,9 +28,21 @@ export function Editor({ id, title: initialTitle }: { id?: string; title?: strin
   const [offsets, setOffsets] = useState<number[]>(
     existing && existing.reminders.length > 0 ? existing.reminders : D.DEFAULT_OFFSETS,
   );
+  const [categoryIds, setCategoryIds] = useState<string[]>(existing?.categoryIds ?? (categoryId ? [categoryId] : []));
+  const [tags, setTags] = useState<string[]>(existing?.tags ?? []);
+  const suggestions = useMemo(() => knownTags(snap.items), [snap.items]);
   const [picking, setPicking] = useState(false);
   const [silentHint, setSilentHint] = useState(false);
   const titleRef = useRef<HTMLTextAreaElement>(null);
+
+  // Есть ли несохранённое: главное окно спросит, прежде чем открыть другую запись.
+  const signature = JSON.stringify([title, body, deadline, priority, offsets, categoryIds, tags]);
+  const initial = useRef(signature);
+  const dirty = signature !== initial.current;
+  useEffect(() => {
+    setDirty?.(dirty);
+  }, [dirty, setDirty]);
+  useEffect(() => () => setDirty?.(false), [setDirty]);
 
   useEffect(() => {
     const el = titleRef.current;
@@ -52,8 +66,18 @@ export function Editor({ id, title: initialTitle }: { id?: string; title?: strin
     if (!canSave) return;
     const reminders = deadline === null ? [] : D.cleanOffsets(offsets);
     if (!existing) {
-      const created = await run<Item>("create_item", { title, body, deadlineAt: deadline, priority, reminders });
-      if (created) back();
+      const created = await run<Item>("create_item", {
+        title,
+        body,
+        deadlineAt: deadline,
+        priority,
+        reminders,
+        content: { categoryIds, tags, checklist: [], attachments: [] },
+      });
+      if (created) {
+        if (afterCreate) afterCreate(created.id);
+        else back();
+      }
       return;
     }
     const next: Item = {
@@ -63,6 +87,8 @@ export function Editor({ id, title: initialTitle }: { id?: string; title?: strin
       deadlineAt: deadline,
       priority,
       reminders,
+      categoryIds,
+      tags,
       // Новый срок — новый отсчёт: прежний повтор звонка больше не к месту.
       snoozeAt: deadline === existing.deadlineAt ? existing.snoozeAt : null,
       updatedAt: Date.now(),
@@ -125,6 +151,9 @@ export function Editor({ id, title: initialTitle }: { id?: string; title?: strin
           <Chip label={t("when_none")} on={deadline === null} onClick={() => setDeadline(null)} />
         </div>
 
+        <div className="label">{t("editor_categories")}</div>
+        <CategoryPicker selected={categoryIds} onChange={setCategoryIds} />
+
         <div className="label">{t("field_priority")}</div>
         <div className="chips">
           {PRIORITIES.map((p) => (
@@ -167,6 +196,10 @@ export function Editor({ id, title: initialTitle }: { id?: string; title?: strin
           placeholder={t("field_body_hint")}
           onChange={(e) => setBody(e.target.value)}
         />
+        <div className="hint">{t("markdown_hint")}</div>
+
+        <div className="label">{t("tags")}</div>
+        <TagInput tags={tags} onChange={setTags} suggestions={suggestions} />
         <div className="hint">{t("keyboard_hint")}</div>
       </div>
 

@@ -9,6 +9,7 @@ import { inTrash, isOpen } from "../../lib/types";
 import { useApp } from "../App";
 import { ConflictBlock, Confirm, Menu, PriorityLabel, TopBar, urgencyColor } from "../components";
 import { IconEdit, IconMore } from "../icons";
+import { AttachmentsBlock, ChecklistBlock, ContentPills, MarkdownView } from "../content";
 import { DateTimeFields } from "../picker";
 
 function DeadlineBlock({ item, deadline }: { item: Item; deadline: number }) {
@@ -133,7 +134,11 @@ export function ItemCard({ id }: { id: string }) {
 
         {deadline !== null && <DeadlineBlock item={item} deadline={deadline} />}
 
-        {item.body.trim() && <div className="note-body">{item.body}</div>}
+        {item.body.trim() && <MarkdownView text={item.body} />}
+
+        <ChecklistBlock item={item} />
+        <ContentPills item={item} />
+        <AttachmentsBlock item={item} />
 
         {deadline !== null && item.reminders.length > 0 && (
           <>
