@@ -66,6 +66,11 @@ const K_LAST_SYNC: &str = "last_sync_at";
 const K_CONTENT_FROM_BASES: &str = "content_from_bases";
 const K_CONTENT_REFRESH: &str = "content_refresh";
 const K_CONTENT_READY: &str = "content_ready";
+const K_CONTENT_VERSION: &str = "content_version";
+
+/// Набор полей записи, который хранит эта версия программы. Вырос — содержимое
+/// записей перекачивается заново (как при переходе на этап 4): 5 — повтор и история.
+pub const CONTENT_VERSION: i64 = 5;
 
 pub struct Account {
     store: Arc<Store>,
@@ -187,6 +192,15 @@ impl Account {
 
     pub fn set_content_ready(&self, value: bool) {
         self.set_flag(K_CONTENT_READY, value);
+    }
+
+    /// Какой набор полей содержимого уже перекачан (см. [`CONTENT_VERSION`]).
+    pub fn content_version(&self) -> i64 {
+        self.get(K_CONTENT_VERSION).and_then(|v| v.parse().ok()).unwrap_or(0)
+    }
+
+    pub fn set_content_version(&self, value: i64) {
+        self.set_opt(K_CONTENT_VERSION, Some(&value.to_string()));
     }
 
     /// Тихие часы поменяли здесь и ещё не отправили на сервер.

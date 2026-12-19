@@ -9,17 +9,32 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from . import db, keys, security
-from .api import attachments, auth, items, sync
+from .api import attachments, auth, calendar_feed, items, sync
 from .config import settings
 from .crypto import DecryptionError, MasterKeyError
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
 )
 log = logging.getLogger("fmn")
+
+
+class RedactFeedTokens(logging.Filter):
+    """Строка журнала доступа uvicorn несёт путь запроса, а в пути ленты
+    календаря — токен, то есть пароль от неё. В журнал он не попадает."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(calendar_feed.redact(a) if isinstance(a, str) else a for a in record.args)
+        elif isinstance(record.msg, str):
+            record.msg = calendar_feed.redact(record.msg)
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(RedactFeedTokens())
 
 
 @asynccontextmanager
@@ -119,6 +134,10 @@ app.include_router(auth.router, prefix="/api/v1")
 app.include_router(items.router, prefix="/api/v1")
 app.include_router(sync.router, prefix="/api/v1")
 app.include_router(attachments.router, prefix="/api/v1")
+app.include_router(calendar_feed.router, prefix="/api/v1")
+# Адрес ленты — без /api/v1: его вставляют в календари, и он не должен
+# меняться вместе с версией API.
+app.include_router(calendar_feed.public)
 
 
 @app.exception_handler(DecryptionError)

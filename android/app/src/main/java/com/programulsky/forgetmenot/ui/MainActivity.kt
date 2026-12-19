@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    private val openRequests = MutableStateFlow<String?>(null)
+    private val openRequests = MutableStateFlow<OpenRequest?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -38,13 +38,31 @@ class MainActivity : ComponentActivity() {
         handleOpen(intent)
     }
 
-    /** «Открыть задачу» из уведомления: звонок по ней замолкает, открывается карточка. */
+    /**
+     * Позвали снаружи. Виджет: плюс — новая запись, строка — карточка задачи.
+     * «Открыть задачу» из уведомления: звонок по ней замолкает, открывается карточка.
+     */
     private fun handleOpen(intent: Intent?) {
-        val id = intent?.getStringExtra(Intents.EXTRA_OPEN_ITEM) ?: return
+        if (intent == null) return
+        if (intent.getBooleanExtra(EXTRA_WIDGET_NEW, false)) {
+            openRequests.value = OpenRequest.NewEntry
+            return
+        }
+        val fromWidget = intent.getStringExtra(EXTRA_WIDGET_ITEM)
+        if (fromWidget != null) {
+            openRequests.value = OpenRequest.OpenItem(fromWidget)
+            return
+        }
+        val id = intent.getStringExtra(Intents.EXTRA_OPEN_ITEM) ?: return
         val ringing = ReminderActions.ringingFor(id)
         val app = applicationContext
         container().appScope.launch { ReminderActions.opened(app, id, ringing) }
-        openRequests.value = id
+        openRequests.value = OpenRequest.OpenItem(id)
+    }
+
+    companion object {
+        const val EXTRA_WIDGET_NEW = "fmn.widget.new"
+        const val EXTRA_WIDGET_ITEM = "fmn.widget.item"
     }
 
     override fun onResume() {

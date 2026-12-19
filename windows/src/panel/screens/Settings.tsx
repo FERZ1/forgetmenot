@@ -1,12 +1,14 @@
 // Настройки: сервер, звонок, тихие часы, панель, оформление.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { call, errorText } from "../../lib/backend";
+import * as F from "../../lib/format";
 import { t } from "../../lib/i18n";
-import type { Corner, Settings } from "../../lib/types";
+import { dayOf } from "../../lib/time";
+import type { Corner, FeedState, Settings } from "../../lib/types";
 import { CORNERS, RING_CHOICES } from "../../lib/types";
 import { useApp } from "../App";
-import { Chip, Switch, TopBar, serverHost, syncStatusText } from "../components";
+import { Chip, Confirm, Switch, TopBar, serverHost, syncStatusText } from "../components";
 import { formatTime, parseTime, TimeField } from "../picker";
 
 function Section({ title }: { title: string }) {
@@ -43,6 +45,134 @@ function keyName(e: KeyboardEvent): string | null {
     PageDown: "PageDown",
   };
   return named[code] ?? null;
+}
+
+function feedError(e: unknown): string {
+  switch (errorText(e)) {
+    case "notSignedIn":
+    case "needsLogin":
+      return t("feed_needs_server");
+    case "offline":
+      return t("feed_offline");
+    default:
+      return t("feed_failed");
+  }
+}
+
+const moment = (ms: number) => `${F.shortDate(dayOf(ms))}, ${F.time(ms)}`;
+
+/** Ссылка для календаря (.ics): выключена, пока не включат; ссылка видна один раз. */
+function FeedSection() {
+  const [state, setState] = useState<FeedState | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [link, setLink] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState<"new" | "off" | null>(null);
+  const linkRef = useRef<HTMLInputElement>(null);
+
+  const load = () =>
+    call<FeedState>("feed_state")
+      .then((s) => (setState(s), setProblem(null)))
+      .catch((e) => setProblem(feedError(e)));
+  useEffect(() => {
+    load();
+  }, []);
+
+  const create = async () => {
+    setBusy(true);
+    try {
+      setLink(await call<string>("feed_create"));
+      setCopied(false);
+      await load();
+    } catch (e) {
+      setProblem(feedError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const disable = async () => {
+    setBusy(true);
+    try {
+      await call("feed_delete");
+      setLink(null);
+      await load();
+    } catch (e) {
+      setProblem(feedError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const copy = async () => {
+    if (!link) return;
+    try {
+      await navigator.clipboard.writeText(link);
+    } catch {
+      linkRef.current?.select();
+      document.execCommand("copy");
+    }
+    setCopied(true);
+  };
+
+  return (
+    <>
+      <div className="hint first">{t("feed_intro")}</div>
+      {problem && <div className="hint warn">{problem}</div>}
+      {link && (
+        <>
+          <div className="feed-link">
+            <input ref={linkRef} className="field" readOnly value={link} onFocus={(e) => e.target.select()} aria-label={t("feed_title")} />
+            <button className="btn primary" onClick={copy}>
+              {copied ? t("feed_copied") : t("feed_copy")}
+            </button>
+          </div>
+          <div className="hint">{t("feed_link_once")}</div>
+        </>
+      )}
+      {state && !state.enabled && !link && (
+        <div className="settings-row">
+          <span className="grow muted">{t("feed_off")}</span>
+          <button className="btn" disabled={busy} onClick={create}>
+            {t("feed_enable")}
+          </button>
+        </div>
+      )}
+      {state?.enabled && (
+        <>
+          {state.createdAt !== null && <div className="muted small">{t("feed_on_since", moment(state.createdAt))}</div>}
+          <div className="muted small">
+            {state.lastFetchedAt !== null
+              ? t("feed_last_fetch", moment(state.lastFetchedAt), state.lastFetchedFrom ?? "—")
+              : t("feed_never_fetched")}
+          </div>
+          <div className="buttons" style={{ marginTop: 8 }}>
+            <button className="btn" disabled={busy} onClick={() => setConfirm("new")}>
+              {t("feed_new_link")}
+            </button>
+            <button className="btn text danger" disabled={busy} onClick={() => setConfirm("off")}>
+              {t("feed_disable")}
+            </button>
+          </div>
+        </>
+      )}
+      <div className="hint">{t("feed_google_note")}</div>
+      {confirm && (
+        <Confirm
+          title={confirm === "new" ? t("feed_new_link_title") : t("feed_disable_title")}
+          text={confirm === "new" ? t("feed_new_link_text") : t("feed_disable_text")}
+          confirm={confirm === "new" ? t("feed_new_link") : t("feed_disable")}
+          danger={confirm === "off"}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => {
+            const what = confirm;
+            setConfirm(null);
+            if (what === "new") create();
+            else disable();
+          }}
+        />
+      )}
+    </>
+  );
 }
 
 /** Горячая клавиша: «Изменить» — и нажать новое сочетание. */
@@ -121,6 +251,13 @@ export function SettingsScreen() {
         </div>
 
         {/* ——— Звонок */}
+        {snap.account && (
+          <>
+            <Section title={t("feed_title")} />
+            <FeedSection />
+          </>
+        )}
+
         <Section title={t("settings_ring")} />
         <label className="radio">
           <input type="radio" checked={s.soundMode === "default"} onChange={() => update({ soundMode: "default" })} />

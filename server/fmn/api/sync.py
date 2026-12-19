@@ -97,8 +97,46 @@ def _instance_id(conn) -> str:
 EMPTY_CHILDREN: dict[str, list] = {"categories": [], "tags": [], "checklist": [], "attachments": []}
 
 
+def _when(value: str) -> datetime:
+    return datetime.fromisoformat(value)
+
+
+def _repeat_to_payload(rule: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """Правило повтора для зашифрованного содержимого записи: время — строкой."""
+    if not rule:
+        return None
+    return {"freq": rule["freq"], "every": rule["every"], "days": list(rule["days"]),
+            "anchor": rule["anchor"].isoformat()}
+
+
+def _repeat_from_payload(value: Optional[dict[str, Any]]) -> dict[str, Any]:
+    if not value:
+        return {}
+    return {"freq": value["freq"], "every": value["every"], "days": list(value.get("days") or []),
+            "anchor": _when(value["anchor"])}
+
+
+def _history_to_payload(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{"at": e["at"].isoformat(), "done": e["done"], "when": e["when"].isoformat()} for e in entries]
+
+
+def _history_from_payload(value: Optional[list]) -> list[dict[str, Any]]:
+    return [{"at": _when(e["at"]), "done": bool(e["done"]), "when": _when(e["when"])} for e in value or []]
+
+
 def _from_in(item: SyncItemIn) -> dict[str, Any]:
+    if "repeat" in item.model_fields_set:
+        repeat: Optional[dict[str, Any]] = {} if item.repeat is None else {
+            "freq": item.repeat.freq, "every": item.repeat.every, "days": item.repeat.days,
+            "anchor": item.repeat.anchor,
+        }
+    else:
+        repeat = None  # устройство о повторах не знает (приложение до этапа 5)
     return {
+        "repeat": repeat,
+        "history": None if item.history is None else [
+            {"at": h.at, "done": h.done, "when": h.when} for h in item.history
+        ],
         "title": item.title,
         "body": item.body,
         "deadline_at": item.deadline_at,
@@ -125,6 +163,8 @@ def _from_in(item: SyncItemIn) -> dict[str, Any]:
 def _from_row(dk: DataKey, row: dict[str, Any], children: dict[str, list]) -> dict[str, Any]:
     content = _content(dk, row)
     return {
+        "repeat": _repeat_from_payload(content.get("repeat")),
+        "history": _history_from_payload(content.get("history")),
         "title": content["title"],
         "body": content.get("body", ""),
         "deadline_at": row["deadline_at"],
@@ -300,6 +340,8 @@ def _out(dk: DataKey, row: dict[str, Any], device: Optional[str], children: dict
         tags=sorted(children["tags"], key=lambda t: (t.casefold(), t)),
         checklist=[ChecklistEntry(**e) for e in checklist],
         attachments=[AttachmentOut(**a) for a in attachments],
+        repeat=content.get("repeat") or None,
+        history=content.get("history") or [],
     )
 
 
@@ -316,7 +358,10 @@ def _deleted_forever(conn, user_id: UUID, item_id: UUID) -> bool:
 def _insert(conn, dk: DataKey, caller: Caller, item_id: UUID, data: dict[str, Any]) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     completed = data["completed_at"] or (now if data["status"] == "done" else None)
-    payload = _seal(dk, item_id, {"title": data["title"], "body": data["body"], "recurrence": None})
+    payload = _seal(dk, item_id, {
+        "title": data["title"], "body": data["body"], "recurrence": None,
+        "repeat": _repeat_to_payload(data["repeat"]), "history": _history_to_payload(data["history"]),
+    })
     return conn.execute(
         """
         insert into items (id, user_id, payload, deadline_at, status, priority, reminders,
@@ -333,6 +378,8 @@ def _insert(conn, dk: DataKey, caller: Caller, item_id: UUID, data: dict[str, An
 def _update(conn, dk: DataKey, caller: Caller, row: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
     content = _content(dk, row)
     content["title"], content["body"] = data["title"], data["body"]
+    content["repeat"] = _repeat_to_payload(data["repeat"])
+    content["history"] = _history_to_payload(data["history"])
     completed = data["completed_at"] or (datetime.now(timezone.utc) if data["status"] == "done" else None)
     return conn.execute(
         """

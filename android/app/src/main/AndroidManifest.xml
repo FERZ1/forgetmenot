@@ -105,5 +105,19 @@
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
+
+        <!-- Виджет «Ближайшее» (этап 5). Принимает только обновления от системы виджетов;
+             данные берёт из базы, а она открыта только после разблокировки. -->
+        <receiver
+            android:name=".widget.UpcomingWidget"
+            android:exported="true"
+            android:label="@string/widget_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_upcoming_info" />
+        </receiver>
     </application>
 </manifest>

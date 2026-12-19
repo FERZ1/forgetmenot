@@ -2,12 +2,14 @@
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { call, errorText, on } from "../lib/backend";
+import { dropIndex, startDrag } from "../lib/drag";
+import * as F from "../lib/format";
 import { parseBlocks, type Inline } from "../lib/markdown";
 import { plural, t } from "../lib/i18n";
 import { CATEGORY_COLORS, type Attachment, type Category, type ChecklistEntry, type Item } from "../lib/types";
 import { useApp } from "./App";
 import { Confirm } from "./components";
-import { IconClose, IconGrip } from "./icons";
+import { IconClose, IconGrip, IconRepeat } from "./icons";
 
 // ---------------------------------------------------------------- категории
 
@@ -47,12 +49,59 @@ export function ContentMarks({ item }: { item: Item }) {
       ))}
       {item.checklist.length > 0 && <span className="subhint">{t("checklist_progress", done, item.checklist.length)}</span>}
       {item.attachments.length > 0 && <span className="subhint">📎 {item.attachments.length}</span>}
+      {item.repeat !== null && item.deadlineAt !== null && (
+        <span className="repeat-mark" title={F.repeatText(item.repeat)}>
+          <IconRepeat />
+        </span>
+      )}
     </>
   );
 }
 
 export function hasContentMarks(item: Item): boolean {
-  return item.categoryIds.length > 0 || item.tags.length > 0 || item.checklist.length > 0 || item.attachments.length > 0;
+  return (
+    item.categoryIds.length > 0 ||
+    item.tags.length > 0 ||
+    item.checklist.length > 0 ||
+    item.attachments.length > 0 ||
+    (item.repeat !== null && item.deadlineAt !== null)
+  );
+}
+
+/** Повтор и история в карточке: как повторяется и что было с прошлыми разами. */
+export function RepeatBlock({ item }: { item: Item }) {
+  const history = [...item.history].sort((a, b) => b.at - a.at).slice(0, 10);
+  if ((item.repeat === null || item.deadlineAt === null) && history.length === 0) return null;
+  return (
+    <>
+      {item.repeat !== null && item.deadlineAt !== null && (
+        <>
+          <div className="label">{t("field_repeat")}</div>
+          <div className="repeat-line">
+            <IconRepeat />
+            <span>{F.repeatText(item.repeat)}</span>
+          </div>
+        </>
+      )}
+      {history.length > 0 && (
+        <>
+          <div className="label">{t("history_title")}</div>
+          <div className="history">
+            {history.map((entry) => {
+              const line = F.historyLine(entry);
+              return (
+                <div key={entry.at} className={entry.done ? "history-row done" : "history-row missed"}>
+                  <span className="mark">{entry.done ? "✓" : "—"}</span>
+                  <span className="grow">{line.day}</span>
+                  <span className="what">{line.what}</span>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </>
+  );
 }
 
 /** Категории и теги в карточке. */
@@ -199,21 +248,16 @@ function CheckRow({
   item,
   entry,
   index,
-  dragging,
-  onDragStart,
-  onDropAt,
+  onMove,
 }: {
   item: Item;
   entry: ChecklistEntry;
   index: number;
-  dragging: string | null;
-  onDragStart: (id: string) => void;
-  onDropAt: (index: number) => void;
+  onMove: (entryId: string, index: number) => void;
 }) {
   const { run } = useApp();
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(entry.text);
-  const [over, setOver] = useState(false);
   const editable = item.deletedAt === null;
 
   const save = () => {
@@ -225,23 +269,12 @@ function CheckRow({
 
   return (
     <div
-      className={["check", entry.done ? "done" : "", over && dragging !== entry.id ? "drop-over" : ""].join(" ")}
-      draggable={editable && !editing}
-      onDragStart={(e) => {
-        e.dataTransfer.effectAllowed = "move";
-        e.dataTransfer.setData("text/plain", entry.id);
-        onDragStart(entry.id);
-      }}
-      onDragOver={(e) => {
-        if (!dragging) return;
-        e.preventDefault();
-        setOver(true);
-      }}
-      onDragLeave={() => setOver(false)}
-      onDrop={(e) => {
-        e.preventDefault();
-        setOver(false);
-        onDropAt(index);
+      className={entry.done ? "check done" : "check"}
+      data-drop={index}
+      onPointerDown={(e) => {
+        if (editable && !editing) {
+          startDrag(e, { payload: entry.id, label: entry.text, onDrop: (id, target) => onMove(id, dropIndex(target)) });
+        }
       }}
     >
       {editable && (
@@ -295,7 +328,6 @@ function CheckRow({
 export function ChecklistBlock({ item }: { item: Item }) {
   const { run } = useApp();
   const [adding, setAdding] = useState("");
-  const [dragging, setDragging] = useState<string | null>(null);
   const editable = item.deletedAt === null;
   const entries = [...item.checklist].sort((a, b) => a.position - b.position);
   if (entries.length === 0 && !editable) return null;
@@ -311,18 +343,15 @@ export function ChecklistBlock({ item }: { item: Item }) {
   return (
     <>
       <div className="label">{entries.length > 0 ? t("checklist_title", done, entries.length) : t("checklist")}</div>
-      <div className="checklist" onDragEnd={() => setDragging(null)}>
+      <div className="checklist">
         {entries.map((entry, index) => (
           <CheckRow
             key={entry.id}
             item={item}
             entry={entry}
             index={index}
-            dragging={dragging}
-            onDragStart={setDragging}
-            onDropAt={(to) => {
-              if (dragging && dragging !== entry.id) run("check_move", { id: item.id, entryId: dragging, index: to });
-              setDragging(null);
+            onMove={(moved, to) => {
+              if (moved !== entries[to]?.id) run("check_move", { id: item.id, entryId: moved, index: to });
             }}
           />
         ))}

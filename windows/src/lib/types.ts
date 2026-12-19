@@ -21,6 +21,48 @@ export interface Item {
   tags: string[];
   checklist: ChecklistEntry[];
   attachments: Attachment[];
+  /** Повтор по расписанию (этап 5) — у записи со сроком. */
+  repeat: Repeat | null;
+  history: HistoryEntry[];
+}
+
+export type Freq = "day" | "week" | "month" | "year";
+
+/** Правило повтора — core/src/repeat.rs. days — для недели: 1 — понедельник … 7 — воскресенье. */
+export interface Repeat {
+  freq: Freq;
+  every: number;
+  days: number[];
+  /** От якоря — время суток, число месяца, чётность недель. */
+  anchor: number;
+}
+
+/** Один раз повторяющейся задачи: at — его срок, when — когда отметили. */
+export interface HistoryEntry {
+  at: number;
+  done: boolean;
+  when: number;
+}
+
+/** Ответ на «Готово»: прежняя версия для «Отменить» и новый срок повторяющейся задачи. */
+export interface DoneResult {
+  before: Item;
+  next: number | null;
+}
+
+/** Следующий раз повторяющейся задачи — для календаря. */
+export interface RepeatTime {
+  itemId: string;
+  at: number;
+}
+
+/** Лента календаря: включена ли и когда её забирали. */
+export interface FeedState {
+  enabled: boolean;
+  createdAt: number | null;
+  lastFetchedAt: number | null;
+  lastFetchedFrom: string | null;
+  fetchCount: number;
 }
 
 export interface ChecklistEntry {

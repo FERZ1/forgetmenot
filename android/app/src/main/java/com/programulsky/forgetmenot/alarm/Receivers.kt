@@ -32,6 +32,11 @@ class AlarmReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intents.ACTION_ADVANCE) {
+            val app = context.applicationContext
+            work { ReminderEngine.advanceRepeats(app) }
+            return
+        }
         if (intent.action != Intents.ACTION_FIRE) return
         val itemId = Intents.itemIdOf(intent) ?: return
         val kindName = intent.getStringExtra(EXTRA_KIND) ?: return

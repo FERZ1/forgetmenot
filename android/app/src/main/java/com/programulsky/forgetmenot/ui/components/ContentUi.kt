@@ -127,15 +127,17 @@ fun CategoryDot(color: String, size: Dp = 8.dp, modifier: Modifier = Modifier) {
 }
 
 fun hasContentMarks(item: Item): Boolean =
-    item.categoryIds.isNotEmpty() || item.tags.isNotEmpty() || item.checklist.isNotEmpty() || item.attachments.isNotEmpty()
+    item.categoryIds.isNotEmpty() || item.tags.isNotEmpty() || item.checklist.isNotEmpty() || item.attachments.isNotEmpty() ||
+        item.repeat != null
 
-/** Метки строки списка: категории (не больше двух), теги, «чек-лист 1/3», вложения. Кладутся в строку меток. */
+/** Метки строки списка: повтор, категории (не больше двух), теги, «чек-лист 1/3», вложения. Кладутся в строку меток. */
 @Composable
 fun ContentMarks(item: Item) {
     val p = LocalPalette.current
     val all = LocalCategories.current
     val cats = remember(item.categoryIds, all) { categoriesOf(item, all) }
     val style = MaterialTheme.typography.bodyMedium
+    if (item.repeat != null) Text("↻ " + stringResource(R.string.repeat_mark), style = style, color = p.ink3)
     for (c in cats.take(2)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             CategoryDot(c.color, 7.dp)
@@ -150,6 +152,26 @@ fun ContentMarks(item: Item) {
         Text(stringResource(R.string.checklist_progress, done, total), style = style, color = p.ink3)
     }
     if (item.attachments.isNotEmpty()) Text("📎 ${item.attachments.size}", style = style, color = p.ink3)
+}
+
+/** Повтор в карточке: правило словами и история последних разов (сделано или пропущено). */
+@Composable
+fun RepeatBlock(item: Item) {
+    val rule = item.repeat ?: return
+    if (item.deadlineAt == null) return
+    val context = LocalContext.current
+    val p = LocalPalette.current
+    SectionTitle(stringResource(R.string.field_repeat))
+    Text("↻ " + Format.repeatText(context, rule), style = MaterialTheme.typography.bodyLarge, color = p.ink)
+    if (item.history.isEmpty()) return
+    SectionTitle(stringResource(R.string.history_title))
+    for (entry in item.history.asReversed().take(10)) {
+        val (day, what) = Format.historyLine(context, entry)
+        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(day, style = MaterialTheme.typography.bodyMedium, color = p.ink, modifier = Modifier.weight(1f))
+            Text(what, style = MaterialTheme.typography.bodyMedium, color = if (entry.done) p.ok else p.ink3)
+        }
+    }
 }
 
 @Composable

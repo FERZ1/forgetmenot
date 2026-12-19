@@ -97,6 +97,9 @@ object ContentRules {
             tags = cleanTags(item.tags),
             checklist = cleanChecklist(item.checklist),
             attachments = files,
+            // Без срока повтора не бывает — так же считает и сервер.
+            repeat = if (item.deadlineAt == null) null else item.repeat?.let { RepeatRules.clean(it) },
+            history = RepeatRules.cleanHistory(item.history),
         )
     }
 

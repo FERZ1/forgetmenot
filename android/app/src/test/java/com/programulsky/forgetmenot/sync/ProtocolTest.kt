@@ -2,8 +2,11 @@ package com.programulsky.forgetmenot.sync
 
 import com.programulsky.forgetmenot.domain.Attachment
 import com.programulsky.forgetmenot.domain.ChecklistEntry
+import com.programulsky.forgetmenot.domain.Freq
+import com.programulsky.forgetmenot.domain.HistoryEntry
 import com.programulsky.forgetmenot.domain.Item
 import com.programulsky.forgetmenot.domain.Priority
+import com.programulsky.forgetmenot.domain.Repeat
 import com.programulsky.forgetmenot.domain.Status
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -192,8 +195,73 @@ class ProtocolTest {
         assertTrue(server.tags.isEmpty())
         assertTrue(server.checklist.isEmpty())
         assertTrue(server.attachments.isEmpty())
+        // Повтора и истории у сервера до этапа 5 тоже нет.
+        assertNull(server.repeat)
+        assertTrue(server.history.isEmpty())
         // Список категорий не менялся (или сервер до этапа 4) — его нет.
         assertNull(Protocol.parseReply(JSONObject(reply)).categories)
+    }
+
+    @Test
+    fun repeatAndHistoryGoOutAndComeBack() {
+        val now = Instant.parse("2026-12-21T06:00:00Z")
+        val item = Item(
+            id = "abc2bb03-3977-44bb-b5a7-9c6f6136dca2",
+            title = "Полить цветы",
+            createdAt = now,
+            deadlineAt = now,
+            repeat = Repeat(Freq.WEEK, 2, listOf(5, 1, 1), now),
+            history = listOf(HistoryEntry(now.minusSeconds(14 * 86_400L), done = false, whenMarked = now.minusSeconds(1_000_000))),
+        )
+        val json = Protocol.itemJson(item)
+        val rule = json.getJSONObject("repeat")
+        assertEquals("week", rule.getString("freq"))
+        assertEquals(2, rule.getInt("every"))
+        // Дни — по порядку и без повторов, как их хранит сервер.
+        assertEquals("[1,5]", rule.getJSONArray("days").toString())
+        assertEquals("2026-12-21T06:00:00Z", rule.getString("anchor"))
+        val entry = json.getJSONArray("history").getJSONObject(0)
+        assertEquals("2026-12-07T06:00:00Z", entry.getString("at"))
+        assertFalse(entry.getBoolean("done"))
+
+        json.put("updated_at", "2026-12-21T06:00:01Z").put("rev", 2)
+        val back = Protocol.parseItem(json).toItem(null)
+        assertEquals(Repeat(Freq.WEEK, 2, listOf(1, 5), now), back.repeat)
+        assertEquals(item.history, back.history)
+
+        // Без срока повтора нет: уходит null — «повтора нет», а не «поле неизвестно».
+        val note = Protocol.itemJson(item.copy(deadlineAt = null))
+        assertTrue(note.has("repeat"))
+        assertTrue(note.isNull("repeat"))
+    }
+
+    @Test
+    fun unknownRepeatFromServerIsDropped() {
+        val json = JSONObject(reply).getJSONArray("items").getJSONObject(0)
+        json.put("repeat", JSONObject().put("freq", "hourly").put("every", 1).put("anchor", "2026-12-18T09:00:00Z"))
+        json.put("history", org.json.JSONArray().put(JSONObject().put("at", "не время").put("done", true).put("when", "2026-12-18T09:00:00Z")))
+        val server = Protocol.parseItem(json)
+        assertNull(server.repeat)
+        assertTrue(server.history.isEmpty())
+    }
+
+    @Test
+    fun feedStateIsParsed() {
+        val on = Protocol.parseFeedState(
+            JSONObject(
+                """{"enabled": true, "created_at": "2026-12-19T10:00:00.123456Z", "last_fetched_at": "2026-12-19T10:05:00Z",
+                   "last_fetched_from": "203.0.113.7", "fetch_count": 3}""",
+            ),
+        )
+        assertTrue(on.enabled)
+        assertEquals(Instant.parse("2026-12-19T10:00:00.123456Z"), on.createdAt)
+        assertEquals(Instant.parse("2026-12-19T10:05:00Z"), on.lastFetchedAt)
+        assertEquals("203.0.113.7", on.lastFetchedFrom)
+        assertEquals(3L, on.fetchCount)
+        val off = Protocol.parseFeedState(JSONObject("""{"enabled": false, "created_at": null, "last_fetched_at": null, "last_fetched_from": null, "fetch_count": 0}"""))
+        assertFalse(off.enabled)
+        assertNull(off.createdAt)
+        assertNull(off.lastFetchedFrom)
     }
 
     @Test

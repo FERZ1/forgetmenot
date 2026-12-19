@@ -75,9 +75,11 @@ import com.programulsky.forgetmenot.ui.MainViewModel
 import com.programulsky.forgetmenot.ui.Navigator
 import com.programulsky.forgetmenot.ui.components.ColorDialog
 import com.programulsky.forgetmenot.ui.components.ItemRow
+import com.programulsky.forgetmenot.ui.components.MainNavBar
 import com.programulsky.forgetmenot.ui.components.ReorderableColumn
 import com.programulsky.forgetmenot.ui.components.RowActions
 import com.programulsky.forgetmenot.ui.components.SectionHeader
+import com.programulsky.forgetmenot.ui.components.Tab
 import com.programulsky.forgetmenot.ui.components.TaskRow
 import com.programulsky.forgetmenot.ui.components.TextDialog
 import com.programulsky.forgetmenot.ui.components.colorOf
@@ -97,16 +99,12 @@ fun SearchScreen(vm: MainViewModel, nav: Navigator) {
     val now by vm.now.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    // Раздел открыли, чтобы искать: поле сразу ждёт ввода. Вернулись к найденному — клавиатура не мешает.
+    LaunchedEffect(Unit) { if (query.isEmpty()) runCatching { focus.requestFocus() } }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                navigationIcon = {
-                    IconButton(onClick = { nav.back() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
-                    }
-                },
                 title = {
                     TextField(
                         value = query,
@@ -132,6 +130,7 @@ fun SearchScreen(vm: MainViewModel, nav: Navigator) {
                 },
             )
         },
+        bottomBar = { MainNavBar(Tab.SEARCH, nav) },
     ) { padding ->
         val found = remember(items, categories, query) { Search.search(items.orEmpty(), categories, query) }
         when {
@@ -356,12 +355,12 @@ fun CategoryScreen(vm: MainViewModel, id: String, nav: Navigator) {
     val category = categories.firstOrNull { it.id == id }
 
     val undo = stringResource(R.string.undo)
-    val doneMessage = stringResource(R.string.snack_done)
     val actions = RowActions(
         open = { nav.open(it.id) },
         done = { item ->
+            val message = Format.doneMessage(context, item, Instant.now())
             vm.markDone(item.id)
-            scope.launch { snackbar.showUndo(doneMessage, undo) { vm.put(item) } }
+            scope.launch { snackbar.showUndo(message, undo) { vm.put(item) } }
         },
         postpone = { item ->
             val next = vm.postponeByDay(item)

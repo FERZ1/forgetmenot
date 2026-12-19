@@ -18,6 +18,7 @@ use crate::model::{
     MAX_ATTACHMENTS, MAX_BODY, MAX_CATEGORY_NAME, MAX_CHECKLIST, MAX_CHECKLIST_TEXT, MAX_TITLE,
 };
 use crate::reminders;
+use crate::repeat;
 use crate::store::{CategoryRow, Deletion, FileState, Result, Store};
 use crate::time::{self, now_ms, DAY, HOUR};
 use crate::CoreEvent;
@@ -117,6 +118,7 @@ impl Repo {
             // Вложения добавляются к уже созданной записи: файлу нужна запись, к которой он едет.
             content: Content { attachments: Vec::new(), ..content.cleaned() },
         };
+        let item = fit_repeat(item);
         self.save(&item, true)?;
         self.changed(vec![item.id.clone()], true);
         Ok(item)
@@ -135,6 +137,7 @@ impl Repo {
         } else {
             clean.content.attachments.clear();
         }
+        let clean = fit_repeat(clean);
         self.save(&clean, true)?;
         self.changed(vec![clean.id.clone()], true);
         Ok(())
@@ -342,11 +345,19 @@ impl Repo {
         Ok(Some((before, after)))
     }
 
+    /// «Готово». Повторяющаяся задача не закрывается: срок переезжает на
+    /// следующий раз, в историю ложится «сделано», чек-лист сбрасывается.
     pub fn mark_done(&self, id: &str, now: i64) -> Result<Option<(Item, Item)>> {
-        self.modify(id, |i| Item { status: Status::Done, completed_at: Some(now), snooze_at: None, updated_at: now, ..i.clone() })
+        self.modify(id, |i| match repeating(i) {
+            Some((rule, deadline)) => advanced(i, repeat::after_done(rule, deadline, now), true, now),
+            None => Item { status: Status::Done, completed_at: Some(now), snooze_at: None, updated_at: now, ..i.clone() },
+        })
     }
 
     pub fn set_status(&self, id: &str, status: Status, now: i64) -> Result<Option<(Item, Item)>> {
+        if status == Status::Done {
+            return self.mark_done(id, now);
+        }
         self.modify(id, |i| Item {
             status,
             completed_at: if status == Status::Done { Some(now) } else { None },
@@ -358,6 +369,38 @@ impl Repo {
 
     pub fn reschedule(&self, id: &str, deadline_at: i64, now: i64) -> Result<Option<(Item, Item)>> {
         self.modify(id, |i| Item { deadline_at: Some(deadline_at), snooze_at: None, updated_at: now, ..i.clone() })
+    }
+
+    /// Невыполненные разы повторяющихся задач, которым пора смениться следующими:
+    /// срок переезжает, в историю ложится «пропущено». Зовётся расписанием звонков.
+    pub fn advance_repeats(&self, now: i64) -> Result<Vec<String>> {
+        let mut ids = Vec::new();
+        for item in self.store.schedulable()? {
+            let Some((rule, deadline)) = repeating(&item) else { continue };
+            if let Some(next) = repeat::catch_up(rule, deadline, &item.reminders, now) {
+                self.save(&advanced(&item, next, false, now), true)?;
+                ids.push(item.id.clone());
+            }
+        }
+        if !ids.is_empty() {
+            self.changed(ids.clone(), true);
+        }
+        Ok(ids)
+    }
+
+    /// Будущие разы повторяющихся задач с `from` по `to` — для календаря:
+    /// ближайший раз — это сам срок записи, здесь только следующие за ним.
+    pub fn repeat_occurrences(&self, from: i64, to: i64) -> Result<Vec<(String, i64)>> {
+        let mut out = Vec::new();
+        for item in self.store.schedulable()? {
+            let Some((rule, deadline)) = repeating(&item) else { continue };
+            for at in rule.occurrences(deadline, to, 400) {
+                if at >= from {
+                    out.push((item.id.clone(), at));
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// «Отложить» в списке: на день позже, но не раньше завтра, время суток то же.
@@ -504,7 +547,16 @@ impl Repo {
                 attachments.push(a.clone());
             }
         }
-        let merged = Content { category_ids, tags, checklist, attachments }.cleaned();
+        let merged = Content {
+            category_ids,
+            tags,
+            checklist,
+            attachments,
+            // Повтор, заведённый здесь после обновления, — свой; иначе — серверный.
+            repeat: local.repeat.clone().or_else(|| server.repeat.clone()),
+            history: repeat::union_history(&server.history, &local.history),
+        }
+        .cleaned();
         if merged == local {
             return Ok(false);
         }
@@ -581,6 +633,49 @@ impl Repo {
 /// Сдвиг мест своих пунктов чек-листа при объединении с серверными: они встают после.
 const LOCAL_AFTER: i32 = 1_000_000;
 
+/// Правило и срок открытой повторяющейся задачи.
+fn repeating(item: &Item) -> Option<(&repeat::Repeat, i64)> {
+    if !item.is_open() {
+        return None;
+    }
+    Some((item.content.repeat.as_ref()?, item.deadline_at?))
+}
+
+/// Следующий раз: срок переезжает, прежний — в историю, чек-лист — заново.
+/// В работе, если новый срок сегодня, — как сделал бы сервер в полночь.
+fn advanced(item: &Item, next: i64, done: bool, now: i64) -> Item {
+    let mut after = item.clone();
+    if let Some(deadline) = item.deadline_at {
+        after.content.history.push(repeat::HistoryEntry { at: deadline, done, when: now });
+    }
+    after.deadline_at = Some(next);
+    after.status = if time::local_date(next) <= time::local_date(now) { Status::Active } else { Status::Planned };
+    after.completed_at = None;
+    after.snooze_at = None;
+    after.updated_at = now.max(item.updated_at + 1);
+    for entry in &mut after.content.checklist {
+        entry.done = false;
+    }
+    after.content = after.content.cleaned();
+    after
+}
+
+/// Повтор без срока не бывает. Если расписание только что заведено (якорь — сам
+/// срок), а день недели срока в него не входит, срок встаёт на первый день по
+/// расписанию: «по пн и пт», заведённое в среду, начинается с пятницы.
+fn fit_repeat(mut item: Item) -> Item {
+    if item.deadline_at.is_none() {
+        item.content.repeat = None;
+    }
+    if let (Some(rule), Some(deadline)) = (&item.content.repeat, item.deadline_at) {
+        let weekday = chrono::Datelike::weekday(&time::local_date(deadline)).number_from_monday();
+        if rule.anchor == deadline && rule.freq == repeat::Freq::Week && !rule.days.contains(&weekday) {
+            item.deadline_at = Some(rule.next_after(deadline));
+        }
+    }
+    item
+}
+
 /// «Отложить» смахиванием на телефоне и кнопкой здесь: на день позже, но не
 /// раньше завтрашнего дня, время суток сохраняется.
 pub fn postpone_by_day(deadline: i64, now: i64) -> i64 {
@@ -600,6 +695,88 @@ mod tests {
         let (tx, rx) = broadcast::channel(64);
         let dir = std::env::temp_dir().join(format!("fmn-repo-{}-{}", std::process::id(), Uuid::new_v4()));
         (Repo::new(Arc::new(Store::in_memory().unwrap()), tx, Arc::new(Files::new(dir))), rx)
+    }
+
+    fn t(s: &str) -> i64 {
+        parse_iso(s).unwrap()
+    }
+
+    /// «Проверить бэкапы» по понедельникам в 09:00 с чек-листом — 21.12.2026 первый раз.
+    fn mondays(r: &Repo) -> Item {
+        let monday = t("2026-12-21T06:00:00Z");
+        let content = Content {
+            checklist: vec![ChecklistEntry { id: "c1".into(), text: "База".into(), done: false, position: 0 }],
+            repeat: Some(repeat::Repeat { freq: repeat::Freq::Week, every: 1, days: vec![1], anchor: monday }),
+            ..Content::default()
+        };
+        r.create("Проверить бэкапы", "", Some(monday), Priority::Normal, &[60, 15, 0], &content, t("2026-12-19T10:00:00Z"))
+            .unwrap()
+    }
+
+    #[test]
+    fn done_moves_recurring_task_to_next_time() {
+        let (r, _rx) = repo();
+        let item = mondays(&r);
+        r.check_set(&item.id, "c1", None, Some(true)).unwrap();
+        let now = t("2026-12-21T07:30:00Z");
+        let (before, after) = r.mark_done(&item.id, now).unwrap().unwrap();
+        assert_eq!(after.deadline_at, Some(t("2026-12-28T06:00:00Z")));
+        assert_eq!(after.status, Status::Planned);
+        assert!(after.completed_at.is_none() && after.is_open());
+        assert_eq!(after.content.history, vec![repeat::HistoryEntry { at: t("2026-12-21T06:00:00Z"), done: true, when: now }]);
+        assert!(!after.content.checklist[0].done, "чек-лист — заново на новый раз");
+        // «Отменить» возвращает прежний раз целиком.
+        r.put(&before).unwrap();
+        let back = r.get(&item.id).unwrap().unwrap();
+        assert_eq!(back.deadline_at, Some(t("2026-12-21T06:00:00Z")));
+        assert!(back.content.history.is_empty() && back.content.checklist[0].done);
+        // Тот же «Готово» через меню статуса.
+        let (_, again) = r.set_status(&item.id, Status::Done, now).unwrap().unwrap();
+        assert_eq!(again.deadline_at, Some(t("2026-12-28T06:00:00Z")));
+    }
+
+    #[test]
+    fn missed_time_gives_way_to_next_one_before_its_first_reminder() {
+        let (r, _rx) = repo();
+        let item = mondays(&r);
+        // Понедельник прошёл, до окна следующего — далеко: ничего не меняется.
+        assert!(r.advance_repeats(t("2026-12-22T10:00:00Z")).unwrap().is_empty());
+        // За час и пять минут до следующего понедельника — пора.
+        let now = t("2026-12-28T04:55:00Z");
+        assert_eq!(r.advance_repeats(now).unwrap(), vec![item.id.clone()]);
+        let row = r.raw(&item.id).unwrap().unwrap();
+        assert!(row.dirty);
+        assert_eq!(row.item.deadline_at, Some(t("2026-12-28T06:00:00Z")));
+        assert_eq!(row.item.status, Status::Active, "новый раз — сегодня");
+        assert!(!row.item.content.history[0].done, "в истории — пропуск");
+        assert!(r.advance_repeats(now).unwrap().is_empty(), "второй раз — уже нечего сдвигать");
+    }
+
+    #[test]
+    fn schedule_set_up_on_wrong_weekday_starts_on_the_right_one() {
+        let (r, _rx) = repo();
+        let wednesday = t("2026-12-23T06:00:00Z");
+        let rule = repeat::Repeat { freq: repeat::Freq::Week, every: 1, days: vec![1, 5], anchor: wednesday };
+        let content = Content { repeat: Some(rule.clone()), ..Content::default() };
+        let item = r.create("Отчёт", "", Some(wednesday), Priority::Normal, &[0], &content, 1).unwrap();
+        assert_eq!(item.deadline_at, Some(t("2026-12-25T06:00:00Z")), "с пятницы");
+        // Перенесённый раз (якорь — не срок) остаётся, где его поставили.
+        let moved = Item { deadline_at: Some(t("2026-12-30T06:00:00Z")), ..item.clone() };
+        r.put(&moved).unwrap();
+        assert_eq!(r.get(&item.id).unwrap().unwrap().deadline_at, Some(t("2026-12-30T06:00:00Z")));
+        // Без срока повтора нет.
+        r.put(&Item { deadline_at: None, ..item.clone() }).unwrap();
+        assert!(r.get(&item.id).unwrap().unwrap().content.repeat.is_none());
+    }
+
+    #[test]
+    fn calendar_gets_following_times() {
+        let (r, _rx) = repo();
+        let item = mondays(&r);
+        let got = r.repeat_occurrences(t("2026-12-01T00:00:00Z"), t("2027-01-12T00:00:00Z")).unwrap();
+        let times: Vec<i64> = got.iter().map(|(_, at)| *at).collect();
+        assert_eq!(times, [t("2026-12-28T06:00:00Z"), t("2027-01-04T06:00:00Z"), t("2027-01-11T06:00:00Z")]);
+        assert!(got.iter().all(|(id, _)| *id == item.id));
     }
 
     #[test]
@@ -667,6 +844,7 @@ mod tests {
                 ChecklistEntry { id: "s2".into(), text: "Блок питания".into(), done: false, position: 1 },
             ],
             attachments: Vec::new(),
+            ..Content::default()
         };
         assert!(r.merge_content_from_server(&item.id, &server).unwrap());
         let row = r.raw(&item.id).unwrap().unwrap();

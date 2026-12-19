@@ -5,4 +5,14 @@
     <color name="icon_background">#FF121926</color>
     <color name="petal">#FF8FB4E8</color>
     <color name="eye">#FFE3B848</color>
+    <!-- Виджет «Ближайшее» — цвета макета. -->
+    <color name="widget_surface">#FFFFFFFF</color>
+    <color name="widget_line">#FFDCE3ED</color>
+    <color name="widget_ink">#FF121926</color>
+    <color name="widget_ink2">#FF4A5869</color>
+    <color name="widget_ink3">#FF7E8B9D</color>
+    <color name="widget_accent">#FF2F5FC4</color>
+    <color name="widget_on_accent">#FFFFFFFF</color>
+    <color name="widget_petal">#FF8FB4E8</color>
+    <color name="widget_eye">#FFD9A422</color>
 </resources>

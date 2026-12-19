@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 
 use crate::model::{Attachment, Category, ChecklistEntry, Content, Item, Priority, Status};
 use crate::reminders::{self, QuietHours};
+use crate::repeat::{Freq, HistoryEntry, Repeat};
 use crate::time;
 
 /// Запись в том виде, в каком её отдаёт сервер. `json` — исходный текст: он же база для следующей правки.
@@ -120,6 +121,27 @@ pub struct RemoteDevice {
     pub current: bool,
 }
 
+/// Лента календаря: включена ли, когда и откуда её забирали последний раз.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeedState {
+    pub enabled: bool,
+    pub created_at: Option<i64>,
+    pub last_fetched_at: Option<i64>,
+    pub last_fetched_from: Option<String>,
+    pub fetch_count: i64,
+}
+
+pub fn parse_feed_state(o: &Value) -> FeedState {
+    FeedState {
+        enabled: o.get("enabled").and_then(Value::as_bool).unwrap_or(false),
+        created_at: moment(o, "created_at").ok().flatten(),
+        last_fetched_at: moment(o, "last_fetched_at").ok().flatten(),
+        last_fetched_from: str_of(o, "last_fetched_from"),
+        fetch_count: o.get("fetch_count").and_then(Value::as_i64).unwrap_or(0),
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("ответ сервера не разобран: {0}")]
 pub struct ProtocolError(pub String);
@@ -173,7 +195,50 @@ pub fn item_json(item: &Item) -> Value {
             "id": a.id, "name": a.name, "mime": a.mime, "size": a.size, "sha256": a.sha256,
             "created_at": time::iso(a.created_at),
         })).collect::<Vec<_>>(),
+        // Без срока повтора не бывает — так же считает и сервер.
+        "repeat": c.repeat.as_ref().filter(|_| item.deadline_at.is_some()).map(repeat_json),
+        "history": c.history.iter().map(|h| json!({
+            "at": time::iso(h.at), "done": h.done, "when": time::iso(h.when),
+        })).collect::<Vec<_>>(),
     })
+}
+
+pub fn repeat_json(rule: &Repeat) -> Value {
+    json!({"freq": rule.freq.wire(), "every": rule.every, "days": rule.days, "anchor": time::iso(rule.anchor)})
+}
+
+fn parse_repeat(o: &Value) -> Option<Repeat> {
+    let r = o.get("repeat").filter(|r| r.is_object())?;
+    Some(
+        Repeat {
+            freq: Freq::from_wire(r.get("freq")?.as_str()?)?,
+            every: r.get("every").and_then(Value::as_u64).unwrap_or(1).min(u64::from(u32::MAX)) as u32,
+            days: r
+                .get("days")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_u64).map(|d| d.min(8) as u32).collect())
+                .unwrap_or_default(),
+            anchor: moment(r, "anchor").ok().flatten()?,
+        }
+        .cleaned(),
+    )
+}
+
+fn parse_history(o: &Value) -> Vec<HistoryEntry> {
+    o.get("history")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|e| {
+                    Some(HistoryEntry {
+                        at: moment(e, "at").ok().flatten()?,
+                        done: e.get("done").and_then(Value::as_bool)?,
+                        when: moment(e, "when").ok().flatten()?,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 pub fn category_json(category: &Category) -> Value {
@@ -187,7 +252,7 @@ fn strings(o: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Поля этапа 4. У записи от сервера до этапа 4 (и у баз, сохранённых тогда) их нет — пусто.
+/// Поля этапов 4 и 5. У записи от сервера до этапа (и у баз, сохранённых тогда) их нет — пусто.
 /// Годится и для баз в виде устройства (без ревизии и времени правки).
 pub fn parse_content(o: &Value) -> Content {
     let checklist = o
@@ -225,7 +290,14 @@ pub fn parse_content(o: &Value) -> Content {
                 .collect()
         })
         .unwrap_or_default();
-    Content { category_ids: strings(o, "category_ids"), tags: strings(o, "tags"), checklist, attachments }
+    Content {
+        category_ids: strings(o, "category_ids"),
+        tags: strings(o, "tags"),
+        checklist,
+        attachments,
+        repeat: parse_repeat(o),
+        history: crate::repeat::clean_history(&parse_history(o)),
+    }
 }
 
 fn parse_category(o: &Value) -> Option<Category> {
@@ -445,6 +517,40 @@ mod tests {
         assert!(v.get("snooze_at").is_none() && v.get("snoozeAt").is_none());
         let note = Item { deadline_at: None, ..item };
         assert_eq!(item_json(&note)["reminders"], json!([]));
+    }
+
+    #[test]
+    fn repeat_and_history_go_out_and_come_back() {
+        let monday = time::parse_iso("2026-12-21T06:00:00Z").unwrap();
+        let content = Content {
+            repeat: Some(Repeat { freq: Freq::Week, every: 2, days: vec![5, 1], anchor: monday }),
+            history: vec![HistoryEntry { at: monday - 7 * time::DAY, done: true, when: monday - 7 * time::DAY + 60_000 }],
+            ..Content::default()
+        };
+        let item = Item {
+            id: "a".into(),
+            title: "Проверить бэкапы".into(),
+            body: String::new(),
+            deadline_at: Some(monday),
+            status: Status::Planned,
+            priority: Priority::Normal,
+            reminders: vec![60],
+            created_at: monday - time::DAY,
+            updated_at: 0,
+            completed_at: None,
+            deleted_at: None,
+            snooze_at: None,
+            content: content.cleaned(),
+        };
+        let v = item_json(&item);
+        assert_eq!(v["repeat"], json!({"freq": "week", "every": 2, "days": [1, 5], "anchor": "2026-12-21T06:00:00.000Z"}));
+        assert_eq!(v["history"][0]["done"], true);
+        let back = parse_content(&v);
+        assert_eq!((back.repeat, back.history), (item.content.repeat.clone(), item.content.history.clone()));
+        // Без срока повтор не уходит, а запись от сервера до этапа 5 — без повтора и истории.
+        assert!(item_json(&Item { deadline_at: None, ..item })["repeat"].is_null());
+        let old = parse_content(&json!({"category_ids": [], "tags": []}));
+        assert!(old.repeat.is_none() && old.history.is_empty());
     }
 
     #[test]

@@ -45,12 +45,19 @@
 
 	# Журнал читает fail2ban. Заголовки с токенами Caddy в журнал не пишет
 	# (по умолчанию они заменяются на REDACTED). Срок хранения — 30 дней.
+	# Токен ленты календаря стоит в самом адресе (/ics/…), а не в заголовке, —
+	# фильтр вырезает его из записанного адреса.
 	log {
 		output file /var/log/caddy/access.log {
 			roll_size 20MiB
 			roll_keep 10
 			roll_keep_for 720h
 		}
-		format json
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp ^/ics/[^/?]+ /ics/REDACTED
+			}
+		}
 	}
 }

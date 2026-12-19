@@ -10,6 +10,7 @@ use chrono::NaiveTime;
 use fmn_core::account::MemoryTokens;
 use fmn_core::model::{Content, Item, Priority, Status};
 use fmn_core::reminders::QuietHours;
+use fmn_core::repeat::{Freq, Repeat};
 use fmn_core::store::Store;
 use fmn_core::sync::SyncStatus;
 use fmn_core::time::{now_ms, DAY, HOUR, MINUTE};
@@ -274,6 +275,39 @@ async fn two_devices_against_real_server() {
     ok!(texts(&pc).len() == 3 && texts(&pc).contains(&"Кулер".to_string()), "правка после перехода не стёрла чек-лист");
     ok!(texts(&phone) == texts(&pc) && get(&pc, &build.id).unwrap().title.ends_with("(срочно)"), "содержимое вернулось, правка дошла");
     ok!(phone.account.content_ready(), "перекачка после перехода закончена");
+
+    // 10и. Повтор: заведён на телефоне — тот же на компьютере; «Готово» на компьютере —
+    // срок переехал на следующий раз и на телефоне, в истории «сделано».
+    let first = (now_ms() / MINUTE) * MINUTE + 2 * HOUR;
+    let rule = Repeat { freq: Freq::Day, every: 1, days: vec![], anchor: first };
+    let backups = Content { repeat: Some(rule.clone()), ..none() };
+    let backup = phone.repo.create("Проверить бэкапы", "", Some(first), Priority::Normal, &[60, 0], &backups, now_ms()).unwrap();
+    phone.sync.sync_now().await;
+    pc.sync.sync_now().await;
+    ok!(get(&pc, &backup.id).unwrap().content.repeat == Some(rule.cleaned()), "повтор доехал до компьютера");
+    pc.repo.mark_done(&backup.id, now_ms()).unwrap();
+    pc.sync.sync_now().await;
+    phone.sync.sync_now().await;
+    let on_phone = get(&phone, &backup.id).unwrap();
+    ok!(on_phone.deadline_at == Some(first + DAY) && on_phone.is_open(), "«Готово» на компьютере: срок переехал на завтра и на телефоне");
+    ok!(on_phone.content.history.len() == 1 && on_phone.content.history[0].done, "в истории — «сделано»");
+
+    // 10к. Переход с версии без повторов: она их не хранила. Правка сразу после
+    // обновления не стирает повтор на сервере, а сам он возвращается и сюда.
+    let mut old = phone.repo.raw(&backup.id).unwrap().unwrap();
+    old.item.content.repeat = None;
+    old.item.content.history.clear();
+    phone.store.upsert(&old).unwrap();
+    phone.store.kv_set("content_version", "4").unwrap();
+    edit(&phone, &backup.id, |i| i.body = "и логи".into());
+    phone.sync.sync_now().await;
+    pc.sync.sync_now().await;
+    let on_pc = get(&pc, &backup.id).unwrap();
+    ok!(on_pc.content.repeat.is_some() && on_pc.body == "и логи", "правка после перехода не стёрла повтор");
+    let back = get(&phone, &backup.id).unwrap();
+    ok!(back.content.repeat == on_pc.content.repeat && back.content.history.len() == 1, "повтор и история вернулись на телефон");
+    ok!(phone.account.content_version() == fmn_core::account::CONTENT_VERSION && phone.account.content_ready(),
+        "перекачка после перехода на этап 5 закончена");
 
     // 11. Компьютер отключили: «нужен вход», после входа всё на месте.
     let pc_device = pc.account.current().unwrap().state.device_id;

@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use tokio::runtime::Handle;
 use tokio::sync::{broadcast, watch};
 
-use crate::account::{Account, AccountState, Session};
+use crate::account::{self, Account, AccountState, Session};
 use crate::api::{Api, ApiError};
 use crate::files;
 use crate::model::{Category, Content, Item, ItemRow};
@@ -99,6 +99,29 @@ const K_STORAGE_PROBLEM: &str = "storage_problem";
 struct Requests {
     requested: bool,
     worker: bool,
+}
+
+/// Почему с лентой календаря не вышло — экран показывает это словами.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum FeedError {
+    #[error("notSignedIn")]
+    NotSignedIn,
+    #[error("needsLogin")]
+    NeedsLogin,
+    #[error("offline")]
+    Offline,
+    #[error("unknown")]
+    Unknown,
+}
+
+impl From<ApiError> for FeedError {
+    fn from(e: ApiError) -> Self {
+        match e {
+            ApiError::Auth => FeedError::NeedsLogin,
+            ApiError::Offline(_) => FeedError::Offline,
+            _ => FeedError::Unknown,
+        }
+    }
 }
 
 pub struct SyncEngine {
@@ -321,6 +344,33 @@ impl SyncEngine {
     pub async fn revoke_device(&self, device_id: &str) -> bool {
         let Some(session) = self.account.current() else { return false };
         self.api.revoke_device(&session, device_id).await.is_ok()
+    }
+
+    // -------------------------------------------------------- лента календаря
+
+    fn feed_session(&self) -> Result<Session, FeedError> {
+        match self.account.current() {
+            Some(_) if self.account.needs_login() => Err(FeedError::NeedsLogin),
+            Some(session) => Ok(session),
+            None => Err(FeedError::NotSignedIn),
+        }
+    }
+
+    /// Включена ли лента календаря и когда её забирали.
+    pub async fn feed_state(&self) -> Result<protocol::FeedState, FeedError> {
+        let session = self.feed_session()?;
+        self.api.feed_state(&session).await.map_err(FeedError::from)
+    }
+
+    /// Включить ленту или выдать новую ссылку взамен старой — ссылка видна только сейчас.
+    pub async fn feed_create(&self) -> Result<String, FeedError> {
+        let session = self.feed_session()?;
+        self.api.feed_create(&session).await.map_err(FeedError::from)
+    }
+
+    pub async fn feed_delete(&self) -> Result<(), FeedError> {
+        let session = self.feed_session()?;
+        self.api.feed_delete(&session).await.map_err(FeedError::from)
     }
 
     // -------------------------------------------------------------- конфликты
@@ -556,6 +606,14 @@ impl SyncEngine {
     /// отправки содержимое берётся из баз (один раз), а затем все записи
     /// перекачиваются с сервера — чтобы оно появилось и у тех, чья база его не несёт.
     fn prepare_content(&self) -> Result<(), SyncError> {
+        if self.account.content_version() < account::CONTENT_VERSION {
+            // Новые поля записи (этап 5: повтор и история): прежняя версия их не
+            // хранила — тот же переход, что и на этап 4, ещё раз.
+            self.account.set_content_from_bases(false);
+            self.account.set_content_refresh(false);
+            self.account.set_content_ready(false);
+            self.account.set_content_version(account::CONTENT_VERSION);
+        }
         if !self.account.content_from_bases() {
             for (id, json) in self.store.bases()? {
                 let Ok(value) = serde_json::from_str::<Value>(&json) else { continue };

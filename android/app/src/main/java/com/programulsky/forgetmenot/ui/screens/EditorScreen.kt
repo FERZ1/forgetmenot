@@ -1,10 +1,12 @@
 package com.programulsky.forgetmenot.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,6 +14,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -34,22 +38,33 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.programulsky.forgetmenot.R
 import com.programulsky.forgetmenot.data.CategoryProblem
 import com.programulsky.forgetmenot.data.parseReminders
+import com.programulsky.forgetmenot.domain.AppTime
+import com.programulsky.forgetmenot.domain.CalendarDays
 import com.programulsky.forgetmenot.domain.ContentRules
+import com.programulsky.forgetmenot.domain.Freq
 import com.programulsky.forgetmenot.domain.Item
 import com.programulsky.forgetmenot.domain.Priority
 import com.programulsky.forgetmenot.domain.QuickWhen
 import com.programulsky.forgetmenot.domain.Reminders
+import com.programulsky.forgetmenot.domain.Repeat
+import com.programulsky.forgetmenot.domain.RepeatRules
 import com.programulsky.forgetmenot.domain.Search
 import com.programulsky.forgetmenot.ui.Format
 import com.programulsky.forgetmenot.ui.MainViewModel
@@ -60,6 +75,7 @@ import com.programulsky.forgetmenot.ui.components.TagEditor
 import com.programulsky.forgetmenot.ui.components.TextDialog
 import com.programulsky.forgetmenot.ui.theme.LocalPalette
 import java.time.Instant
+import java.time.LocalDate
 
 private const val NO_DEADLINE = -1L
 
@@ -77,16 +93,16 @@ private fun split(text: String): List<String> = if (text.isEmpty()) emptyList() 
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EditorScreen(vm: MainViewModel, id: String?, nav: Navigator, categoryId: String? = null) {
+fun EditorScreen(vm: MainViewModel, id: String?, nav: Navigator, categoryId: String? = null, day: LocalDate? = null) {
     val items by vm.items.collectAsStateWithLifecycle()
     val list = items
     Box(Modifier.fillMaxSize()) {
         when {
             list == null -> Unit
-            id == null -> EditorForm(vm, null, nav, categoryId)
+            id == null -> EditorForm(vm, null, nav, categoryId, day)
             else -> {
                 val existing = list.firstOrNull { it.id == id }
-                if (existing != null) EditorForm(vm, existing, nav, null)
+                if (existing != null) EditorForm(vm, existing, nav, null, null)
             }
         }
     }
@@ -94,7 +110,7 @@ fun EditorScreen(vm: MainViewModel, id: String?, nav: Navigator, categoryId: Str
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator, categoryId: String?) {
+private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator, categoryId: String?, day: LocalDate?) {
     val context = LocalContext.current
     val p = LocalPalette.current
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -107,11 +123,14 @@ private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator, categ
     var deadline by rememberSaveable {
         mutableLongStateOf(
             when {
+                // Из календаря — на выбранный день.
+                existing == null && day != null -> CalendarDays.defaultOnDay(day, openedAt).toEpochMilli()
                 existing == null -> QuickWhen.default(openedAt).toEpochMilli()
                 else -> existing.deadlineAt?.toEpochMilli() ?: NO_DEADLINE
             },
         )
     }
+    var ruleText by rememberSaveable { mutableStateOf(encodeRule(existing?.repeat?.let { RuleDraft(it.freq, it.every, it.days) })) }
     var priority by rememberSaveable { mutableStateOf((existing?.priority ?: Priority.NORMAL).wire) }
     var reminders by rememberSaveable {
         mutableStateOf(
@@ -130,6 +149,7 @@ private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator, categ
     val suggestions = remember(items) { Search.knownTags(items.orEmpty()) }
 
     val deadlineAt: Instant? = if (deadline == NO_DEADLINE) null else Instant.ofEpochMilli(deadline)
+    val rule = decodeRule(ruleText)
     val offsets = parseReminders(reminders)
     val chosenPriority = Priority.fromWire(priority)
     val canSave = title.isNotBlank()
@@ -139,10 +159,22 @@ private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator, categ
         if (existing == null) runCatching { focus.requestFocus() }
     }
 
+    /**
+     * Правило с якорем: новое правило или новый срок — расписание начинается от
+     * срока, а без правок остаётся прежним (с перенесённым разом — тоже).
+     */
+    fun repeatToSave(): Repeat? {
+        val due = deadlineAt ?: return null
+        val draft = rule ?: return null
+        val before = existing?.repeat
+        if (before != null && RuleDraft(before.freq, before.every, before.days) == draft && due == existing?.deadlineAt) return before
+        return Repeat(draft.freq, draft.every, draft.days, due)
+    }
+
     fun save() {
         if (!canSave) return
         if (existing == null) {
-            vm.create(title, body, deadlineAt, chosenPriority, offsets, chosenCategories, chosenTags) { created ->
+            vm.create(title, body, deadlineAt, chosenPriority, offsets, chosenCategories, chosenTags, repeatToSave()) { created ->
                 // При первой задаче со сроком объясняем, что разрешить, чтобы звонок точно прозвучал.
                 if (created.deadlineAt != null && !settings.permissionsIntroShown) {
                     vm.updateSettings { it.copy(permissionsIntroShown = true) }
@@ -161,6 +193,7 @@ private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator, categ
                     reminders = if (deadlineAt == null) emptyList() else Reminders.clean(offsets),
                     categoryIds = chosenCategories,
                     tags = chosenTags,
+                    repeat = repeatToSave(),
                     // Новый срок — новый отсчёт: прежний повтор звонка больше не к месту.
                     snoozeAt = if (deadlineAt == existing.deadlineAt) existing.snoozeAt else null,
                     updatedAt = Instant.now(),
@@ -235,6 +268,14 @@ private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator, categ
                     selected = deadlineAt == null,
                     onClick = { deadline = NO_DEADLINE },
                 )
+            }
+
+            if (deadlineAt != null) {
+                EditorSection(stringResource(R.string.field_repeat))
+                RepeatPicker(rule, deadlineAt) { ruleText = encodeRule(it) }
+            } else if (rule != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(stringResource(R.string.repeat_needs_deadline), style = MaterialTheme.typography.bodySmall, color = p.ink2)
             }
 
             EditorSection(stringResource(R.string.editor_categories))
@@ -365,6 +406,133 @@ private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator, categ
             },
         )
     }
+}
+
+// ------------------------------------------------------------------ повтор
+
+/** Правило повтора без якоря — как его выбирают в редакторе. */
+private data class RuleDraft(val freq: Freq, val every: Int, val days: List<Int>)
+
+private val WEEKDAYS = listOf(1, 2, 3, 4, 5)
+
+private enum class RepeatKind { NONE, DAY, WEEKDAYS, WEEK, MONTH, YEAR }
+
+private fun kindOf(rule: RuleDraft?): RepeatKind = when {
+    rule == null -> RepeatKind.NONE
+    rule.freq == Freq.WEEK && rule.every == 1 && rule.days == WEEKDAYS -> RepeatKind.WEEKDAYS
+    rule.freq == Freq.DAY -> RepeatKind.DAY
+    rule.freq == Freq.WEEK -> RepeatKind.WEEK
+    rule.freq == Freq.MONTH -> RepeatKind.MONTH
+    else -> RepeatKind.YEAR
+}
+
+/** Правило в сохраняемом состоянии экрана — одной строкой: «week|2|1,5», без повтора — пусто. */
+private fun encodeRule(rule: RuleDraft?): String =
+    if (rule == null) "" else "${rule.freq.wire}|${rule.every}|${rule.days.joinToString(",")}"
+
+private fun decodeRule(text: String): RuleDraft? {
+    val parts = text.split("|")
+    if (parts.size != 3) return null
+    val freq = Freq.fromWire(parts[0]) ?: return null
+    val days = if (parts[2].isEmpty()) emptyList() else parts[2].split(",").mapNotNull { it.toIntOrNull() }
+    return RuleDraft(freq, parts[1].toIntOrNull() ?: 1, days)
+}
+
+/**
+ * Выбор повтора: никогда, каждый день, по будням, каждую неделю (по выбранным
+ * дням), каждый месяц, каждый год — и шаг «раз в N». Время, число месяца и
+ * первый раз берутся из срока.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RepeatPicker(rule: RuleDraft?, deadline: Instant, onChange: (RuleDraft?) -> Unit) {
+    val context = LocalContext.current
+    val p = LocalPalette.current
+    val kind = kindOf(rule)
+    val choices = listOf(
+        RepeatKind.NONE to R.string.repeat_none,
+        RepeatKind.DAY to R.string.repeat_daily,
+        RepeatKind.WEEKDAYS to R.string.repeat_weekdays,
+        RepeatKind.WEEK to R.string.repeat_weekly,
+        RepeatKind.MONTH to R.string.repeat_monthly,
+        RepeatKind.YEAR to R.string.repeat_yearly,
+    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for ((choice, label) in choices) {
+            Chip(stringResource(label), selected = kind == choice, onClick = {
+                onChange(
+                    when (choice) {
+                        RepeatKind.NONE -> null
+                        RepeatKind.DAY -> RuleDraft(Freq.DAY, 1, emptyList())
+                        RepeatKind.WEEKDAYS -> RuleDraft(Freq.WEEK, 1, WEEKDAYS)
+                        RepeatKind.WEEK -> RuleDraft(Freq.WEEK, 1, listOf(RepeatRules.weekdayOf(deadline)))
+                        RepeatKind.MONTH -> RuleDraft(Freq.MONTH, 1, emptyList())
+                        RepeatKind.YEAR -> RuleDraft(Freq.YEAR, 1, emptyList())
+                    },
+                )
+            })
+        }
+    }
+    if (rule == null) return
+
+    if (rule.freq == Freq.WEEK) {
+        Spacer(Modifier.height(12.dp))
+        val names = remember(context) { Format.weekdayShort(context) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (weekday in 1..7) {
+                val on = weekday in rule.days
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (on) p.accent else p.surface2)
+                        .toggleable(value = on, role = Role.Checkbox) {
+                            // Хотя бы один день остаётся всегда.
+                            if (!on || rule.days.size > 1) {
+                                onChange(rule.copy(days = if (on) rule.days - weekday else (rule.days + weekday).sorted()))
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        names[weekday - 1],
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (on) MaterialTheme.colorScheme.onPrimary else p.ink2,
+                    )
+                }
+            }
+        }
+    }
+
+    Spacer(Modifier.height(8.dp))
+    val more = stringResource(R.string.repeat_step_more)
+    val less = stringResource(R.string.repeat_step_less)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // Шаг меньше — чаще, больше — реже.
+        IconButton(
+            onClick = { onChange(rule.copy(every = rule.every - 1)) },
+            enabled = rule.every > 1,
+            modifier = Modifier.semantics { contentDescription = more },
+        ) { Text("−", style = MaterialTheme.typography.titleLarge) }
+        Text(
+            Format.repeatText(context, Repeat(rule.freq, rule.every, rule.days, deadline)),
+            style = MaterialTheme.typography.bodyLarge,
+            color = p.ink,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.weight(1f),
+        )
+        IconButton(
+            onClick = { onChange(rule.copy(every = rule.every + 1)) },
+            enabled = rule.every < RepeatRules.MAX_EVERY,
+            modifier = Modifier.semantics { contentDescription = less },
+        ) { Text("+", style = MaterialTheme.typography.titleLarge) }
+    }
+    if (rule.freq == Freq.MONTH && deadline.atZone(AppTime.ZONE).dayOfMonth > 28) {
+        Text(stringResource(R.string.repeat_short_month_hint), style = MaterialTheme.typography.bodySmall, color = p.ink2)
+        Spacer(Modifier.height(4.dp))
+    }
+    Text(stringResource(R.string.repeat_done_hint), style = MaterialTheme.typography.bodySmall, color = p.ink2)
 }
 
 @Composable

@@ -113,7 +113,7 @@ def passwd(args: argparse.Namespace) -> None:
         if row is None:
             sys.exit(f"Пользователь {args.login} не найден.")
 
-        revoked = 0
+        revoked, feed = 0, None
         if not args.keep_devices:
             # Пароль меняют чаще всего потому, что что-то пошло не так. Поэтому
             # по умолчанию все устройства выходят из аккаунта и входят заново.
@@ -125,12 +125,18 @@ def passwd(args: argparse.Namespace) -> None:
                 """,
                 (row["id"],),
             ).fetchall())
+            # Ссылка на ленту календаря — такой же ключ к заголовкам задач.
+            feed = conn.execute(
+                "delete from calendar_feeds where user_id = %s returning user_id", (row["id"],)
+            ).fetchone()
 
     print(f"Пароль для {args.login} изменён.")
     if args.keep_devices:
         print("Вошедшие устройства продолжают работать (--keep-devices).")
     else:
         print(f"Отключено устройств: {revoked}. На каждом нужно войти заново с новым паролем.")
+        if feed is not None:
+            print("Лента календаря выключена: старая ссылка больше не работает. Включить заново — в настройках приложения.")
 
 
 def key_info(_: argparse.Namespace) -> None:

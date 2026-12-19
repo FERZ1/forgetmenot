@@ -59,6 +59,14 @@
     <string name="attachments">Вложения</string>
     <string name="back">Назад</string>
     <string name="banner_permissions">Напоминания могут не прозвучать: не хватает разрешений. Нажмите, чтобы исправить.</string>
+    <string name="calendar">Календарь</string>
+    <string name="calendar_day">День</string>
+    <string name="calendar_drag_hint">Перетащите задачу на другой день — срок переедет.</string>
+    <string name="calendar_empty_day">На этот день ничего нет.</string>
+    <string name="calendar_month">Месяц</string>
+    <string name="calendar_repeat_hint">Будущий раз повторяющейся задачи. Сроком он станет, когда до него дойдёт очередь.</string>
+    <string name="calendar_today">Сегодня</string>
+    <string name="calendar_week">Неделя</string>
     <string name="cancel">Отмена</string>
     <string name="card_deadline_other">Срок %1$s, %2$s</string>
     <string name="card_deadline_today">Срок сегодня %1$s</string>
@@ -101,6 +109,8 @@
     <string name="conflict_title">Изменено здесь и на другом устройстве</string>
     <string name="conflict_unknown_device">Другое устройство</string>
     <string name="create">Новая запись</string>
+    <string name="day_next">Следующий день</string>
+    <string name="day_previous">Предыдущий день</string>
     <string name="day_today">Сегодня</string>
     <string name="day_tomorrow">Завтра</string>
     <string name="day_yesterday">Вчера</string>
@@ -130,14 +140,38 @@
     <string name="empty_notes">Заметок без срока нет.</string>
     <string name="empty_trash">Корзина пуста. Удалённое хранится здесь 30 дней.</string>
     <string name="empty_trash_title">Очистить корзину?</string>
+    <string name="feed_copied">Скопировано</string>
+    <string name="feed_copy">Скопировать</string>
+    <string name="feed_disable">Выключить</string>
+    <string name="feed_disable_text">Календари больше не будут получать ваши сроки.</string>
+    <string name="feed_disable_title">Выключить ссылку?</string>
+    <string name="feed_enable">Включить</string>
+    <string name="feed_failed">Сервер ответил не так, как ожидалось.</string>
+    <string name="feed_google_note">Подписка в Google Календаре означает, что заголовки забирают серверы Google. Календарь, который сам ходит по ссылке, обходится без посредников.</string>
+    <string name="feed_intro">Чтобы сроки были видны в Google Календаре, календаре Samsung или Outlook. Наружу уходят только заголовки и время — без текста, категорий и файлов; выполненные не уходят.</string>
+    <string name="feed_last_fetch">Последний раз её забирали %1$s с адреса %2$s</string>
+    <string name="feed_link_once">Скопируйте ссылку сейчас и добавьте её в календарь «по URL». Она показывается один раз: сервер хранит только её отпечаток.</string>
+    <string name="feed_needs_server">Сначала подключитесь к серверу.</string>
+    <string name="feed_never_fetched">Календарь её ещё не забирал.</string>
+    <string name="feed_new_link">Новая ссылка</string>
+    <string name="feed_new_link_text">Старая ссылка перестанет работать: календарям, подписанным на неё, понадобится новая.</string>
+    <string name="feed_new_link_title">Заменить ссылку?</string>
+    <string name="feed_off">Выключена</string>
+    <string name="feed_offline">Нет связи с сервером. Попробуйте, когда она появится.</string>
+    <string name="feed_on_since">Включена с %1$s</string>
+    <string name="feed_title">Ссылка для календаря (.ics)</string>
     <string name="field_body">Заметка</string>
     <string name="field_body_hint">Подробности, ссылки, что не забыть</string>
     <string name="field_priority">Приоритет</string>
     <string name="field_reminders">Напоминания</string>
+    <string name="field_repeat">Повтор</string>
     <string name="field_title">Что сделать</string>
     <string name="field_when">Когда</string>
     <string name="hint_no_reminders">Без напоминаний задача только покраснеет в срок — звонка не будет.</string>
     <string name="hint_quiet_hours">Часть напоминаний попадает в тихие часы (%1$s–%2$s) и придёт без звука. Чтобы звонило всегда, поставьте «критичный».</string>
+    <string name="history_done">сделано %1$s</string>
+    <string name="history_missed">пропущено</string>
+    <string name="history_title">История</string>
     <string name="in_trash">В корзине</string>
     <string name="in_trash_label">в корзине</string>
     <string name="intro_text">Напоминания звонят с самого телефона, даже без интернета. Для этого системе нужно несколько разрешений:</string>
@@ -156,9 +190,13 @@
     <string name="login_wrong_password">Неверный логин или пароль.</string>
     <string name="markdown_hint">Работает разметка: **жирный**, *курсив*, списки, ссылки.</string>
     <string name="menu">Меню</string>
+    <string name="month_next">Следующий месяц</string>
+    <string name="month_previous">Предыдущий месяц</string>
     <string name="nav_archive">Выполненные</string>
+    <string name="nav_more">Ещё</string>
     <string name="nav_notes">Заметки</string>
     <string name="nav_settings">Настройки</string>
+    <string name="nav_today">Сегодня</string>
     <string name="nav_trash">Корзина</string>
     <string name="perm_all_ok">Всё в порядке: напоминания зазвонят.</string>
     <string name="perm_battery">Работа без ограничений</string>
@@ -196,6 +234,27 @@
     <string name="reminder_generic_hint">Подробности — после разблокировки телефона.</string>
     <string name="reminder_generic_title">Напоминание о задаче</string>
     <string name="reminders_default">по умолчанию</string>
+    <string name="repeat_daily">Каждый день</string>
+    <string name="repeat_day_every">каждый день</string>
+    <string name="repeat_done_hint">«Готово» переносит срок на следующий раз, чек-лист начинается заново.</string>
+    <string name="repeat_mark">повтор</string>
+    <string name="repeat_month_every">каждый месяц</string>
+    <string name="repeat_monthly">Каждый месяц</string>
+    <string name="repeat_needs_deadline">Повтору нужен срок: от него — время и первый раз.</string>
+    <string name="repeat_none">Не повторяется</string>
+    <string name="repeat_on_date">%1$s, %2$s</string>
+    <string name="repeat_on_days">%1$s: %2$s</string>
+    <string name="repeat_on_month_day">%1$s, %2$d-го числа</string>
+    <string name="repeat_short_month_hint">В коротком месяце — последний день.</string>
+    <string name="repeat_step">Шаг</string>
+    <string name="repeat_step_less">Реже</string>
+    <string name="repeat_step_more">Чаще</string>
+    <string name="repeat_week_every">каждую неделю</string>
+    <string name="repeat_weekdays">По будням</string>
+    <string name="repeat_weekdays_text">по будням</string>
+    <string name="repeat_weekly">Каждую неделю</string>
+    <string name="repeat_year_every">каждый год</string>
+    <string name="repeat_yearly">Каждый год</string>
     <string name="retry">Повторить</string>
     <string name="ring_before">за %1$s до срока</string>
     <string name="ring_deadline_now">Наступил срок</string>
@@ -225,6 +284,7 @@
     <string name="size_kb">%1$s КБ</string>
     <string name="size_mb">%1$s МБ</string>
     <string name="snack_done">Задача выполнена</string>
+    <string name="snack_done_repeat">Сделано · следующий раз %1$s</string>
     <string name="snack_postponed">Перенесено: %1$s</string>
     <string name="snooze_minutes">%1$d мин</string>
     <string name="snoozed_until">Повтор звонка в %1$s</string>
@@ -269,11 +329,17 @@
     <string name="unit_minutes">%1$d мин</string>
     <string name="unit_seconds">%1$d с</string>
     <string name="vibrate">Вибрация</string>
+    <string name="week_next">Следующая неделя</string>
+    <string name="week_previous">Предыдущая неделя</string>
     <string name="weekday_date">%1$s, %2$s</string>
     <string name="when_none">Без срока</string>
     <string name="when_pick">Выбрать…</string>
     <string name="when_today_at">Сегодня %1$s</string>
     <string name="when_tomorrow_at">Завтра %1$s</string>
+    <string name="widget_add">Новая запись</string>
+    <string name="widget_description">Ближайшие задачи с цветом срочности и плюсом для быстрой записи.</string>
+    <string name="widget_empty">Ничего не намечено.</string>
+    <string name="widget_title">Ближайшее</string>
     <plurals name="account_unsent">
         <item quantity="one">%d правка ждёт отправки</item>
         <item quantity="few">%d правки ждут отправки</item>
@@ -286,6 +352,12 @@
         <item quantity="many">%d вложений</item>
         <item quantity="other">%d вложения</item>
     </plurals>
+    <plurals name="calendar_tasks">
+        <item quantity="one">%d задача</item>
+        <item quantity="few">%d задачи</item>
+        <item quantity="many">%d задач</item>
+        <item quantity="other">%d задачи</item>
+    </plurals>
     <plurals name="conflicts_banner">
         <item quantity="one">%d запись в двух версиях — выберите нужную</item>
         <item quantity="few">%d записи в двух версиях — выберите нужные</item>
@@ -297,5 +369,29 @@
         <item quantity="few">Ещё %d заметки</item>
         <item quantity="many">Ещё %d заметок</item>
         <item quantity="other">Ещё %d заметки</item>
+    </plurals>
+    <plurals name="repeat_days">
+        <item quantity="one">каждый %d день</item>
+        <item quantity="few">каждые %d дня</item>
+        <item quantity="many">каждые %d дней</item>
+        <item quantity="other">каждые %d дня</item>
+    </plurals>
+    <plurals name="repeat_months">
+        <item quantity="one">раз в %d месяц</item>
+        <item quantity="few">раз в %d месяца</item>
+        <item quantity="many">раз в %d месяцев</item>
+        <item quantity="other">раз в %d месяца</item>
+    </plurals>
+    <plurals name="repeat_weeks">
+        <item quantity="one">раз в %d неделю</item>
+        <item quantity="few">раз в %d недели</item>
+        <item quantity="many">раз в %d недель</item>
+        <item quantity="other">раз в %d недели</item>
+    </plurals>
+    <plurals name="repeat_years">
+        <item quantity="one">раз в %d год</item>
+        <item quantity="few">раз в %d года</item>
+        <item quantity="many">раз в %d лет</item>
+        <item quantity="other">раз в %d года</item>
     </plurals>
 </resources>

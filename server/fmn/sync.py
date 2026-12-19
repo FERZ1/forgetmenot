@@ -30,6 +30,13 @@
   по-разному на двух устройствах, остаются оба текста: второй — отдельным
   пунктом сразу под первым. Потерять написанное хуже, чем получить лишнюю строку.
 
+Повтор (этап 5) — правило сливается по общему правилу: поменяли по-разному
+на двух устройствах — конфликт. История разов («сделано» / «пропущено») не
+конфликтует: записи с обоих устройств объединяются, а если один и тот же раз
+одно устройство отметило сделанным, а другое пропущенным — сделано. Срок
+повторяющейся задачи двигают сами устройства, одинаково: от одного правила и
+одного прежнего срока оба получают один и тот же новый.
+
 Модуль держится на одной стандартной библиотеке: логику проверяют обычные
 юнит-тесты, без базы и сети.
 """
@@ -41,9 +48,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Optional
 
+from .recurrence import MAX_HISTORY, Rule
+
 # Поля, которые сливаются по общему правилу. Статус и момент выполнения —
 # отдельно, у них своё правило.
-FIELDS: tuple[str, ...] = ("title", "body", "deadline_at", "priority", "reminders", "deleted_at")
+FIELDS: tuple[str, ...] = ("title", "body", "deadline_at", "priority", "reminders", "deleted_at", "repeat")
 
 DONE = "done"
 
@@ -117,6 +126,36 @@ def _attachments(value: Optional[list]) -> list[dict[str, Any]]:
     return sorted(entries, key=lambda a: (a["created_at"], a["id"]))
 
 
+def _repeat(value: dict[str, Any]) -> dict[str, Any]:
+    """Правило в одном виде: дни недели по порядку, у недели без дней — день якоря.
+    Пустой словарь — «не повторяется»."""
+    if not value:
+        return {}
+    rule = Rule.parse(value)
+    return {"freq": rule.freq, "every": rule.every, "days": list(rule.days), "anchor": _ms(rule.anchor)}
+
+
+def _history_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    return {"at": _ms(entry["at"]), "done": bool(entry["done"]), "when": _ms(entry["when"])}
+
+
+def _stronger(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
+    """Один и тот же раз в двух историях: сделано сильнее пропуска, при равенстве — раньше отмеченный."""
+    if a["done"] != b["done"]:
+        return a if a["done"] else b
+    return a if a["when"] <= b["when"] else b
+
+
+def _history(value: list) -> list[dict[str, Any]]:
+    """История по времени разов, один раз — одна запись, не больше MAX_HISTORY последних."""
+    by_at: dict[datetime, dict[str, Any]] = {}
+    for raw in value:
+        entry = _history_entry(raw)
+        known = by_at.get(entry["at"])
+        by_at[entry["at"]] = entry if known is None else _stronger(known, entry)
+    return [by_at[at] for at in sorted(by_at)][-MAX_HISTORY:]
+
+
 def normalize(item: dict[str, Any]) -> dict[str, Any]:
     """Привести версию записи к виду, в котором её можно сравнивать.
 
@@ -135,30 +174,36 @@ def normalize(item: dict[str, Any]) -> dict[str, Any]:
     if out.get("status") != DONE:
         out["completed_at"] = None
     for key, clean in (("categories", _categories), ("tags", _tags),
-                       ("checklist", _checklist), ("attachments", _attachments)):
+                       ("checklist", _checklist), ("attachments", _attachments),
+                       ("history", _history)):
         if out.get(key) is not None:
             out[key] = clean(out[key])
+    if out.get("repeat") is not None:
+        # Повторяется только то, у чего есть срок, — как и напоминания.
+        out["repeat"] = _repeat(out["repeat"]) if out.get("deadline_at") is not None else {}
     return out
 
 
 def fill_missing(item: dict[str, Any], source: Optional[dict[str, Any]]) -> dict[str, Any]:
-    """Поля этапа 4, которых в версии нет, — взять из source, а без него — пустыми.
+    """Поля этапов 4 и 5, которых в версии нет, — взять из source, а без него — пустыми.
 
     Правка от старого приложения (полей нет вовсе) получает их из версии
     сервера и потому ничего в них не меняет. База без этих полей получает
-    пустые: до этапа 4 этих полей не было ни у кого.
+    пустые: до своего этапа этих полей не было ни у кого.
     """
     out = dict(item)
-    for key in AUTO_FIELDS:
+    for key in AUTO_FIELDS + ("history",):
         if out.get(key) is None:
             out[key] = list(source.get(key) or []) if source is not None else []
+    if out.get("repeat") is None:
+        out["repeat"] = dict(source.get("repeat") or {}) if source is not None else {}
     return out
 
 
 def same(a: dict[str, Any], b: dict[str, Any]) -> bool:
     """Совпадают ли две версии по всему, что синхронизируется."""
     a, b = normalize(fill_missing(a, None)), normalize(fill_missing(b, None))
-    return all(a.get(k) == b.get(k) for k in FIELDS + ("status",) + AUTO_FIELDS)
+    return all(a.get(k) == b.get(k) for k in FIELDS + ("status",) + AUTO_FIELDS + ("history",))
 
 
 def _merge_set(base: list, mine: list, theirs: list, key=lambda v: v) -> list:
@@ -231,9 +276,26 @@ def _merge_checklist(base: list, mine: list, theirs: list) -> list[dict[str, Any
     return result
 
 
+def _merge_history(base: list, mine: list, theirs: list) -> list[dict[str, Any]]:
+    """Истории двух устройств: убранное на устройстве (так делает «Отменить»)
+    уходит, если сервер этот раз не трогал; один раз в обеих — сильнейшая отметка."""
+    base_at = {e["at"] for e in base}
+    mine_at = {e["at"] for e in mine}
+    removed = base_at - mine_at
+    result = {e["at"]: e for e in theirs if e["at"] not in removed}
+    for entry in mine:
+        known = result.get(entry["at"])
+        if known is not None:
+            result[entry["at"]] = _stronger(known, entry)
+        elif entry["at"] not in base_at:
+            result[entry["at"]] = entry
+    return _history(list(result.values()))
+
+
 def _merge_auto(base: Optional[dict[str, Any]], mine: dict[str, Any], theirs: dict[str, Any]) -> dict[str, Any]:
     b = base or {}
     return {
+        "history": _merge_history(b.get("history") or [], mine["history"], theirs["history"]),
         "categories": sorted(_merge_set(b.get("categories") or [], mine["categories"], theirs["categories"])),
         "tags": _tags(_merge_set(b.get("tags") or [], mine["tags"], theirs["tags"], key=str.casefold)),
         "checklist": _merge_checklist(b.get("checklist") or [], mine["checklist"], theirs["checklist"]),

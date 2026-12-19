@@ -3,7 +3,7 @@
 
 import { postponeByDay } from "./domain";
 import { DAY, HOUR, MINUTE, atLocal, dayOf } from "./time";
-import type { Category, ChecklistEntry, Item, Ring, Settings, Snapshot } from "./types";
+import type { Category, ChecklistEntry, FeedState, Item, Ring, Settings, Snapshot } from "./types";
 
 type Handler = (payload: unknown) => void;
 const handlers = new Map<string, Set<Handler>>();
@@ -34,6 +34,8 @@ function item(title: string, partial: Partial<Item> = {}): Item {
     tags: [],
     checklist: [],
     attachments: [],
+    repeat: null,
+    history: [],
     ...partial,
   };
 }
@@ -79,6 +81,16 @@ function sample(): Item[] {
     item("Забрать комплектующие с почты", { deadlineAt: atLocal(today + 1, 10, 0) }),
     item("Продлить домен programulsky.com", { deadlineAt: atLocal(today + 3, 12, 0), priority: "low" }),
     item("Купить подарок к Новому году", { deadlineAt: atLocal(today + 6, 18, 0) }),
+    item("Проверить бэкапы серверов", {
+      deadlineAt: atLocal(today + 2, 9, 0),
+      categoryIds: ["cat-vpn"],
+      checklist: checks(["База forgetmenot", false], ["Ноды ВПН", false]),
+      repeat: { freq: "week", every: 1, days: [1, 4], anchor: atLocal(today + 2, 9, 0) },
+      history: [
+        { at: atLocal(today - 5, 9, 0), done: true, when: atLocal(today - 5, 8, 40) },
+        { at: atLocal(today - 1, 9, 0), done: false, when: atLocal(today - 1, 8, 0) },
+      ],
+    }),
     item("Идеи для конфигуратора: фильтр по сокету", { createdAt: now - 3 * HOUR }),
     item("Пароль от роутера на работе — в менеджере паролей", { createdAt: now - DAY }),
     item("Книги: «Чистая архитектура», «DDD»", { createdAt: now - 3 * DAY }),
@@ -105,6 +117,10 @@ let settings: Settings = {
 };
 
 const signedIn = scenario !== "signedout";
+let feed: FeedState =
+  scenario === "full"
+    ? { enabled: true, createdAt: now - 3 * DAY, lastFetchedAt: now - 2 * HOUR, lastFetchedFrom: "66.249.66.1", fetchCount: 12 }
+    : { enabled: false, createdAt: null, lastFetchedAt: null, lastFetchedFrom: null, fetchCount: 0 };
 let pinned = false;
 
 function snapshot(): Snapshot {
@@ -188,11 +204,44 @@ export async function call<T>(cmd: string, args: Record<string, unknown> = {}): 
         return null;
       }
       case "mark_done": {
-        const before = it ? { ...it } : null;
-        if (it) Object.assign(it, { status: "done", completedAt: Date.now(), updatedAt: Date.now() });
+        if (!it) return null;
+        const before = { ...it };
+        if (it.repeat && it.deadlineAt !== null) {
+          // Упрощённо для макета: повтор переезжает на неделю вперёд.
+          const next = it.deadlineAt + 7 * DAY;
+          Object.assign(it, { deadlineAt: next, history: [...it.history, { at: it.deadlineAt, done: true, when: Date.now() }] });
+          changed();
+          return { before, next };
+        }
+        Object.assign(it, { status: "done", completedAt: Date.now(), updatedAt: Date.now() });
         changed();
-        return before;
+        return { before, next: null };
       }
+      case "calendar_repeats": {
+        const from = Number(args.from);
+        const to = Number(args.to);
+        const out: { itemId: string; at: number }[] = [];
+        for (const i of items) {
+          if (!i.repeat || i.deadlineAt === null || i.status === "done" || i.deletedAt !== null) continue;
+          // Макет: следующие разы — каждые 3 и 4 дня по очереди (пн и чт).
+          let at = i.deadlineAt;
+          let k = 0;
+          while (at <= to && k < 200) {
+            at += (k % 2 === 0 ? 3 : 4) * DAY;
+            k += 1;
+            if (at >= from && at <= to) out.push({ itemId: i.id, at });
+          }
+        }
+        return out;
+      }
+      case "feed_state":
+        return feed;
+      case "feed_create":
+        feed = { enabled: true, createdAt: Date.now(), lastFetchedAt: null, lastFetchedFrom: null, fetchCount: 0 };
+        return "https://forgetmenot.programulsky.com/ics/Hq3v1Xw0yC8kRj5ZpT2mL9sNcB7aEfGd6uYoPiK4rWe.ics";
+      case "feed_delete":
+        feed = { enabled: false, createdAt: null, lastFetchedAt: null, lastFetchedFrom: null, fetchCount: 0 };
+        return null;
       case "set_status":
         if (it) Object.assign(it, { status: args.status, completedAt: args.status === "done" ? Date.now() : null });
         changed();

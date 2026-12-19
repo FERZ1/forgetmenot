@@ -1,5 +1,8 @@
 package com.programulsky.forgetmenot.ui
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -21,16 +24,28 @@ import androidx.navigation.navArgument
 import com.programulsky.forgetmenot.ui.components.LocalCategories
 import com.programulsky.forgetmenot.ui.screens.AccountScreen
 import com.programulsky.forgetmenot.ui.screens.ArchiveScreen
+import com.programulsky.forgetmenot.ui.screens.CalendarScreen
 import com.programulsky.forgetmenot.ui.screens.CategoriesScreen
 import com.programulsky.forgetmenot.ui.screens.CategoryScreen
 import com.programulsky.forgetmenot.ui.screens.EditorScreen
 import com.programulsky.forgetmenot.ui.screens.HomeScreen
 import com.programulsky.forgetmenot.ui.screens.ItemScreen
+import com.programulsky.forgetmenot.ui.screens.MoreScreen
 import com.programulsky.forgetmenot.ui.screens.NotesScreen
 import com.programulsky.forgetmenot.ui.screens.SearchScreen
 import com.programulsky.forgetmenot.ui.screens.SettingsScreen
 import com.programulsky.forgetmenot.ui.screens.TrashScreen
 import kotlinx.coroutines.flow.MutableStateFlow
+import java.time.LocalDate
+
+private const val FADE_MS = 200
+
+/** Что открыть, когда приложение позвали снаружи: задачу (уведомление, виджет) или новую запись (плюс виджета). */
+sealed interface OpenRequest {
+    data class OpenItem(val id: String) : OpenRequest
+
+    data object NewEntry : OpenRequest
+}
 
 class Navigator(private val nav: NavHostController) {
     fun back() {
@@ -41,10 +56,21 @@ class Navigator(private val nav: NavHostController) {
 
     fun edit(id: String) = nav.navigate("edit/$id")
 
-    /** Новая запись; [categoryId] — сразу в этой категории. */
-    fun create(categoryId: String? = null) = nav.navigate(if (categoryId == null) "new" else "new?category=$categoryId")
+    /** Новая запись; [categoryId] — сразу в этой категории, [day] — на этот день (из календаря). */
+    fun create(categoryId: String? = null, day: LocalDate? = null) {
+        val args = listOfNotNull(categoryId?.let { "category=$it" }, day?.let { "day=${it.toEpochDay()}" })
+        nav.navigate(if (args.isEmpty()) "new" else "new?" + args.joinToString("&"))
+    }
 
-    fun search() = nav.navigate("search") { launchSingleTop = true }
+    /**
+     * Раздел нижнего меню. Остальные разделы не копятся в истории: «Назад»
+     * из любого ведёт на «Сегодня», а каждый раздел помнит, где в нём остановились.
+     */
+    fun tab(route: String) = nav.navigate(route) {
+        popUpTo("home") { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
 
     fun categories() = nav.navigate("categories") { launchSingleTop = true }
 
@@ -62,41 +88,59 @@ class Navigator(private val nav: NavHostController) {
 }
 
 @Composable
-fun AppNav(vm: MainViewModel, openRequests: MutableStateFlow<String?>) {
+fun AppNav(vm: MainViewModel, openRequests: MutableStateFlow<OpenRequest?>) {
     val controller = rememberNavController()
     val nav = remember(controller) { Navigator(controller) }
 
-    // Открыть задачу из уведомления или окна напоминания.
-    val openId by openRequests.collectAsStateWithLifecycle()
-    LaunchedEffect(openId) {
-        val id = openId ?: return@LaunchedEffect
-        nav.open(id)
+    // Открыть задачу из уведомления, окна напоминания или виджета; плюс виджета — новая запись.
+    val request by openRequests.collectAsStateWithLifecycle()
+    LaunchedEffect(request) {
+        when (val r = request ?: return@LaunchedEffect) {
+            is OpenRequest.OpenItem -> nav.open(r.id)
+            OpenRequest.NewEntry -> nav.create()
+        }
         openRequests.value = null
     }
 
     // Категории нужны строкам списков и карточкам на всех экранах.
     val categories by vm.categories.collectAsStateWithLifecycle()
     CompositionLocalProvider(LocalCategories provides categories) {
-        NavHost(navController = controller, startDestination = "home") {
+        // Короткое растворение вместо стандартных 0,7 с: разделы нижнего меню переключаются сразу.
+        NavHost(
+            navController = controller,
+            startDestination = "home",
+            enterTransition = { fadeIn(animationSpec = tween(FADE_MS)) },
+            exitTransition = { fadeOut(animationSpec = tween(FADE_MS)) },
+        ) {
             composable("home") { HomeScreen(vm, nav) }
+            composable("calendar") { CalendarScreen(vm, nav) }
+            composable("search") { SearchScreen(vm, nav) }
+            composable("more") { MoreScreen(vm, nav) }
             composable("item/{id}") { entry -> ItemScreen(vm, entry.arguments?.getString("id").orEmpty(), nav) }
             composable("edit/{id}") { entry -> EditorScreen(vm, entry.arguments?.getString("id"), nav) }
             composable(
-                "new?category={category}",
+                "new?category={category}&day={day}",
                 arguments = listOf(
                     navArgument("category") {
                         type = NavType.StringType
                         nullable = true
                         defaultValue = null
                     },
+                    navArgument("day") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = null
+                    },
                 ),
-            ) { entry -> EditorScreen(vm, null, nav, categoryId = entry.arguments?.getString("category")) }
+            ) { entry ->
+                val day = entry.arguments?.getString("day")?.toLongOrNull()?.let { LocalDate.ofEpochDay(it) }
+                EditorScreen(vm, null, nav, categoryId = entry.arguments?.getString("category"), day = day)
+            }
             composable("notes") { NotesScreen(vm, nav) }
             composable("archive") { ArchiveScreen(vm, nav) }
             composable("trash") { TrashScreen(vm, nav) }
             composable("settings") { SettingsScreen(vm, nav) }
             composable("account") { AccountScreen(vm, nav) }
-            composable("search") { SearchScreen(vm, nav) }
             composable("categories") { CategoriesScreen(vm, nav) }
             composable("category/{id}") { entry -> CategoryScreen(vm, entry.arguments?.getString("id").orEmpty(), nav) }
         }

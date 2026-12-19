@@ -75,8 +75,10 @@ import com.programulsky.forgetmenot.ui.components.ContentPills
 import com.programulsky.forgetmenot.ui.components.MarkdownText
 import com.programulsky.forgetmenot.ui.components.PriorityLabel
 import com.programulsky.forgetmenot.ui.components.ProgressLine
+import com.programulsky.forgetmenot.ui.components.RepeatBlock
 import com.programulsky.forgetmenot.ui.components.attachProblemText
 import com.programulsky.forgetmenot.ui.components.fetchProblemText
+import com.programulsky.forgetmenot.ui.components.showUndo
 import com.programulsky.forgetmenot.ui.theme.LocalPalette
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -258,6 +260,7 @@ fun ItemScreen(vm: MainViewModel, id: String, nav: Navigator) {
                     Spacer(Modifier.height(16.dp))
                     DeadlineBlock(item, deadline, now)
                 }
+                RepeatBlock(item)
 
                 if (item.body.isNotBlank()) {
                     Spacer(Modifier.height(16.dp))
@@ -339,7 +342,12 @@ fun ItemScreen(vm: MainViewModel, id: String, nav: Navigator) {
                     }
                     item.isOpen -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Button(
-                            onClick = { vm.markDone(item.id) },
+                            onClick = {
+                                // Повторяющаяся задача не закрывается, а переезжает — подтверждение говорит, куда.
+                                val message = Format.doneMessage(context, item, Instant.now())
+                                vm.markDone(item.id)
+                                scope.launch { snackbar.showUndo(message, context.getString(R.string.undo)) { vm.put(item) } }
+                            },
                             colors = ButtonDefaults.buttonColors(containerColor = p.ok),
                             modifier = Modifier.weight(1f),
                         ) { Text(stringResource(R.string.action_done_card)) }

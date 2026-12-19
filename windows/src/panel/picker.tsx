@@ -85,7 +85,7 @@ export function TimeField({ value, onChange, label, autoFocus }: { value: number
   );
 }
 
-function monthTitle(year: number, month: number): string {
+export function monthTitle(year: number, month: number): string {
   const text = new Intl.DateTimeFormat(locale(), { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(year, month, 1)));
   const clean = text.replace(/\s*г\.$/, "");
   return clean.charAt(0).toUpperCase() + clean.slice(1);

@@ -5,6 +5,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/** Набор полей записи этой версии приложения: 5 — повтор и история (этап 5). */
+const val CONTENT_VERSION = 5
+
 /** Вход на сервер с этого устройства. */
 data class AccountState(
     val server: String,
@@ -127,6 +130,14 @@ class Account(context: Context) {
         get() = prefs.getBoolean(KEY_CONTENT_READY, false)
         set(value) = prefs.edit().putBoolean(KEY_CONTENT_READY, value).apply()
 
+    /**
+     * Какой набор полей содержимого уже перекачан (см. CONTENT_VERSION). Вырос —
+     * переход повторяется: прежняя версия приложения новых полей не хранила.
+     */
+    var contentVersion: Int
+        get() = prefs.getInt(KEY_CONTENT_VERSION, 0)
+        set(value) = prefs.edit().putInt(KEY_CONTENT_VERSION, value).apply()
+
     fun setStorageProblem(value: String?) {
         if (_storageProblem.value == value) return
         prefs.edit().putString(KEY_STORAGE_PROBLEM, value).apply()
@@ -150,5 +161,6 @@ class Account(context: Context) {
         const val KEY_CONTENT_FROM_BASES = "content_from_bases"
         const val KEY_CONTENT_REFRESH = "content_refresh"
         const val KEY_CONTENT_READY = "content_ready"
+        const val KEY_CONTENT_VERSION = "content_version"
     }
 }

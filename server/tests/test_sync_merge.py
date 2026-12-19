@@ -242,3 +242,84 @@ class ContentMergeTests(unittest.TestCase):
         result = merge(None, item(tags=["ПК"]), item(tags=["клиент"]))
         self.assertTrue(result.ok)
         self.assertEqual(sorted(result.merged["tags"]), ["ПК", "клиент"])
+
+
+# ------------------------------------------------------------------ этап 5
+
+D1 = datetime(2026, 12, 21, 6, 0, tzinfo=UTC)  # понедельник, 09:00 по Москве
+D2 = D1 + timedelta(days=7)
+MONDAYS = {"freq": "week", "every": 1, "days": [1], "anchor": D1}
+
+
+def done(at: datetime, when: datetime | None = None) -> dict:
+    return {"at": at, "done": True, "when": when or at}
+
+
+def missed(at: datetime, when: datetime | None = None) -> dict:
+    return {"at": at, "done": False, "when": when or at + timedelta(days=6)}
+
+
+class RepeatMergeTests(unittest.TestCase):
+    """Повтор сливается по общему правилу, история — сама."""
+
+    def test_old_app_without_repeat_keeps_rule_and_history(self):
+        theirs = item(deadline_at=D1, repeat=MONDAYS, history=[done(D1 - timedelta(days=7))])
+        result = merge(item(deadline_at=D1), item(deadline_at=D1, title="Проверить бэкапы"), theirs)
+        self.assertTrue(result.ok)
+        self.assertEqual(result.merged["repeat"]["freq"], "week")
+        self.assertEqual(len(result.merged["history"]), 1)
+
+    def test_rule_set_on_one_device_is_taken(self):
+        base = item(deadline_at=D1, repeat={}, history=[])
+        result = merge(base, item(deadline_at=D1, repeat=MONDAYS, history=[]), base)
+        self.assertTrue(result.ok)
+        self.assertEqual(result.merged["repeat"]["days"], [1])
+
+    def test_rule_changed_differently_is_a_conflict(self):
+        base = item(deadline_at=D1, repeat=MONDAYS, history=[])
+        daily = {"freq": "day", "every": 1, "days": [], "anchor": D1}
+        twice = {**MONDAYS, "every": 2}
+        result = merge(base, item(deadline_at=D1, repeat=daily, history=[]),
+                       item(deadline_at=D1, repeat=twice, history=[]))
+        self.assertIn("repeat", result.conflicts)
+
+    def test_week_without_days_is_the_same_as_anchor_day(self):
+        self.assertTrue(same(
+            item(deadline_at=D1, repeat={**MONDAYS, "days": []}),
+            item(deadline_at=D1, repeat=MONDAYS),
+        ))
+
+    def test_note_does_not_repeat(self):
+        self.assertEqual(normalize(item(deadline_at=None, repeat=MONDAYS))["repeat"], {})
+
+    def test_same_occurrence_advanced_on_two_devices_merges(self):
+        # Телефон без связи посчитал понедельник пропущенным, а на ПК его
+        # успели закрыть. Оба сдвинули срок одинаково — спорить не о чем,
+        # а в истории остаётся «сделано».
+        base = item(deadline_at=D1, repeat=MONDAYS, history=[], checklist=[entry("a", "Бэкап базы", done=True)])
+        phone = item(deadline_at=D2, repeat=MONDAYS, history=[missed(D1)], checklist=[entry("a", "Бэкап базы")])
+        pc = item(deadline_at=D2, repeat=MONDAYS, history=[done(D1)], checklist=[entry("a", "Бэкап базы")])
+        result = merge(base, phone, pc)
+        self.assertTrue(result.ok)
+        self.assertEqual(result.merged["deadline_at"], D2)
+        self.assertEqual([(h["at"], h["done"]) for h in result.merged["history"]], [(D1, True)])
+        self.assertFalse(result.merged["checklist"][0]["done"])
+
+    def test_undo_removes_the_entry_if_server_did_not_touch_it(self):
+        base = item(deadline_at=D2, repeat=MONDAYS, history=[done(D1)])
+        mine = item(deadline_at=D1, repeat=MONDAYS, history=[])
+        result = merge(base, mine, base)
+        self.assertTrue(result.ok)
+        self.assertEqual(result.merged["history"], [])
+        self.assertEqual(result.merged["deadline_at"], D1)
+
+    def test_history_keeps_only_latest_entries(self):
+        many = [done(D1 + timedelta(days=7 * i)) for i in range(40)]
+        cut = normalize(item(deadline_at=D1, history=many))["history"]
+        self.assertEqual(len(cut), 30)
+        self.assertEqual(cut[0]["at"], D1 + timedelta(days=7 * 10))
+        self.assertEqual(cut[-1]["at"], D1 + timedelta(days=7 * 39))
+
+    def test_history_takes_part_in_same(self):
+        self.assertFalse(same(item(history=[done(D1)]), item(history=[])))
+        self.assertTrue(same(item(), item(history=[], repeat={})))

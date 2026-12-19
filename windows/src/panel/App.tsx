@@ -13,13 +13,15 @@ import { Editor } from "./screens/Editor";
 import { Home } from "./screens/Home";
 import { ItemCard } from "./screens/ItemCard";
 import { ArchiveList, NotesList, TrashList } from "./screens/Lists";
+import { CalendarScreen } from "./screens/Calendar";
 import { SearchScreen } from "./screens/Search";
 import { SettingsScreen } from "./screens/Settings";
 
 export type Route =
   | { name: "home" }
   | { name: "item"; id: string }
-  | { name: "edit"; id?: string; title?: string; categoryId?: string }
+  | { name: "edit"; id?: string; title?: string; categoryId?: string; day?: number }
+  | { name: "calendar" }
   | { name: "notes" }
   | { name: "archive" }
   | { name: "trash" }
@@ -262,7 +264,9 @@ export function Screen({ route }: { route: Route }) {
     case "item":
       return <ItemCard id={route.id} />;
     case "edit":
-      return <Editor id={route.id} title={route.title} categoryId={route.categoryId} />;
+      return <Editor id={route.id} title={route.title} categoryId={route.categoryId} day={route.day} />;
+    case "calendar":
+      return <CalendarScreen />;
     case "notes":
       return <NotesList />;
     case "archive":

@@ -9,6 +9,7 @@ pub mod files;
 pub mod model;
 pub mod protocol;
 pub mod reminders;
+pub mod repeat;
 pub mod repo;
 pub mod settings;
 pub mod store;

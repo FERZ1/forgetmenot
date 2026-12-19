@@ -4,6 +4,7 @@
 import { useMemo, useState } from "react";
 import { call, errorText } from "../../lib/backend";
 import * as D from "../../lib/domain";
+import { dropIndex, startDrag } from "../../lib/drag";
 import * as F from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { categoryCounts } from "../../lib/search";
@@ -70,22 +71,17 @@ function CategoryRow({
   category,
   count,
   index,
-  dragging,
-  onDragStart,
-  onDropAt,
+  onMove,
 }: {
   category: Category;
   count: number;
   index: number;
-  dragging: string | null;
-  onDragStart: (id: string) => void;
-  onDropAt: (index: number) => void;
+  onMove: (id: string, index: number) => void;
 }) {
   const { push, run, snack } = useApp();
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(category.name);
   const [confirm, setConfirm] = useState(false);
-  const [over, setOver] = useState(false);
 
   const update = async (next: Category): Promise<boolean> => {
     try {
@@ -108,23 +104,10 @@ function CategoryRow({
 
   return (
     <div
-      className={["cat-row", over && dragging !== null && dragging !== category.id ? "drop-over" : ""].join(" ")}
-      draggable={!editing}
-      onDragStart={(e) => {
-        e.dataTransfer.effectAllowed = "move";
-        e.dataTransfer.setData("text/plain", category.id);
-        onDragStart(category.id);
-      }}
-      onDragOver={(e) => {
-        if (!dragging) return;
-        e.preventDefault();
-        setOver(true);
-      }}
-      onDragLeave={() => setOver(false)}
-      onDrop={(e) => {
-        e.preventDefault();
-        setOver(false);
-        onDropAt(index);
+      className="cat-row"
+      data-drop={index}
+      onPointerDown={(e) => {
+        if (!editing) startDrag(e, { payload: category.id, label: category.name, onDrop: (id, target) => onMove(id, dropIndex(target)) });
       }}
     >
       <span className="grip" title={t("checklist_reorder")} aria-hidden="true">
@@ -214,7 +197,6 @@ export function CategoriesScreen() {
   const { snap, run, snack } = useApp();
   const counts = useMemo(() => categoryCounts(snap.items), [snap.items]);
   const categories = sortedCategories(snap.categories);
-  const [dragging, setDragging] = useState<string | null>(null);
   const [adding, setAdding] = useState("");
 
   const create = async () => {
@@ -228,10 +210,7 @@ export function CategoriesScreen() {
     }
   };
 
-  const dropAt = (index: number) => {
-    const moved = dragging;
-    setDragging(null);
-    if (!moved) return;
+  const moveTo = (moved: string, index: number) => {
     const ids = categories.map((c) => c.id).filter((id) => id !== moved);
     ids.splice(index, 0, moved);
     if (ids.join() !== categories.map((c) => c.id).join()) run("category_reorder", { ids });
@@ -242,17 +221,9 @@ export function CategoriesScreen() {
       <TopBar title={t("categories")} />
       <div className="content padded">
         {categories.length === 0 && <div className="hint first">{t("categories_empty")}</div>}
-        <div className="cat-list" onDragEnd={() => setDragging(null)}>
+        <div className="cat-list">
           {categories.map((c, index) => (
-            <CategoryRow
-              key={c.id}
-              category={c}
-              count={counts.get(c.id) ?? 0}
-              index={index}
-              dragging={dragging}
-              onDragStart={setDragging}
-              onDropAt={dropAt}
-            />
+            <CategoryRow key={c.id} category={c} count={counts.get(c.id) ?? 0} index={index} onMove={moveTo} />
           ))}
         </div>
         <input

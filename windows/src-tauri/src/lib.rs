@@ -78,6 +78,10 @@ pub fn run() {
             commands::open_url,
             commands::main_open,
             commands::main_intent,
+            commands::calendar_repeats,
+            commands::feed_state,
+            commands::feed_create,
+            commands::feed_delete,
             commands::put_item,
             commands::mark_done,
             commands::set_status,
@@ -283,6 +287,11 @@ fn spawn_scheduler(app: AppHandle) {
             let wake = {
                 let state = app.state::<AppState>();
                 let now = now_ms();
+                // Невыполненный раз повторяющейся задачи сменяется следующим —
+                // до его первого напоминания, чтобы оно успело прозвенеть.
+                if let Err(e) = state.core.repo.advance_repeats(now) {
+                    log::warn!("повторы не сдвинулись: {e}");
+                }
                 let items = state.core.repo.schedulable().unwrap_or_default();
                 let quiet = state.core.settings.get().quiet_hours();
                 let (due, next) = state.core.alarms.scan(&items, &quiet, now);

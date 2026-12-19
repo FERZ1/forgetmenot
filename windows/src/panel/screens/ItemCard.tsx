@@ -7,9 +7,9 @@ import { t } from "../../lib/i18n";
 import type { Item } from "../../lib/types";
 import { inTrash, isOpen } from "../../lib/types";
 import { useApp } from "../App";
-import { ConflictBlock, Confirm, Menu, PriorityLabel, TopBar, urgencyColor } from "../components";
+import { ConflictBlock, Confirm, markDone, Menu, PriorityLabel, TopBar, urgencyColor } from "../components";
 import { IconEdit, IconMore } from "../icons";
-import { AttachmentsBlock, ChecklistBlock, ContentPills, MarkdownView } from "../content";
+import { AttachmentsBlock, ChecklistBlock, ContentPills, MarkdownView, RepeatBlock } from "../content";
 import { DateTimeFields } from "../picker";
 
 function DeadlineBlock({ item, deadline }: { item: Item; deadline: number }) {
@@ -74,10 +74,7 @@ export function ItemCard({ id }: { id: string }) {
   const open = isOpen(item);
   const deadline = item.deadlineAt;
 
-  const done = async () => {
-    const before = await run<Item | null>("mark_done", { id: item.id });
-    if (before) snack(t("snack_done"), () => run("put_item", { item: before }));
-  };
+  const done = () => markDone(item.id, run, snack);
   const postpone = async (cmd: "postpone_hours" | "postpone_day", hours?: number) => {
     const next = await run<number | null>(cmd, { id: item.id, hours });
     if (next) snack(t("snack_postponed", F.deadline(next, Date.now())), () => run("put_item", { item }));
@@ -133,6 +130,7 @@ export function ItemCard({ id }: { id: string }) {
         </div>
 
         {deadline !== null && <DeadlineBlock item={item} deadline={deadline} />}
+        <RepeatBlock item={item} />
 
         {item.body.trim() && <MarkdownView text={item.body} />}
 

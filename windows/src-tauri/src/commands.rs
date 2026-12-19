@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use fmn_core::api::normalize_server;
 use fmn_core::files::{self, FileError};
 use fmn_core::model::{Category, ChecklistEntry, Content, Item, Priority, Status};
-use fmn_core::protocol::RemoteDevice;
+use fmn_core::protocol::{FeedState, RemoteDevice};
 use fmn_core::reminders;
 use fmn_core::repo::{AttachError, CategoryError};
 use fmn_core::settings::{Settings, SoundMode};
@@ -267,6 +267,40 @@ pub async fn main_open(app: AppHandle, item: Option<String>) -> R<()> {
     .map_err(err)
 }
 
+/// Следующие разы повторяющихся задач — для календаря (ближайший раз — сам срок записи).
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepeatTime {
+    item_id: String,
+    at: i64,
+}
+
+#[tauri::command]
+pub fn calendar_repeats(state: State<'_, AppState>, from: i64, to: i64) -> R<Vec<RepeatTime>> {
+    // Больше года вперёд календарь не показывает: защита от случайного огромного диапазона.
+    let to = to.min(from + 400 * fmn_core::time::DAY);
+    let times = state.core.repo.repeat_occurrences(from, to).map_err(err)?;
+    Ok(times.into_iter().map(|(item_id, at)| RepeatTime { item_id, at }).collect())
+}
+
+// ------------------------------------------------------------ лента календаря
+
+#[tauri::command]
+pub async fn feed_state(state: State<'_, AppState>) -> R<FeedState> {
+    state.core.sync.feed_state().await.map_err(|e| e.to_string())
+}
+
+/// Включить ленту или выдать новую ссылку взамен старой. Ссылка — только в этом ответе.
+#[tauri::command]
+pub async fn feed_create(state: State<'_, AppState>) -> R<String> {
+    state.core.sync.feed_create().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn feed_delete(state: State<'_, AppState>) -> R<()> {
+    state.core.sync.feed_delete().await.map_err(|e| e.to_string())
+}
+
 /// Главное окно загрузилось или его вывели вперёд: какую запись показать.
 #[tauri::command]
 pub fn main_intent() -> Option<String> {
@@ -284,8 +318,19 @@ pub fn put_item(state: State<'_, AppState>, item: Item) -> R<()> {
 
 /// Возвращает прежнюю версию — для «Отменить».
 #[tauri::command]
-pub fn mark_done(state: State<'_, AppState>, id: String) -> R<Option<Item>> {
-    Ok(state.core.repo.mark_done(&id, now_ms()).map_err(err)?.map(|(before, _)| before))
+pub fn mark_done(state: State<'_, AppState>, id: String) -> R<Option<Done>> {
+    Ok(state.core.repo.mark_done(&id, now_ms()).map_err(err)?.map(|(before, after)| Done {
+        // Повторяющаяся задача не закрылась, а переехала: экран скажет, куда.
+        next: if after.is_open() { after.deadline_at } else { None },
+        before,
+    }))
+}
+
+/// «Готово»: прежняя версия — для «Отменить», и новый срок, если задача повторяется.
+#[derive(serde::Serialize)]
+pub struct Done {
+    before: Item,
+    next: Option<i64>,
 }
 
 #[tauri::command]

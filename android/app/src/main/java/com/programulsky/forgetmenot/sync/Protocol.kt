@@ -5,9 +5,13 @@ import com.programulsky.forgetmenot.domain.Attachment
 import com.programulsky.forgetmenot.domain.Category
 import com.programulsky.forgetmenot.domain.ChecklistEntry
 import com.programulsky.forgetmenot.domain.ContentRules
+import com.programulsky.forgetmenot.domain.Freq
+import com.programulsky.forgetmenot.domain.HistoryEntry
 import com.programulsky.forgetmenot.domain.Item
 import com.programulsky.forgetmenot.domain.Priority
 import com.programulsky.forgetmenot.domain.Reminders
+import com.programulsky.forgetmenot.domain.Repeat
+import com.programulsky.forgetmenot.domain.RepeatRules
 import com.programulsky.forgetmenot.domain.Status
 import org.json.JSONArray
 import org.json.JSONObject
@@ -42,7 +46,12 @@ data class ServerItem(
     val tags: List<String> = emptyList(),
     val checklist: List<ChecklistEntry> = emptyList(),
     val attachments: List<Attachment> = emptyList(),
+    val repeat: Repeat? = null,
+    val history: List<HistoryEntry> = emptyList(),
 ) {
+    /** Содержимое записи по версии сервера. */
+    val content: ContentParts get() = ContentParts(categoryIds, tags, checklist, attachments, repeat, history)
+
     /** Задача на телефоне по версии сервера; повтор звонка — только местный, он сохраняется. */
     fun toItem(local: Item?): Item = Item(
         id = id,
@@ -61,8 +70,19 @@ data class ServerItem(
         tags = tags,
         checklist = checklist,
         attachments = attachments,
+        repeat = if (deadlineAt == null) null else repeat,
+        history = history,
     )
 }
+
+/** Лента календаря: включена ли, когда и откуда её забирали последний раз. */
+data class FeedState(
+    val enabled: Boolean,
+    val createdAt: Instant? = null,
+    val lastFetchedAt: Instant? = null,
+    val lastFetchedFrom: String? = null,
+    val fetchCount: Long = 0,
+)
 
 data class SyncResultEntry(
     val id: String,
@@ -170,7 +190,58 @@ object Protocol {
             .put("tags", JSONArray(clean.tags))
             .put("checklist", checklist)
             .put("attachments", attachments)
+            // Без срока повтора не бывает: ContentRules.clean его уже снял.
+            .put("repeat", nullable(clean.repeat?.let(::repeatJson)))
+            .put("history", historyJson(clean.history))
     }
+
+    fun repeatJson(rule: Repeat): JSONObject = JSONObject()
+        .put("freq", rule.freq.wire)
+        .put("every", rule.every)
+        .put("days", JSONArray(rule.days))
+        .put("anchor", iso(rule.anchor))
+
+    private fun historyJson(history: List<HistoryEntry>): JSONArray {
+        val array = JSONArray()
+        for (h in history) {
+            array.put(JSONObject().put("at", iso(h.at)).put("done", h.done).put("when", iso(h.whenMarked)))
+        }
+        return array
+    }
+
+    private fun repeatOf(o: JSONObject?): Repeat? {
+        if (o == null) return null
+        val freq = Freq.fromWire(o.optString("freq")) ?: return null
+        val anchor = o.str("anchor")?.let { runCatching { time(it) }.getOrNull() } ?: return null
+        val days = o.optJSONArray("days")
+        return RepeatRules.clean(
+            Repeat(
+                freq = freq,
+                every = o.optInt("every", 1),
+                days = if (days == null) emptyList() else List(days.length()) { days.optInt(it, 0) },
+                anchor = anchor,
+            ),
+        )
+    }
+
+    private fun historyOf(array: JSONArray?): List<HistoryEntry> {
+        if (array == null) return emptyList()
+        val entries = List(array.length()) { array.optJSONObject(it) }.filterNotNull().mapNotNull { h ->
+            val at = h.str("at")?.let { runCatching { time(it) }.getOrNull() } ?: return@mapNotNull null
+            val marked = h.str("when")?.let { runCatching { time(it) }.getOrNull() } ?: return@mapNotNull null
+            HistoryEntry(at = at, done = h.optBoolean("done", false), whenMarked = marked)
+        }
+        return RepeatRules.cleanHistory(entries)
+    }
+
+    /** Лента календаря из ответа сервера (GET /api/v1/calendar-feed). */
+    fun parseFeedState(o: JSONObject): FeedState = FeedState(
+        enabled = o.optBoolean("enabled", false),
+        createdAt = o.moment("created_at"),
+        lastFetchedAt = o.moment("last_fetched_at"),
+        lastFetchedFrom = o.str("last_fetched_from"),
+        fetchCount = o.optLong("fetch_count", 0L),
+    )
 
     fun categoryJson(category: Category): JSONObject = JSONObject()
         .put("id", category.id)
@@ -211,12 +282,14 @@ object Protocol {
         }
     }
 
-    /** Содержимое этапа 4 из записи — серверной или базы, сохранённой телефоном. Нет полей — пусто. */
+    /** Содержимое (этапы 4 и 5) из записи — серверной или базы, сохранённой телефоном. Нет полей — пусто. */
     fun contentOf(o: JSONObject): ContentParts = ContentParts(
         categoryIds = strings(o.optJSONArray("category_ids")),
         tags = strings(o.optJSONArray("tags")),
         checklist = checklistOf(o.optJSONArray("checklist")),
         attachments = attachmentsOf(o.optJSONArray("attachments")),
+        repeat = repeatOf(o.optJSONObject("repeat")),
+        history = historyOf(o.optJSONArray("history")),
     )
 
     fun parseCategory(o: JSONObject): Category? {
@@ -249,7 +322,14 @@ object Protocol {
             json = o.toString(),
         ).let { item ->
             val content = contentOf(o)
-            item.copy(categoryIds = content.categoryIds, tags = content.tags, checklist = content.checklist, attachments = content.attachments)
+            item.copy(
+                categoryIds = content.categoryIds,
+                tags = content.tags,
+                checklist = content.checklist,
+                attachments = content.attachments,
+                repeat = content.repeat,
+                history = content.history,
+            )
         }
     }
 

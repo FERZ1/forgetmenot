@@ -2,9 +2,9 @@
 // «17 дек · 12:00» — повтор Format.kt телефона.
 
 import { dayLabel, remaining } from "./domain";
-import { locale, t } from "./i18n";
+import { locale, plural, t } from "./i18n";
 import { dayAsDate, dayOf, hhmm } from "./time";
-import type { Priority, Status } from "./types";
+import type { HistoryEntry, Priority, Repeat, Status } from "./types";
 
 export const time = hhmm;
 
@@ -102,4 +102,44 @@ export function priority(p: Priority): string {
 
 export function status(s: Status): string {
   return t(`status_${s}` as const);
+}
+
+/** Короткие имена дней недели с понедельника: «пн», «вт»… */
+export function weekdayShort(): string[] {
+  // 5 января 1970 — понедельник.
+  const format = new Intl.DateTimeFormat(locale(), { weekday: "short", timeZone: "UTC" });
+  return Array.from({ length: 7 }, (_, i) => format.format(new Date(Date.UTC(1970, 0, 5 + i))).replace(/\.$/, ""));
+}
+
+const WEEKDAYS = [1, 2, 3, 4, 5];
+
+/** Повтор словами: «каждый день», «раз в 2 недели: пн, пт», «каждый месяц, 15-го числа». */
+export function repeatText(rule: Repeat): string {
+  const anchorDay = dayAsDate(dayOf(rule.anchor));
+  switch (rule.freq) {
+    case "day":
+      return rule.every === 1 ? t("repeat_day_every") : plural("repeat_days", rule.every);
+    case "week": {
+      if (rule.every === 1 && rule.days.join() === WEEKDAYS.join()) return t("repeat_weekdays_text");
+      const names = weekdayShort();
+      const days = rule.days.map((d) => names[d - 1]).join(", ");
+      const head = rule.every === 1 ? t("repeat_week_every") : plural("repeat_weeks", rule.every);
+      return t("repeat_on_days", head, days);
+    }
+    case "month": {
+      const head = rule.every === 1 ? t("repeat_month_every") : plural("repeat_months", rule.every);
+      return t("repeat_on_month_day", head, anchorDay.getUTCDate());
+    }
+    case "year": {
+      const head = rule.every === 1 ? t("repeat_year_every") : plural("repeat_years", rule.every);
+      return t("repeat_on_date", head, longDate(dayOf(rule.anchor)));
+    }
+  }
+}
+
+/** Строка истории: «пн, 21 декабря — сделано 21 дек, 08:40» или «— пропущено». */
+export function historyLine(entry: HistoryEntry): { day: string; what: string } {
+  const day = weekdayDate(dayOf(entry.at));
+  const what = entry.done ? t("history_done", `${shortDate(dayOf(entry.when))}, ${time(entry.when)}`) : t("history_missed");
+  return { day, what };
 }

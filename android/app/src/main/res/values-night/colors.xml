@@ -1,4 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="paper">#FF0C111A</color>
+    <!-- Виджет «Ближайшее» — цвета макета. -->
+    <color name="widget_surface">#FF131B26</color>
+    <color name="widget_line">#FF242F3D</color>
+    <color name="widget_ink">#FFE3E9F2</color>
+    <color name="widget_ink2">#FFA0AEC2</color>
+    <color name="widget_ink3">#FF74839A</color>
+    <color name="widget_accent">#FF77A5F2</color>
+    <color name="widget_on_accent">#FF0C111A</color>
+    <color name="widget_petal">#FF5C86C9</color>
+    <color name="widget_eye">#FFE3B848</color>
 </resources>

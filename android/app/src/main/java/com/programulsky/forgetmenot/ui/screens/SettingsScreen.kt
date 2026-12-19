@@ -4,12 +4,16 @@ import android.Manifest
 import android.app.Activity
 import android.app.LocaleManager
 import android.app.TimePickerDialog
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.LocaleList
+import android.os.PersistableBundle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
@@ -27,10 +31,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,10 +50,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,6 +63,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -67,10 +77,13 @@ import com.programulsky.forgetmenot.data.SettingsState
 import com.programulsky.forgetmenot.data.SoundMode
 import com.programulsky.forgetmenot.data.ThemeMode
 import com.programulsky.forgetmenot.domain.FireKind
+import com.programulsky.forgetmenot.domain.Lists
 import com.programulsky.forgetmenot.domain.Priority
+import com.programulsky.forgetmenot.sync.FeedState
 import com.programulsky.forgetmenot.sync.SyncStatus
 import com.programulsky.forgetmenot.ui.Check
 import com.programulsky.forgetmenot.ui.CheckState
+import com.programulsky.forgetmenot.ui.FeedProblem
 import com.programulsky.forgetmenot.ui.Format
 import com.programulsky.forgetmenot.ui.MainViewModel
 import com.programulsky.forgetmenot.ui.Navigator
@@ -80,6 +93,7 @@ import com.programulsky.forgetmenot.ui.components.serverHost
 import com.programulsky.forgetmenot.ui.components.syncStatusText
 import com.programulsky.forgetmenot.ui.rememberResumeTick
 import com.programulsky.forgetmenot.ui.theme.LocalPalette
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalTime
 
@@ -126,6 +140,12 @@ fun SettingsScreen(vm: MainViewModel, nav: Navigator) {
             // ——— Синхронизация
             SettingsSection(stringResource(R.string.settings_sync))
             SyncRow(account, syncStatus, now, onClick = { nav.account() })
+
+            // ——— Ссылка для календаря (.ics) — только с сервером: ленту отдаёт он.
+            if (account != null) {
+                SettingsSection(stringResource(R.string.feed_title))
+                FeedSection(vm)
+            }
 
             // ——— Звонок
             SettingsSection(stringResource(R.string.settings_ring))
@@ -234,6 +254,167 @@ fun SettingsScreen(vm: MainViewModel, nav: Navigator) {
             Spacer(Modifier.height(40.dp))
         }
     }
+}
+
+/** Подпись момента для ленты: «17 дек, 12:00». */
+private fun feedMoment(context: Context, at: Instant): String =
+    "${Format.shortDate(context, Lists.localDate(at))}, ${Format.time(at)}"
+
+private fun feedProblemText(context: Context, problem: FeedProblem): String = context.getString(
+    when (problem) {
+        FeedProblem.NEEDS_SERVER -> R.string.feed_needs_server
+        FeedProblem.OFFLINE -> R.string.feed_offline
+        FeedProblem.FAILED -> R.string.feed_failed
+    },
+)
+
+/**
+ * Ссылка .ics для внешних календарей (этап 5). Выключена, пока её не включат;
+ * сама ссылка видна один раз — сервер хранит только её отпечаток. В сохраняемое
+ * состояние экрана она не попадает: это секрет.
+ */
+@Composable
+private fun FeedSection(vm: MainViewModel) {
+    val context = LocalContext.current
+    val p = LocalPalette.current
+    val scope = rememberCoroutineScope()
+    var state by remember { mutableStateOf<FeedState?>(null) }
+    var problem by remember { mutableStateOf<FeedProblem?>(null) }
+    var link by remember { mutableStateOf<String?>(null) }
+    var copied by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf<String?>(null) }
+
+    suspend fun load() {
+        val result = vm.feedState()
+        if (result.value != null) state = result.value
+        problem = result.problem
+    }
+    LaunchedEffect(Unit) { load() }
+
+    fun create() {
+        scope.launch {
+            busy = true
+            val result = vm.feedCreate()
+            if (result.value != null) {
+                link = result.value
+                copied = false
+                load()
+            } else {
+                problem = result.problem
+            }
+            busy = false
+        }
+    }
+
+    fun disable() {
+        scope.launch {
+            busy = true
+            val result = vm.feedDelete()
+            if (result.problem == null) {
+                link = null
+                load()
+            } else {
+                problem = result.problem
+            }
+            busy = false
+        }
+    }
+
+    Text(stringResource(R.string.feed_intro), style = MaterialTheme.typography.bodyMedium, color = p.ink2)
+    problem?.let {
+        Spacer(Modifier.height(8.dp))
+        Text(feedProblemText(context, it), style = MaterialTheme.typography.bodyMedium, color = p.burning)
+    }
+    val fresh = link
+    if (fresh != null) {
+        Spacer(Modifier.height(10.dp))
+        SelectionContainer {
+            Text(
+                fresh,
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+                color = p.ink,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(p.surface)
+                    .padding(12.dp),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Button(onClick = {
+            copyFeedLink(context, fresh)
+            copied = true
+        }) { Text(stringResource(if (copied) R.string.feed_copied else R.string.feed_copy)) }
+        Spacer(Modifier.height(6.dp))
+        Text(stringResource(R.string.feed_link_once), style = MaterialTheme.typography.bodySmall, color = p.ink2)
+    }
+    val current = state
+    if (current != null && !current.enabled && fresh == null) {
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.feed_off), style = MaterialTheme.typography.bodyLarge, color = p.ink2, modifier = Modifier.weight(1f))
+            OutlinedButton(onClick = { create() }, enabled = !busy) { Text(stringResource(R.string.feed_enable)) }
+        }
+    }
+    if (current != null && current.enabled) {
+        Spacer(Modifier.height(10.dp))
+        current.createdAt?.let {
+            Text(stringResource(R.string.feed_on_since, feedMoment(context, it)), style = MaterialTheme.typography.bodyMedium, color = p.ink)
+        }
+        val fetched = current.lastFetchedAt
+        Text(
+            if (fetched != null) {
+                stringResource(R.string.feed_last_fetch, feedMoment(context, fetched), current.lastFetchedFrom ?: "—")
+            } else {
+                stringResource(R.string.feed_never_fetched)
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = p.ink2,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = { confirm = "new" }, enabled = !busy) { Text(stringResource(R.string.feed_new_link)) }
+            TextButton(onClick = { confirm = "off" }, enabled = !busy) {
+                Text(stringResource(R.string.feed_disable), color = p.burning)
+            }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    Text(stringResource(R.string.feed_google_note), style = MaterialTheme.typography.bodySmall, color = p.ink2)
+
+    val asking = confirm
+    if (asking != null) {
+        val renew = asking == "new"
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text(stringResource(if (renew) R.string.feed_new_link_title else R.string.feed_disable_title)) },
+            text = { Text(stringResource(if (renew) R.string.feed_new_link_text else R.string.feed_disable_text)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = null
+                    if (renew) create() else disable()
+                }) {
+                    Text(
+                        stringResource(if (renew) R.string.feed_new_link else R.string.feed_disable),
+                        color = if (renew) p.accent else p.burning,
+                    )
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+}
+
+/** Ссылка — в буфер обмена с пометкой «секрет»: Android 13+ не показывает её во всплывающем превью. */
+private fun copyFeedLink(context: Context, link: String) {
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+    val clip = ClipData.newPlainText(context.getString(R.string.feed_title), link)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+    }
+    clipboard.setPrimaryClip(clip)
 }
 
 @Composable

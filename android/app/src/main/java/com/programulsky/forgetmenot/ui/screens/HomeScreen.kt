@@ -14,14 +14,9 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -31,7 +26,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -52,10 +46,12 @@ import com.programulsky.forgetmenot.ui.MainViewModel
 import com.programulsky.forgetmenot.ui.Navigator
 import com.programulsky.forgetmenot.ui.Permissions
 import com.programulsky.forgetmenot.ui.components.ConflictsBanner
+import com.programulsky.forgetmenot.ui.components.MainNavBar
 import com.programulsky.forgetmenot.ui.components.RowActions
 import com.programulsky.forgetmenot.ui.components.SectionHeader
 import com.programulsky.forgetmenot.ui.components.Segmented
 import com.programulsky.forgetmenot.ui.components.SyncIndicator
+import com.programulsky.forgetmenot.ui.components.Tab
 import com.programulsky.forgetmenot.ui.components.TaskRow
 import com.programulsky.forgetmenot.ui.components.WarningBanner
 import com.programulsky.forgetmenot.ui.components.showUndo
@@ -78,19 +74,18 @@ fun HomeScreen(vm: MainViewModel, nav: Navigator) {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    var menu by remember { mutableStateOf(false) }
 
     val resumeTick = rememberResumeTick()
     val hasDeadlines = items?.any { it.isOpen && it.deadlineAt != null } == true
     val warn = remember(resumeTick, hasDeadlines) { hasDeadlines && Permissions.anyCriticalMissing(context) }
 
     val undo = stringResource(R.string.undo)
-    val doneMessage = stringResource(R.string.snack_done)
     val actions = RowActions(
         open = { nav.open(it.id) },
         done = { item ->
+            val message = Format.doneMessage(context, item, Instant.now())
             vm.markDone(item.id)
-            scope.launch { snackbar.showUndo(doneMessage, undo) { vm.put(item) } }
+            scope.launch { snackbar.showUndo(message, undo) { vm.put(item) } }
         },
         postpone = { item ->
             val next = vm.postponeByDay(item)
@@ -121,22 +116,11 @@ fun HomeScreen(vm: MainViewModel, nav: Navigator) {
                             else -> vm.syncNow()
                         }
                     })
-                    IconButton(onClick = { nav.search() }) {
-                        Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.search))
-                    }
-                    IconButton(onClick = { menu = true }) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.menu))
-                    }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text(stringResource(R.string.categories)) }, onClick = { menu = false; nav.categories() })
-                        DropdownMenuItem(text = { Text(stringResource(R.string.nav_notes)) }, onClick = { menu = false; nav.notes() })
-                        DropdownMenuItem(text = { Text(stringResource(R.string.nav_archive)) }, onClick = { menu = false; nav.archive() })
-                        DropdownMenuItem(text = { Text(stringResource(R.string.nav_trash)) }, onClick = { menu = false; nav.trash() })
-                        DropdownMenuItem(text = { Text(stringResource(R.string.nav_settings)) }, onClick = { menu = false; nav.settings() })
-                    }
                 },
             )
         },
+        // Поиск, категории, заметки, корзина и настройки — в нижнем меню.
+        bottomBar = { MainNavBar(Tab.TODAY, nav) },
         floatingActionButton = {
             FloatingActionButton(onClick = { nav.create() }) {
                 Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.create))

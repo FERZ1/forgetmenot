@@ -73,8 +73,6 @@ DESKTOP = {
  "save_failed": ("Could not save: %1$s", "Не сохранилось: %1$s"),
  "keyboard_hint": ("Esc — back · Ctrl+Enter — save", "Esc — назад · Ctrl+Enter — сохранить"),
  "about_version_pc": ("Version %1$s", "Версия %1$s"),
- "month_previous": ("Previous month", "Предыдущий месяц"),
- "month_next": ("Next month", "Следующий месяц"),
  "pick_time": ("Time", "Время"),
  "time_hint": ("24-hour format, Moscow time. ↑ ↓ change it by 15 minutes.", "24 часа, по Москве. Стрелки ↑ ↓ меняют на 15 минут."),
  "main_window": ("Main window", "Главное окно"),

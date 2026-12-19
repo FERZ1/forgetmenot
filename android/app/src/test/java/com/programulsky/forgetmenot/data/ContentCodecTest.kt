@@ -2,6 +2,9 @@ package com.programulsky.forgetmenot.data
 
 import com.programulsky.forgetmenot.domain.Attachment
 import com.programulsky.forgetmenot.domain.ChecklistEntry
+import com.programulsky.forgetmenot.domain.Freq
+import com.programulsky.forgetmenot.domain.HistoryEntry
+import com.programulsky.forgetmenot.domain.Repeat
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.time.Instant
@@ -16,8 +19,11 @@ class ContentCodecTest {
             tags = listOf("ПК", "клиент"),
             checklist = listOf(ChecklistEntry("e", "текст «в кавычках» и \"так\"", done = true, position = 0)),
             attachments = listOf(Attachment("a", "файл.pdf", "application/pdf", 5, "b".repeat(64), now, uploaded = true)),
+            repeat = Repeat(Freq.WEEK, 2, listOf(1, 5), now),
+            history = listOf(HistoryEntry(now.minusSeconds(604_800), done = true, whenMarked = now.minusSeconds(600_000))),
         )
         assertEquals(parts, ContentCodec.decode(ContentCodec.encode(parts)))
+        assertEquals(ContentParts(tags = listOf("x")), ContentCodec.decode(ContentCodec.encode(ContentParts(tags = listOf("x")))))
         assertEquals(ContentParts.EMPTY, ContentCodec.decode(null))
         assertEquals(ContentParts.EMPTY, ContentCodec.decode(""))
         assertEquals(ContentParts.EMPTY, ContentCodec.decode("не json"))
@@ -41,5 +47,29 @@ class ContentCodecTest {
         assertEquals(merged, mergeContent(server, merged))
         // Своего ничего — остаётся серверное.
         assertEquals(server.checklist, mergeContent(server, ContentParts.EMPTY).checklist)
+    }
+
+    @Test
+    fun repeatAndHistoryAreMergedOnUpgrade() {
+        val monday = Instant.parse("2026-12-21T06:00:00Z")
+        val week = 7 * 86_400L
+        val server = ContentParts(
+            repeat = Repeat(Freq.WEEK, 1, listOf(1), monday),
+            history = listOf(HistoryEntry(monday.minusSeconds(week), done = false, whenMarked = monday)),
+        )
+        // Свой повтор — свой, своё «сделано» сильнее серверного «пропущено».
+        val local = ContentParts(
+            repeat = Repeat(Freq.DAY, 1, emptyList(), monday),
+            history = listOf(
+                HistoryEntry(monday.minusSeconds(week), done = true, whenMarked = monday.minusSeconds(week)),
+                HistoryEntry(monday.minusSeconds(2 * week), done = true, whenMarked = monday.minusSeconds(2 * week)),
+            ),
+        )
+        val merged = mergeContent(server, local)
+        assertEquals(local.repeat, merged.repeat)
+        assertEquals(listOf(monday.minusSeconds(2 * week), monday.minusSeconds(week)), merged.history.map { it.at })
+        assertEquals(listOf(true, true), merged.history.map { it.done })
+        // Своего повтора нет — остаётся серверный.
+        assertEquals(server.repeat, mergeContent(server, ContentParts.EMPTY).repeat)
     }
 }

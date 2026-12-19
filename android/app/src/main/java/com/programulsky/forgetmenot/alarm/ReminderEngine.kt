@@ -7,6 +7,7 @@ import com.programulsky.forgetmenot.domain.Fire
 import com.programulsky.forgetmenot.domain.FireKind
 import com.programulsky.forgetmenot.domain.Priority
 import com.programulsky.forgetmenot.domain.Reminders
+import com.programulsky.forgetmenot.widget.UpcomingWidget
 import java.time.Duration
 import java.time.Instant
 
@@ -83,7 +84,24 @@ object ReminderEngine {
         }
         applyPending(context)
         c.repository.purgeTrash(now)
+        // Пока телефон был выключен, раз повторяющейся задачи мог пройти — сменить его следующим.
+        c.repository.advanceRepeats(now)
         c.scheduler.rescheduleAll(c.repository.schedulable(), now, grace)
+        c.scheduler.armAdvance(c.repository.nextAdvance())
+        // Время могло сдвинуться (перезагрузка, смена часов) — подписи сроков в виджете тоже.
+        UpcomingWidget.refresh(context)
+    }
+
+    /**
+     * Будильник обслуживания повторов: невыполненные разы сменяются следующими,
+     * и будильник ставится на следующую такую смену. До разблокировки база
+     * закрыта — это сделает перестановка будильников после неё.
+     */
+    suspend fun advanceRepeats(context: Context) {
+        if (!UserManagerCompat.isUserUnlocked(context)) return
+        val c = context.container()
+        c.repository.advanceRepeats(Instant.now())
+        c.scheduler.armAdvance(c.repository.nextAdvance())
     }
 
     /** Нажатое на звонке до разблокировки применяется к задачам, когда база открылась. */

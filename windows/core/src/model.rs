@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::repeat::{self, HistoryEntry, Repeat};
+
 pub const MAX_TITLE: usize = 500;
 pub const MAX_BODY: usize = 100_000;
 // Те же пороги, что на сервере (server/fmn/schemas.py).
@@ -147,7 +149,8 @@ pub struct Attachment {
     pub uploaded: bool,
 }
 
-/// Содержимое записи этапа 4: категории, теги, чек-лист и вложения.
+/// Содержимое записи: категории, теги, чек-лист и вложения (этап 4), повтор и
+/// история его разов (этап 5).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Content {
@@ -159,6 +162,10 @@ pub struct Content {
     pub checklist: Vec<ChecklistEntry>,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
+    #[serde(default)]
+    pub repeat: Option<Repeat>,
+    #[serde(default)]
+    pub history: Vec<HistoryEntry>,
 }
 
 /// Строка без управляющих символов и лишних пробелов.
@@ -208,7 +215,14 @@ impl Content {
             self.attachments.iter().filter(|a| seen_files.insert(a.id.clone())).cloned().collect();
         attachments.truncate(MAX_ATTACHMENTS);
 
-        Content { category_ids, tags, checklist, attachments }
+        Content {
+            category_ids,
+            tags,
+            checklist,
+            attachments,
+            repeat: self.repeat.as_ref().map(Repeat::cleaned),
+            history: repeat::clean_history(&self.history),
+        }
     }
 
     /// «чек-лист 1/3» в строке списка.

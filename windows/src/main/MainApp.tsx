@@ -17,11 +17,13 @@ import { IconEdit, IconGear, IconPlus, IconSearch } from "../panel/icons";
 import { CategoryBody, sortedCategories } from "../panel/screens/Categories";
 import { DaysList, QuickAdd, TodayList } from "../panel/screens/Home";
 import { ArchiveBody, EmptyTrashButton, NotesBody, TrashBody } from "../panel/screens/Lists";
+import { CalendarBody } from "../panel/screens/Calendar";
 import { SearchResults } from "../panel/screens/Search";
 
 type View =
   | { kind: "today" }
   | { kind: "week" }
+  | { kind: "calendar" }
   | { kind: "all" }
   | { kind: "notes" }
   | { kind: "archive" }
@@ -102,6 +104,7 @@ function Sidebar({
         <nav className="nav-group">
           {nav({ kind: "today" }, t("tab_today"), counts.today)}
           {nav({ kind: "week" }, t("tab_week"), counts.week)}
+          {nav({ kind: "calendar" }, t("calendar"))}
           {nav({ kind: "all" }, t("nav_all"), counts.all)}
           {nav({ kind: "notes" }, t("nav_notes"), counts.notes)}
         </nav>
@@ -152,6 +155,12 @@ function ViewBody({ view }: { view: View }) {
       return <TodayList items={snap.items} />;
     case "week":
       return <DaysList items={snap.items} days={D.WEEK_DAYS} showNotes={false} />;
+    case "calendar":
+      return (
+        <div className="main-calendar">
+          <CalendarBody />
+        </div>
+      );
     case "all":
       return <DaysList items={snap.items} showNotes />;
     case "notes":
@@ -171,6 +180,8 @@ function viewTitle(view: View, ctx: Ctx): string {
       return t("tab_today");
     case "week":
       return t("tab_week");
+    case "calendar":
+      return t("calendar");
     case "all":
       return t("nav_all");
     case "notes":
@@ -250,6 +261,7 @@ export function MainApp() {
         case "notes":
         case "archive":
         case "trash":
+        case "calendar":
           setQuery("");
           setView({ kind: r.name });
           break;
@@ -327,7 +339,7 @@ export function MainApp() {
 
   const searching = query.trim() !== "";
   const top = pane[pane.length - 1];
-  const quickAdd = !searching && view.kind !== "archive" && view.kind !== "trash";
+  const quickAdd = !searching && view.kind !== "archive" && view.kind !== "trash" && view.kind !== "calendar";
 
   return (
     <AppContext.Provider value={ctx}>

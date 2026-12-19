@@ -9,7 +9,7 @@ import type { Item } from "../../lib/types";
 import { useApp } from "../App";
 import { call } from "../../lib/backend";
 import { ConflictsBanner, ItemRow, Menu, Section, SectionHeader, Segmented, StorageBanner, SyncIndicator } from "../components";
-import { IconMore, IconPin, IconSearch } from "../icons";
+import { IconCalendar, IconMore, IconPin, IconSearch } from "../icons";
 
 type When = "evening" | "morning" | "none";
 
@@ -173,6 +173,9 @@ export function Home() {
           <div className="sub">{F.weekdayDate(dayOf(now))}</div>
         </div>
         <SyncIndicator status={snap.sync} unsent={snap.unsent} onClick={onSync} />
+        <button className="icon-btn" title={t("calendar")} aria-label={t("calendar")} onClick={() => push({ name: "calendar" })}>
+          <IconCalendar />
+        </button>
         <button className="icon-btn" title={t("search")} aria-label={t("search")} onClick={() => push({ name: "search" })}>
           <IconSearch />
         </button>
@@ -196,6 +199,7 @@ export function Home() {
             <>
               <button onClick={() => (close(), call("main_open", { item: null }))}>{t("main_window")}</button>
               <hr />
+              <button onClick={() => (close(), push({ name: "calendar" }))}>{t("calendar")}</button>
               <button onClick={() => (close(), push({ name: "categories" }))}>{t("categories")}</button>
               <button onClick={() => (close(), push({ name: "notes" }))}>{t("nav_notes")}</button>
               <button onClick={() => (close(), push({ name: "archive" }))}>{t("nav_archive")}</button>

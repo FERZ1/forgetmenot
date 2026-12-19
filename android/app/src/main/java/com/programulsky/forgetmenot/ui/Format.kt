@@ -5,13 +5,20 @@ import com.programulsky.forgetmenot.R
 import com.programulsky.forgetmenot.alarm.Notifications
 import com.programulsky.forgetmenot.domain.AppTime
 import com.programulsky.forgetmenot.domain.DayLabel
+import com.programulsky.forgetmenot.domain.Freq
+import com.programulsky.forgetmenot.domain.HistoryEntry
+import com.programulsky.forgetmenot.domain.Item
 import com.programulsky.forgetmenot.domain.Lists
 import com.programulsky.forgetmenot.domain.Priority
 import com.programulsky.forgetmenot.domain.Remaining
+import com.programulsky.forgetmenot.domain.Repeat
+import com.programulsky.forgetmenot.domain.RepeatRules
 import com.programulsky.forgetmenot.domain.Status
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
@@ -46,6 +53,23 @@ object Format {
     /** «17 декабря». */
     fun longDate(context: Context, date: LocalDate): String =
         DateTimeFormatter.ofPattern("d MMMM", locale(context)).format(date)
+
+    /** «Декабрь 2026» — заголовок месяца в календаре. */
+    fun monthTitle(context: Context, month: YearMonth): String {
+        val locale = locale(context)
+        val name = month.month.getDisplayName(TextStyle.FULL_STANDALONE, locale)
+        return name.replaceFirstChar { it.titlecase(locale) } + " " + month.year
+    }
+
+    /** «14–20 декабря», а через границу месяцев — «28 декабря – 3 января». */
+    fun weekTitle(context: Context, monday: LocalDate): String {
+        val sunday = monday.plusDays(6)
+        return if (monday.month == sunday.month) {
+            "${monday.dayOfMonth}–${longDate(context, sunday)}"
+        } else {
+            "${longDate(context, monday)} – ${longDate(context, sunday)}"
+        }
+    }
 
     /** «понедельник, 14 декабря». */
     fun weekdayDate(context: Context, date: LocalDate): String {
@@ -129,4 +153,69 @@ object Format {
             Status.CANCELLED -> R.string.status_cancelled
         },
     )
+
+    /** Короткие имена дней недели с понедельника: «пн», «вт»… */
+    fun weekdayShort(context: Context): List<String> =
+        (1..7).map { DayOfWeek.of(it).getDisplayName(TextStyle.SHORT, locale(context)).trimEnd('.') }
+
+    /** Повтор словами: «каждый день», «раз в 2 недели: пн, пт», «каждый месяц, 15-го числа». */
+    fun repeatText(context: Context, rule: Repeat): String {
+        val r = context.resources
+        val anchor = Lists.localDate(rule.anchor)
+        return when (rule.freq) {
+            Freq.DAY -> if (rule.every == 1) {
+                context.getString(R.string.repeat_day_every)
+            } else {
+                r.getQuantityString(R.plurals.repeat_days, rule.every, rule.every)
+            }
+            Freq.WEEK -> if (rule.every == 1 && rule.days == listOf(1, 2, 3, 4, 5)) {
+                context.getString(R.string.repeat_weekdays_text)
+            } else {
+                val names = weekdayShort(context)
+                val head = if (rule.every == 1) {
+                    context.getString(R.string.repeat_week_every)
+                } else {
+                    r.getQuantityString(R.plurals.repeat_weeks, rule.every, rule.every)
+                }
+                context.getString(R.string.repeat_on_days, head, rule.days.joinToString(", ") { names[it - 1] })
+            }
+            Freq.MONTH -> {
+                val head = if (rule.every == 1) {
+                    context.getString(R.string.repeat_month_every)
+                } else {
+                    r.getQuantityString(R.plurals.repeat_months, rule.every, rule.every)
+                }
+                context.getString(R.string.repeat_on_month_day, head, anchor.dayOfMonth)
+            }
+            Freq.YEAR -> {
+                val head = if (rule.every == 1) {
+                    context.getString(R.string.repeat_year_every)
+                } else {
+                    r.getQuantityString(R.plurals.repeat_years, rule.every, rule.every)
+                }
+                context.getString(R.string.repeat_on_date, head, longDate(context, anchor))
+            }
+        }
+    }
+
+    /** Подпись «Готово» с «Отменить»: у повторяющейся задачи — куда переехал срок. */
+    fun doneMessage(context: Context, item: Item, now: Instant): String {
+        val rule = item.repeat
+        val due = item.deadlineAt
+        if (rule == null || due == null || !item.isOpen) return context.getString(R.string.snack_done)
+        val next = RepeatRules.afterDone(rule, due, now)
+        return context.getString(R.string.snack_done_repeat, deadline(context, next, now))
+    }
+
+    /** Строка истории: день раза и что с ним стало — «сделано 21 дек, 08:40» или «пропущено». */
+    fun historyLine(context: Context, entry: HistoryEntry): Pair<String, String> {
+        val day = weekdayDate(context, Lists.localDate(entry.at))
+        val what = if (entry.done) {
+            val marked = "${shortDate(context, Lists.localDate(entry.whenMarked))}, ${time(entry.whenMarked)}"
+            context.getString(R.string.history_done, marked)
+        } else {
+            context.getString(R.string.history_missed)
+        }
+        return day to what
+    }
 }

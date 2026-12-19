@@ -73,7 +73,8 @@ data class Category(
  * [snoozeAt] живёт только на устройстве: это момент повторного звонка после
  * «отложить 10/30/60 минут», сам срок при этом не меняется.
  *
- * Категории, теги, чек-лист и вложения — содержимое этапа 4 (domain/Content.kt).
+ * Категории, теги, чек-лист и вложения — содержимое этапа 4 (domain/Content.kt),
+ * повтор и история его разов — этапа 5 (domain/Repeat.kt).
  */
 data class Item(
     val id: String,
@@ -92,6 +93,8 @@ data class Item(
     val tags: List<String> = emptyList(),
     val checklist: List<ChecklistEntry> = emptyList(),
     val attachments: List<Attachment> = emptyList(),
+    val repeat: Repeat? = null,
+    val history: List<HistoryEntry> = emptyList(),
 ) {
     val isNote: Boolean get() = deadlineAt == null
     val inTrash: Boolean get() = deletedAt != null

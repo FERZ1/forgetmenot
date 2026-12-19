@@ -10,11 +10,13 @@ on:
     paths:
       - "windows/**"
       - "tools/strings/**"
+      - "tools/recurrence/**"
       - ".github/workflows/windows.yml"
   pull_request:
     paths:
       - "windows/**"
       - "tools/strings/**"
+      - "tools/recurrence/**"
       - ".github/workflows/windows.yml"
   workflow_dispatch:
 

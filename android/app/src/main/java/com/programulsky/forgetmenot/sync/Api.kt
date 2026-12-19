@@ -63,6 +63,25 @@ class Api {
         call("DELETE", "${account.server}/api/v1/devices/${enc(deviceId)}", account.token, body = null)
     }
 
+    /** Лента календаря (этап 5): включена ли и когда её забирали. */
+    suspend fun feedState(account: AccountState): FeedState =
+        Protocol.parseFeedState(call("GET", "${account.server}/api/v1/calendar-feed", account.token, body = null) as JSONObject)
+
+    /**
+     * Включить ленту или заменить ссылку. Ссылка видна только в этом ответе:
+     * сервер хранит хеш токена и показать её второй раз не сможет.
+     */
+    suspend fun feedCreate(account: AccountState): String {
+        val reply = call("POST", "${account.server}/api/v1/calendar-feed", account.token, body = null) as? JSONObject
+        val path = reply?.optString("path").orEmpty()
+        if (!path.startsWith("/ics/")) throw ServerException(200, "ответ без ссылки")
+        return account.server + path
+    }
+
+    suspend fun feedDelete(account: AccountState) {
+        call("DELETE", "${account.server}/api/v1/calendar-feed", account.token, body = null)
+    }
+
     /**
      * Загрузить файл вложения. Описание вложения должно быть уже на сервере
      * (запись синхронизирована), иначе — 404. Файл идёт потоком, не целиком в памяти.

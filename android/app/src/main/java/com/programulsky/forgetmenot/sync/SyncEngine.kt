@@ -14,8 +14,8 @@ import com.programulsky.forgetmenot.AppContainer
 import com.programulsky.forgetmenot.alarm.ReminderEngine
 import com.programulsky.forgetmenot.container
 import com.programulsky.forgetmenot.data.AccountState
+import com.programulsky.forgetmenot.data.CONTENT_VERSION
 import com.programulsky.forgetmenot.data.CategoryEntity
-import com.programulsky.forgetmenot.data.ContentParts
 import com.programulsky.forgetmenot.data.FileEntity
 import com.programulsky.forgetmenot.data.ItemEntity
 import com.programulsky.forgetmenot.data.ItemsListener
@@ -449,7 +449,7 @@ class SyncEngine(private val app: Context, private val c: AppContainer) : ItemsL
 
     // ------------------------------------------------- переход на этап 4
 
-    private fun contentOf(server: ServerItem) = ContentParts(server.categoryIds, server.tags, server.checklist, server.attachments)
+    private fun contentOf(server: ServerItem) = server.content
 
     /**
      * Прежняя версия приложения не хранила категории, теги, чек-листы и вложения,
@@ -459,6 +459,14 @@ class SyncEngine(private val app: Context, private val c: AppContainer) : ItemsL
      * с сервера, чтобы содержимое появилось и у тех, чья база его не несёт.
      */
     private suspend fun prepareContent() {
+        if (c.account.contentVersion < CONTENT_VERSION) {
+            // Новые поля записи (этап 5: повтор и история): прежняя версия их не
+            // хранила — тот же переход, что и на этап 4, ещё раз.
+            c.account.contentFromBases = false
+            c.account.contentRefresh = false
+            c.account.contentReady = false
+            c.account.contentVersion = CONTENT_VERSION
+        }
         if (!c.account.contentFromBases) {
             for (base in c.syncDao.bases()) {
                 val json = runCatching { JSONObject(base.json) }.getOrNull() ?: continue

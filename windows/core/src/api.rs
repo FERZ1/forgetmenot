@@ -7,7 +7,7 @@ use reqwest::{Method, StatusCode, Url};
 use serde_json::{json, Value};
 
 use crate::account::Session;
-use crate::protocol::{self, AckState, RemoteDevice, SyncReply};
+use crate::protocol::{self, AckState, FeedState, RemoteDevice, SyncReply};
 use crate::time;
 
 /// Срок на загрузку и скачивание файла вложения.
@@ -103,6 +103,30 @@ impl Api {
             .pop_if_empty()
             .push(device_id);
         self.call_url(Method::DELETE, url, Some(&s.token), None).await?;
+        Ok(())
+    }
+
+    /// Лента календаря (этап 5): включена ли и когда её забирали.
+    pub async fn feed_state(&self, s: &Session) -> Result<FeedState, ApiError> {
+        let reply = self.call(Method::GET, &format!("{}/api/v1/calendar-feed", s.state.server), Some(&s.token), None).await?;
+        Ok(protocol::parse_feed_state(&reply.unwrap_or(Value::Null)))
+    }
+
+    /// Включить ленту или заменить ссылку. Ссылка видна только в этом ответе:
+    /// сервер хранит хеш токена и показать её второй раз не сможет.
+    pub async fn feed_create(&self, s: &Session) -> Result<String, ApiError> {
+        let reply = self.call(Method::POST, &format!("{}/api/v1/calendar-feed", s.state.server), Some(&s.token), None).await?;
+        let path = reply
+            .as_ref()
+            .and_then(|r| r.get("path"))
+            .and_then(Value::as_str)
+            .filter(|p| p.starts_with("/ics/"))
+            .ok_or_else(|| ApiError::Protocol("ответ без ссылки".into()))?;
+        Ok(format!("{}{}", s.state.server, path))
+    }
+
+    pub async fn feed_delete(&self, s: &Session) -> Result<(), ApiError> {
+        self.call(Method::DELETE, &format!("{}/api/v1/calendar-feed", s.state.server), Some(&s.token), None).await?;
         Ok(())
     }
 

@@ -70,6 +70,7 @@ object Intents {
     const val ACTION_SNOOZE = "com.programulsky.forgetmenot.action.SNOOZE"
     const val ACTION_DISMISS = "com.programulsky.forgetmenot.action.DISMISS"
     const val ACTION_RING = "com.programulsky.forgetmenot.action.RING"
+    const val ACTION_ADVANCE = "com.programulsky.forgetmenot.action.ADVANCE"
 
     const val EXTRA_AT = "fmn.fire.at"
     const val EXTRA_MINUTES = "fmn.snooze.minutes"

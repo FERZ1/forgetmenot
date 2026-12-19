@@ -4,16 +4,22 @@ import android.content.Context
 import android.net.Uri
 import com.programulsky.forgetmenot.alarm.AlarmScheduler
 import com.programulsky.forgetmenot.alarm.ReminderActions
+import com.programulsky.forgetmenot.domain.AppTime
 import com.programulsky.forgetmenot.domain.Attachment
 import com.programulsky.forgetmenot.domain.Category
 import com.programulsky.forgetmenot.domain.ContentRules
+import com.programulsky.forgetmenot.domain.Freq
+import com.programulsky.forgetmenot.domain.HistoryEntry
 import com.programulsky.forgetmenot.domain.Item
 import com.programulsky.forgetmenot.domain.Priority
 import com.programulsky.forgetmenot.domain.Reminders
+import com.programulsky.forgetmenot.domain.Repeat
+import com.programulsky.forgetmenot.domain.RepeatRules
 import com.programulsky.forgetmenot.domain.Status
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -65,6 +71,17 @@ class ItemsRepository(
 
     fun observeUnsent(): Flow<Int> = dao.observeDirtyCount()
 
+    /** Ближайшие сроки — для виджета «Ближайшее»: открытые задачи по времени срока, просроченные первыми. */
+    suspend fun upcoming(limit: Int): List<Item> =
+        withContext(Dispatchers.IO) { upcomingOf(dao.schedulable().map { it.toDomain() }, limit) }
+
+    /** Список виджета поменялся — новый список; одинаковые подряд не повторяются. */
+    fun upcomingChanges(limit: Int): Flow<List<Item>> =
+        dao.observeAll().map { rows -> upcomingOf(rows.map { it.toDomain() }, limit) }.distinctUntilChanged()
+
+    private fun upcomingOf(items: List<Item>, limit: Int): List<Item> =
+        items.filter { it.isOpen && it.deadlineAt != null }.sortedBy { it.deadlineAt }.take(limit)
+
     fun observeCategories(): Flow<List<Category>> = contentDao.observeCategories().map { rows -> rows.map { it.toDomain() } }
 
     fun observeFiles(): Flow<List<FileEntity>> = contentDao.observeFiles()
@@ -85,21 +102,25 @@ class ItemsRepository(
         reminders: List<Int>,
         categoryIds: List<String> = emptyList(),
         tags: List<String> = emptyList(),
+        repeat: Repeat? = null,
         now: Instant = Instant.now(),
     ): Item {
         val item = ContentRules.clean(
-            Item(
-                id = UUID.randomUUID().toString(),
-                title = title.trim().take(Item.MAX_TITLE),
-                body = body.take(Item.MAX_BODY),
-                deadlineAt = deadlineAt,
-                priority = priority,
-                // Без срока напоминаний не бывает — так же проверяет и сервер.
-                reminders = if (deadlineAt == null) emptyList() else Reminders.clean(reminders),
-                createdAt = now,
-                updatedAt = now,
-                categoryIds = categoryIds,
-                tags = tags,
+            fitRepeat(
+                Item(
+                    id = UUID.randomUUID().toString(),
+                    title = title.trim().take(Item.MAX_TITLE),
+                    body = body.take(Item.MAX_BODY),
+                    deadlineAt = deadlineAt,
+                    priority = priority,
+                    // Без срока напоминаний не бывает — так же проверяет и сервер.
+                    reminders = if (deadlineAt == null) emptyList() else Reminders.clean(reminders),
+                    createdAt = now,
+                    updatedAt = now,
+                    categoryIds = categoryIds,
+                    tags = tags,
+                    repeat = repeat,
+                ),
             ),
         )
         withContext(Dispatchers.IO) {
@@ -118,9 +139,11 @@ class ItemsRepository(
         withContext(Dispatchers.IO) {
             val stored = contentDao.get(item.id)?.let { ContentCodec.decode(it.json) }
             val clean = ContentRules.clean(
-                item.copy(
-                    reminders = if (item.deadlineAt == null) emptyList() else Reminders.clean(item.reminders),
-                    attachments = stored?.attachments.orEmpty(),
+                fitRepeat(
+                    item.copy(
+                        reminders = if (item.deadlineAt == null) emptyList() else Reminders.clean(item.reminders),
+                        attachments = stored?.attachments.orEmpty(),
+                    ),
                 ),
             )
             saveContent(clean)
@@ -130,17 +153,69 @@ class ItemsRepository(
         listener?.onLocalChange()
     }
 
-    suspend fun markDone(id: String, now: Instant = Instant.now()) =
-        modify(id) { it.copy(status = Status.DONE, completedAt = now, snoozeAt = null, updatedAt = now) }
-
-    suspend fun setStatus(id: String, status: Status, now: Instant = Instant.now()) = modify(id) {
-        it.copy(
-            status = status,
-            completedAt = if (status == Status.DONE) now else null,
-            snoozeAt = if (status.isOpen) it.snoozeAt else null,
-            updatedAt = now,
-        )
+    /**
+     * «Готово». Повторяющаяся задача не закрывается: срок переезжает на
+     * следующий раз, в историю ложится «сделано», чек-лист начинается заново.
+     */
+    suspend fun markDone(id: String, now: Instant = Instant.now()): Pair<Item, Item>? = modify(id) { item ->
+        val rule = item.repeat
+        val deadline = item.deadlineAt
+        if (rule != null && deadline != null && item.isOpen) {
+            advanced(item, RepeatRules.afterDone(rule, deadline, now), done = true, now = now)
+        } else {
+            item.copy(status = Status.DONE, completedAt = now, snoozeAt = null, updatedAt = now)
+        }
     }
+
+    suspend fun setStatus(id: String, status: Status, now: Instant = Instant.now()): Pair<Item, Item>? {
+        if (status == Status.DONE) return markDone(id, now)
+        return modify(id) {
+            it.copy(
+                status = status,
+                completedAt = null,
+                snoozeAt = if (status.isOpen) it.snoozeAt else null,
+                updatedAt = now,
+            )
+        }
+    }
+
+    /**
+     * Невыполненные разы повторяющихся задач, которым пора смениться следующими:
+     * срок переезжает, в историю ложится «пропущено». Зовут будильник
+     * обслуживания повторов, запуск приложения и фоновый обмен.
+     */
+    suspend fun advanceRepeats(now: Instant = Instant.now()): List<String> {
+        val moved = withContext(Dispatchers.IO) {
+            val ids = ArrayList<String>()
+            for (row in dao.schedulable()) {
+                val item = load(row.id) ?: continue
+                val rule = item.repeat ?: continue
+                val deadline = item.deadlineAt ?: continue
+                if (!item.isOpen) continue
+                val next = RepeatRules.catchUp(rule, deadline, item.reminders, now) ?: continue
+                val after = ContentRules.clean(advanced(item, next, done = false, now = now))
+                saveContent(after)
+                saveRow(after, markDirty = true)
+                // Уведомление о пропущенном разе убирается: его «Готово» закрыло бы уже следующий.
+                ReminderActions.silence(context, item.id)
+                ids.add(item.id)
+            }
+            ids
+        }
+        if (moved.isNotEmpty()) listener?.onLocalChange()
+        return moved
+    }
+
+    /** Ближайший момент, когда какой-нибудь невыполненный раз сменится следующим. */
+    suspend fun nextAdvance(): Instant? = withContext(Dispatchers.IO) { nextAdvanceLocked() }
+
+    private suspend fun nextAdvanceLocked(): Instant? = dao.schedulable().mapNotNull { row ->
+        val item = load(row.id) ?: return@mapNotNull null
+        val rule = item.repeat ?: return@mapNotNull null
+        val deadline = item.deadlineAt ?: return@mapNotNull null
+        if (!item.isOpen) return@mapNotNull null
+        RepeatRules.advanceAt(rule, deadline, item.reminders)
+    }.minOrNull()
 
     suspend fun reschedule(id: String, deadlineAt: Instant, now: Instant = Instant.now()) =
         modify(id) { it.copy(deadlineAt = deadlineAt, snoozeAt = null, updatedAt = now) }
@@ -390,6 +465,7 @@ class ItemsRepository(
         // Задачу закрыли или удалили на другом устройстве — здесь она тоже замолкает.
         if (!item.isOpen) ReminderActions.silence(context, item.id)
         scheduler.reschedule(item)
+        if (item.repeat != null) scheduler.armAdvance(nextAdvanceLocked())
     }
 
     /** Запись удалили навсегда на другом устройстве. */
@@ -483,6 +559,41 @@ class ItemsRepository(
         val dirty = markDirty || existing?.dirty ?: true
         dao.upsert(item.toEntity(rev = existing?.rev ?: 0, dirty = dirty))
         scheduler.reschedule(item)
+        // Будильник обслуживания повторов — на ближайшую смену раза. Повтор сняли —
+        // лишний будильник прозвенит впустую и переставится сам.
+        if (item.repeat != null) scheduler.armAdvance(nextAdvanceLocked())
+    }
+
+    /** Следующий раз: срок переезжает, прежний — в историю, чек-лист — заново; в работе, если новый срок сегодня. */
+    private fun advanced(item: Item, next: Instant, done: Boolean, now: Instant): Item {
+        val deadline = item.deadlineAt
+        val history = if (deadline == null) item.history else item.history + HistoryEntry(deadline, done, now)
+        val today = now.atZone(AppTime.ZONE).toLocalDate()
+        val day = next.atZone(AppTime.ZONE).toLocalDate()
+        return item.copy(
+            deadlineAt = next,
+            status = if (day.isAfter(today)) Status.PLANNED else Status.ACTIVE,
+            completedAt = null,
+            snoozeAt = null,
+            updatedAt = if (now.isAfter(item.updatedAt)) now else item.updatedAt.plusMillis(1),
+            checklist = item.checklist.map { it.copy(done = false) },
+            history = RepeatRules.cleanHistory(history),
+        )
+    }
+
+    /**
+     * Повтор без срока не бывает. Если расписание только что заведено (якорь —
+     * сам срок), а день недели срока в него не входит, срок встаёт на первый
+     * день по расписанию: «по пн и пт», заведённое в среду, начинается с пятницы.
+     */
+    private fun fitRepeat(item: Item): Item {
+        val rule = item.repeat ?: return item
+        val deadline = item.deadlineAt ?: return item.copy(repeat = null)
+        val clean = RepeatRules.clean(rule)
+        if (clean.anchor == deadline && clean.freq == Freq.WEEK && RepeatRules.weekdayOf(deadline) !in clean.days) {
+            return item.copy(deadlineAt = RepeatRules.nextAfter(clean, deadline))
+        }
+        return item
     }
 
     private companion object {

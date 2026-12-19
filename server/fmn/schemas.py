@@ -238,6 +238,34 @@ class AttachmentOut(BaseModel):
     uploaded: bool = False
 
 
+MAX_HISTORY_IN = 60
+
+
+class RepeatRule(BaseModel):
+    """Повтор по расписанию (этап 5), подробно — fmn/recurrence.py."""
+
+    freq: Literal["day", "week", "month", "year"]
+    every: int = Field(default=1, ge=1, le=99)
+    # Дни недели для freq = week: 1 — понедельник … 7 — воскресенье.
+    days: list[int] = Field(default_factory=list, max_length=7)
+    anchor: AwareDatetime
+
+    @field_validator("days")
+    @classmethod
+    def clean_days(cls, value: list[int]) -> list[int]:
+        if any(not 1 <= day <= 7 for day in value):
+            raise ValueError("день недели — от 1 до 7")
+        return sorted(set(value))
+
+
+class HistoryEntry(BaseModel):
+    """Один раз повторяющейся задачи: сделан или пропущен."""
+
+    at: AwareDatetime
+    done: bool
+    when: AwareDatetime
+
+
 def _clean_reminders(value: list[int]) -> list[int]:
     cleaned = sorted({int(v) for v in value if 0 <= int(v) <= 60 * 24 * 30}, reverse=True)
     if len(cleaned) > 10:
@@ -265,6 +293,10 @@ class SyncItemIn(BaseModel):
     tags: Optional[list[str]] = Field(default=None, max_length=MAX_TAGS * 2)
     checklist: Optional[list[ChecklistEntry]] = Field(default=None, max_length=MAX_CHECKLIST)
     attachments: Optional[list[AttachmentMeta]] = Field(default=None, max_length=MAX_ATTACHMENTS)
+    # Поля этапа 5. Повтор: поля нет вовсе — устройство о нём не знает (сервер
+    # оставляет как есть), null — «не повторяется». История: нет поля — не знает.
+    repeat: Optional[RepeatRule] = None
+    history: Optional[list[HistoryEntry]] = Field(default=None, max_length=MAX_HISTORY_IN)
 
     @field_validator("reminders")
     @classmethod
@@ -436,6 +468,8 @@ class SyncItemOut(BaseModel):
     tags: list[str] = Field(default_factory=list)
     checklist: list[ChecklistEntry] = Field(default_factory=list)
     attachments: list[AttachmentOut] = Field(default_factory=list)
+    repeat: Optional[RepeatRule] = None
+    history: list[HistoryEntry] = Field(default_factory=list)
 
 
 SyncOutcome = Literal["ok", "merged", "conflict", "gone", "rejected"]

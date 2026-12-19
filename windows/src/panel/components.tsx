@@ -5,9 +5,9 @@ import { createPortal } from "react-dom";
 import { urgencyOf, type Urgency } from "../lib/domain";
 import * as F from "../lib/format";
 import { plural, t } from "../lib/i18n";
-import type { Conflict, Item, Priority, Status, SyncStatus } from "../lib/types";
+import type { Conflict, DoneResult, Item, Priority, Status, SyncStatus } from "../lib/types";
 import { isOpen } from "../lib/types";
-import { useApp } from "./App";
+import { useApp, type Ctx } from "./App";
 import { ContentMarks, hasContentMarks } from "./content";
 import { IconBack, IconCheck, IconClose, IconLater } from "./icons";
 
@@ -118,6 +118,14 @@ export function StatusLabel({ status }: { status: Status }) {
   return <span className={status === "active" ? "status-active" : ""}>{F.status(status)}</span>;
 }
 
+/** «Готово» с «Отменить». Повторяющаяся задача не закрывается, а переезжает — подтверждение говорит, куда. */
+export async function markDone(id: string, run: Ctx["run"], snack: Ctx["snack"]): Promise<void> {
+  const done = await run<DoneResult | null>("mark_done", { id });
+  if (!done) return;
+  const text = done.next !== null ? t("snack_done_repeat", F.deadline(done.next, Date.now())) : t("snack_done");
+  snack(text, () => run("put_item", { item: done.before }));
+}
+
 /**
  * Строка записи: полоса срочности слева, заголовок, срок и метки. При
  * наведении — «выполнить» и «на день позже» (на телефоне это смахивания).
@@ -129,10 +137,9 @@ export function ItemRow({ item, compact }: { item: Item; compact?: boolean }) {
   // В главном окне карточка открыта рядом со списком — её строка подсвечена.
   const selected = (route.name === "item" || route.name === "edit") && route.id === item.id;
 
-  const done = async (e: React.MouseEvent) => {
+  const done = (e: React.MouseEvent) => {
     e.stopPropagation();
-    const before = await run<Item | null>("mark_done", { id: item.id });
-    if (before) snack(t("snack_done"), () => run("put_item", { item: before }));
+    markDone(item.id, run, snack);
   };
   const postpone = async (e: React.MouseEvent) => {
     e.stopPropagation();

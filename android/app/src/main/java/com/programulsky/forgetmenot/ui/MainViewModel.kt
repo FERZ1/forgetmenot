@@ -15,6 +15,7 @@ import com.programulsky.forgetmenot.data.SettingsState
 import com.programulsky.forgetmenot.sync.Api
 import com.programulsky.forgetmenot.sync.AuthException
 import com.programulsky.forgetmenot.sync.ConflictEntity
+import com.programulsky.forgetmenot.sync.FeedState
 import com.programulsky.forgetmenot.sync.RemoteDevice
 import com.programulsky.forgetmenot.sync.ServerException
 import com.programulsky.forgetmenot.sync.SyncStatus
@@ -24,6 +25,7 @@ import com.programulsky.forgetmenot.domain.ContentRules
 import com.programulsky.forgetmenot.domain.Item
 import com.programulsky.forgetmenot.domain.Postpone
 import com.programulsky.forgetmenot.domain.Priority
+import com.programulsky.forgetmenot.domain.Repeat
 import com.programulsky.forgetmenot.domain.Status
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -133,6 +135,28 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
         return runCatching { c.api.revokeDevice(account, id) }.isSuccess
     }
 
+    // ---------------------------------------------------------- лента календаря
+
+    /** Лента календаря: [FeedResult.state] или почему не вышло. */
+    suspend fun feedState(): FeedResult<FeedState> = feedCall { c.api.feedState(it) }
+
+    /** Включить ленту или выдать новую ссылку взамен старой — ссылка видна только сейчас. */
+    suspend fun feedCreate(): FeedResult<String> = feedCall { c.api.feedCreate(it) }
+
+    suspend fun feedDelete(): FeedResult<Unit> = feedCall { c.api.feedDelete(it) }
+
+    private suspend fun <T> feedCall(block: suspend (AccountState) -> T): FeedResult<T> {
+        val account = c.account.current
+        if (account == null || c.account.needsLogin) return FeedResult(problem = FeedProblem.NEEDS_SERVER)
+        return try {
+            FeedResult(value = block(account))
+        } catch (e: AuthException) {
+            FeedResult(problem = FeedProblem.NEEDS_SERVER)
+        } catch (e: Exception) {
+            FeedResult(problem = if (Api.isOffline(e)) FeedProblem.OFFLINE else FeedProblem.FAILED)
+        }
+    }
+
     fun keepMine(id: String) {
         c.appScope.launch { c.sync.keepMine(id) }
     }
@@ -159,10 +183,11 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
         reminders: List<Int>,
         categoryIds: List<String> = emptyList(),
         tags: List<String> = emptyList(),
+        repeat: Repeat? = null,
         onCreated: (Item) -> Unit = {},
     ) {
         viewModelScope.launch {
-            val item = c.repository.create(title, body, deadlineAt, priority, reminders, categoryIds, tags)
+            val item = c.repository.create(title, body, deadlineAt, priority, reminders, categoryIds, tags, repeat)
             onCreated(item)
         }
     }
@@ -325,3 +350,8 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
 }
 
 enum class LoginProblem { WRONG_PASSWORD, TOO_MANY_ATTEMPTS, BUSY, NO_CONNECTION, SERVER }
+
+enum class FeedProblem { NEEDS_SERVER, OFFLINE, FAILED }
+
+/** Итог обращения к ленте календаря: значение или причина неудачи. */
+data class FeedResult<T>(val value: T? = null, val problem: FeedProblem? = null)

@@ -87,6 +87,34 @@ class AlarmScheduler(
         mirror.delete(itemId)
     }
 
+    /**
+     * Будильник обслуживания повторов (этап 5): в [at] невыполненный раз
+     * повторяющейся задачи сменится следующим — до первого его напоминания.
+     * Один на всё приложение и без значка в строке состояния: он ничего не звонит.
+     */
+    fun armAdvance(at: Instant?) {
+        val operation = advanceIntent()
+        if (at == null) {
+            alarmManager.cancel(operation)
+            return
+        }
+        val ms = at.toEpochMilli()
+        if (canScheduleExact()) {
+            try {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, operation)
+                return
+            } catch (e: SecurityException) {
+                // Разрешение на точные будильники отозвали между проверкой и вызовом.
+            }
+        }
+        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, operation)
+    }
+
+    private fun advanceIntent(): PendingIntent {
+        val intent = Intent(context, AlarmReceiver::class.java).setAction(Intents.ACTION_ADVANCE)
+        return PendingIntent.getBroadcast(context, 1, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
     private fun arm(itemId: String, deadlineAt: Long?, fire: Fire) {
         val operation = fireIntent(itemId, deadlineAt, fire)
         val at = fire.at.toEpochMilli()

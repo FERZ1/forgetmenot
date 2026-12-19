@@ -17,6 +17,7 @@ import com.programulsky.forgetmenot.sync.Api
 import com.programulsky.forgetmenot.sync.SyncDao
 import com.programulsky.forgetmenot.sync.SyncDatabase
 import com.programulsky.forgetmenot.sync.SyncEngine
+import com.programulsky.forgetmenot.widget.UpcomingWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -52,7 +53,11 @@ class AppContainer(app: Context) {
     val files: AttachmentFiles by lazy { AttachmentFiles(app) }
 
     val repository: ItemsRepository by lazy {
-        ItemsRepository(app, database.items(), contentDao, files, scheduler).also { it.listener = sync }
+        ItemsRepository(app, database.items(), contentDao, files, scheduler).also {
+            it.listener = sync
+            // База открыта — виджет «Ближайшее» следит за ней и перерисовывается при изменениях.
+            UpcomingWidget.watch(app, it, appScope)
+        }
     }
 
     // Синхронизация (этап 2). Вход хранится в обычном хранилище, поэтому всё это —
