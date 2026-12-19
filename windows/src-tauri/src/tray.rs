@@ -40,7 +40,11 @@ pub fn create(app: &AppHandle, lang: &str) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => panel::show(app, Intent::None, false),
-            "main" => crate::main_window::open(app, None),
+            "main" => {
+                // Окно — из отдельного потока, как и из меню панели (см. commands::main_open).
+                let app = app.clone();
+                tauri::async_runtime::spawn_blocking(move || crate::main_window::open(&app, None));
+            }
             "new" => panel::show(app, Intent::QuickAdd, false),
             "settings" => panel::show(app, Intent::Settings, false),
             "quit" => app.exit(0),

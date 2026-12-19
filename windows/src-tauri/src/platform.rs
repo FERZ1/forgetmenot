@@ -48,22 +48,49 @@ pub fn fullscreen_app() -> bool {
 }
 
 /// Открыть файл или адрес программой по умолчанию.
+///
+/// ShellExecute передаёт открытие расширениям оболочки через COM — так
+/// открываются, например, «Фотографии» и Edge, — и Microsoft требует, чтобы
+/// поток был заранее подготовлен к COM в однопоточном режиме. Фоновые потоки
+/// программы к нему не готовы, поэтому открываем из своего короткого потока.
+/// Ждать его можно только не из главного потока: вызывайте из `async`-команд.
 #[cfg(windows)]
 pub fn open(target: &std::ffi::OsStr) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::UI::Shell::ShellExecuteW;
-    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    let wide = |s: &std::ffi::OsStr| s.encode_wide().chain(std::iter::once(0)).collect::<Vec<u16>>();
-    let verb = wide(std::ffi::OsStr::new("open"));
-    let file = wide(target);
-    let result = unsafe {
-        ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL)
-    };
+    let file: Vec<u16> = target.encode_wide().chain(std::iter::once(0)).collect();
+    let code = std::thread::Builder::new()
+        .name("forgetmenot-open".into())
+        .spawn(move || {
+            use windows_sys::Win32::System::Com::{
+                CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+            };
+            use windows_sys::Win32::UI::Shell::ShellExecuteW;
+            use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+            let verb: Vec<u16> = "open\0".encode_utf16().collect();
+            unsafe {
+                let com = CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32);
+                let result = ShellExecuteW(
+                    std::ptr::null_mut(),
+                    verb.as_ptr(),
+                    file.as_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    SW_SHOWNORMAL,
+                );
+                if com >= 0 {
+                    CoUninitialize();
+                }
+                result as isize
+            }
+        })
+        .map_err(|e| e.to_string())?
+        .join()
+        .map_err(|_| "ShellExecute: поток открытия упал".to_string())?;
     // По документации успех — любое значение больше 32.
-    if result as isize > 32 {
+    if code > 32 {
         Ok(())
     } else {
-        Err(format!("ShellExecute: {}", result as isize))
+        Err(format!("ShellExecute: {code}"))
     }
 }
 

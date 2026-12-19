@@ -240,8 +240,9 @@ pub async fn attach_save(app: AppHandle, state: State<'_, AppState>, id: String,
 }
 
 /// Ссылка из текста задачи — в браузере. Только веб-адреса и почта.
+/// `async`, чтобы запуск браузера не держал окна программы (см. `platform::open`).
 #[tauri::command]
-pub fn open_url(url: String) -> R<()> {
+pub async fn open_url(url: String) -> R<()> {
     let parsed = tauri::Url::parse(url.trim()).map_err(|_| "badUrl".to_string())?;
     if !matches!(parsed.scheme(), "http" | "https" | "mailto") {
         return Err("badUrl".into());
@@ -250,13 +251,19 @@ pub fn open_url(url: String) -> R<()> {
 }
 
 /// Главное окно — из меню панели.
+///
+/// Обязательно `async` и в отдельном потоке. Обычная команда выполняется прямо
+/// внутри обработчика WebView2, и новое окно, созданное там, на Windows зависает
+/// навсегда: WebView2 не сообщает «окно готово», пока текущий обработчик не
+/// закончится (известная проблема Tauri и wry). Из отдельного потока окно
+/// создаёт общий цикл событий. Панель прячется после — когда окно уже на экране.
 #[tauri::command]
-pub fn main_open(app: AppHandle, item: Option<String>) -> R<()> {
-    let handle = app.clone();
-    app.run_on_main_thread(move || {
-        panel::hide(&handle);
-        main_window::open(&handle, item);
+pub async fn main_open(app: AppHandle, item: Option<String>) -> R<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        main_window::open(&app, item);
+        panel::hide(&app);
     })
+    .await
     .map_err(err)
 }
 
