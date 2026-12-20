@@ -94,7 +94,7 @@ fun NotesScreen(vm: MainViewModel, nav: Navigator) {
         open = { nav.open(it.id) },
         done = { item ->
             vm.markDone(item.id)
-            scope.launch { snackbar.showUndo(doneMessage, undo) { vm.put(item) } }
+            scope.launch { snackbar.showUndo(doneMessage, undo) { vm.undoDone(item) } }
         },
         postpone = {},
     )

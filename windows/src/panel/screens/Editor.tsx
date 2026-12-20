@@ -7,8 +7,9 @@ import * as F from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { defaultOnDay } from "../../lib/calendar";
 import { dayAsDate, dayOf } from "../../lib/time";
-import type { Freq, Item, Priority, Repeat } from "../../lib/types";
-import { PRIORITIES } from "../../lib/types";
+import * as M from "../../lib/money";
+import type { Alert, Currency, Freq, Item, Money, Priority, Repeat, SpendCategory } from "../../lib/types";
+import { CURRENCIES, PRIORITIES, SPEND_CATEGORIES } from "../../lib/types";
 import { knownTags } from "../../lib/search";
 import { useApp } from "../App";
 import { Chip, TopBar } from "../components";
@@ -18,6 +19,52 @@ import { PickDateTime } from "./ItemCard";
 const MAX_TITLE = 500;
 const MAX_BODY = 100_000;
 const WEEKDAYS = [1, 2, 3, 4, 5];
+const SIGN: Record<Currency, string> = { RUB: "₽", USD: "$", EUR: "€" };
+
+/** Сумма (этап 6): поле, валюта и статья. Пустое поле — записи без суммы. */
+function MoneyFields({
+  text,
+  currency,
+  category,
+  onText,
+  onCurrency,
+  onCategory,
+}: {
+  text: string;
+  currency: Currency;
+  category: SpendCategory;
+  onText: (v: string) => void;
+  onCurrency: (c: Currency) => void;
+  onCategory: (c: SpendCategory) => void;
+}) {
+  const bad = text.trim() !== "" && M.parseAmount(text) === null;
+  return (
+    <>
+      <label className="field-label" htmlFor="amount">
+        {t("field_amount")}
+      </label>
+      <div className="amount-row">
+        <input id="amount" className="field" inputMode="decimal" value={text} placeholder="590" onChange={(e) => onText(e.target.value)} />
+        <div className="chips">
+          {CURRENCIES.map((c) => (
+            <Chip key={c} label={SIGN[c]} on={currency === c} onClick={() => onCurrency(c)} />
+          ))}
+        </div>
+      </div>
+      <div className={bad ? "hint error" : "hint"}>{bad ? t("amount_bad") : t("amount_hint")}</div>
+      {text.trim() !== "" && !bad && (
+        <>
+          <div className="label">{t("field_spend_category")}</div>
+          <div className="chips">
+            {SPEND_CATEGORIES.map((c) => (
+              <Chip key={c} label={`${M.CATEGORY_EMOJI[c]} ${t(`spend_${c}` as const)}`} on={category === c} onClick={() => onCategory(c)} />
+            ))}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
 
 /** Правило без якоря — то, что выбирают в редакторе; якорь — срок при записи. */
 type RuleDraft = Pick<Repeat, "freq" | "every" | "days">;
@@ -95,23 +142,49 @@ function RepeatPicker({ rule, deadline, onChange }: { rule: RuleDraft | null; de
   );
 }
 
-export function Editor({ id, title: initialTitle, categoryId, day }: { id?: string; title?: string; categoryId?: string; day?: number }) {
+export function Editor({
+  id,
+  title: initialTitle,
+  categoryId,
+  day,
+  payment,
+}: {
+  id?: string;
+  title?: string;
+  categoryId?: string;
+  day?: number;
+  /** Новый платёж (из раздела «Платежи»): завтра в 10:00, напоминания как в боте, тихо. */
+  payment?: boolean;
+}) {
   const { snap, back, run, afterCreate, setDirty } = useApp();
   const existing = id ? snap.items.find((i) => i.id === id) : undefined;
   const openedAt = useMemo(() => Date.now(), []);
+  const newPayment = !existing && Boolean(payment);
 
   const [title, setTitle] = useState(existing?.title ?? initialTitle ?? "");
   const [body, setBody] = useState(existing?.body ?? "");
   const [deadline, setDeadline] = useState<number | null>(
-    existing ? existing.deadlineAt : day !== undefined ? defaultOnDay(day, openedAt, D.defaultWhen(openedAt)) : D.defaultWhen(openedAt),
+    existing
+      ? existing.deadlineAt
+      : newPayment
+        ? D.tomorrowMorning(openedAt)
+        : day !== undefined
+          ? defaultOnDay(day, openedAt, D.defaultWhen(openedAt))
+          : D.defaultWhen(openedAt),
   );
   const [rule, setRule] = useState<RuleDraft | null>(
     existing?.repeat ? { freq: existing.repeat.freq, every: existing.repeat.every, days: existing.repeat.days } : null,
   );
   const [priority, setPriority] = useState<Priority>(existing?.priority ?? "normal");
   const [offsets, setOffsets] = useState<number[]>(
-    existing && existing.reminders.length > 0 ? existing.reminders : D.DEFAULT_OFFSETS,
+    existing && existing.reminders.length > 0 ? existing.reminders : newPayment ? M.PAYMENT_OFFSETS : D.DEFAULT_OFFSETS,
   );
+  const [amountText, setAmountText] = useState(existing?.money ? M.amountInput(existing.money.amount) : "");
+  const [currency, setCurrency] = useState<Currency>(existing?.money?.currency ?? "RUB");
+  const [spendCategory, setSpendCategory] = useState<SpendCategory>(existing?.money?.category ?? "other");
+  const [alert, setAlert] = useState<Alert>(existing?.alert ?? (newPayment ? "quiet" : "ring"));
+  const amount = M.parseAmount(amountText);
+  const amountBad = amountText.trim() !== "" && amount === null;
   const [categoryIds, setCategoryIds] = useState<string[]>(existing?.categoryIds ?? (categoryId ? [categoryId] : []));
   const [tags, setTags] = useState<string[]>(existing?.tags ?? []);
   const suggestions = useMemo(() => knownTags(snap.items), [snap.items]);
@@ -120,7 +193,7 @@ export function Editor({ id, title: initialTitle, categoryId, day }: { id?: stri
   const titleRef = useRef<HTMLTextAreaElement>(null);
 
   // Есть ли несохранённое: главное окно спросит, прежде чем открыть другую запись.
-  const signature = JSON.stringify([title, body, deadline, priority, offsets, categoryIds, tags, rule]);
+  const signature = JSON.stringify([title, body, deadline, priority, offsets, categoryIds, tags, rule, amountText, currency, spendCategory, alert]);
   const initial = useRef(signature);
   const dirty = signature !== initial.current;
   useEffect(() => {
@@ -144,7 +217,22 @@ export function Editor({ id, title: initialTitle, categoryId, day }: { id?: stri
   const evening = D.todayEvening(openedAt);
   const morning = D.tomorrowMorning(openedAt);
   const custom = deadline !== null && deadline !== evening && deadline !== morning;
-  const canSave = title.trim().length > 0;
+  const canSave = title.trim().length > 0 && !amountBad;
+
+  /** Сумма впервые появилась у новой записи — это платёж: тихо и напоминания как в боте. */
+  const onAmountText = (text: string) => {
+    const was = M.parseAmount(amountText) !== null;
+    const parsed = M.parseAmount(text);
+    setAmountText(text);
+    if (parsed && /[$€]|usd|eur|долл|евро/i.test(text)) setCurrency(parsed.currency);
+    if (!existing && !was && parsed) {
+      if (D.cleanOffsets(offsets).join(",") === D.DEFAULT_OFFSETS.join(",")) setOffsets(M.PAYMENT_OFFSETS);
+      setAlert("quiet");
+    }
+  };
+
+  const moneyToSave = (): Money | null =>
+    amount === null ? null : { amount: amount.amount, currency, category: spendCategory, of: existing?.money?.of ?? null };
 
   /** Правило с якорем: новое правило или новый срок — расписание начинается от срока,
    *  а без правок оно остаётся прежним (с перенесённым разом — тоже). */
@@ -166,7 +254,7 @@ export function Editor({ id, title: initialTitle, categoryId, day }: { id?: stri
         deadlineAt: deadline,
         priority,
         reminders,
-        content: { categoryIds, tags, checklist: [], attachments: [], repeat, history: [] },
+        content: { categoryIds, tags, checklist: [], attachments: [], repeat, history: [], money: moneyToSave(), alert },
       });
       if (created) {
         if (afterCreate) afterCreate(created.id);
@@ -184,6 +272,8 @@ export function Editor({ id, title: initialTitle, categoryId, day }: { id?: stri
       categoryIds,
       tags,
       repeat,
+      money: moneyToSave(),
+      alert,
       // Новый срок — новый отсчёт: прежний повтор звонка больше не к месту.
       snoozeAt: deadline === existing.deadlineAt ? existing.snoozeAt : null,
       updatedAt: Date.now(),
@@ -211,7 +301,7 @@ export function Editor({ id, title: initialTitle, categoryId, day }: { id?: stri
 
   return (
     <>
-      <TopBar title={t(existing ? "editor_edit" : "editor_new")}>
+      <TopBar title={newPayment ? t("payments_new") : t(existing ? "editor_edit" : "editor_new")}>
         <button className="btn primary" disabled={!canSave} onClick={save}>
           {t(existing ? "action_save" : "action_create")}
         </button>
@@ -246,6 +336,15 @@ export function Editor({ id, title: initialTitle, categoryId, day }: { id?: stri
           <Chip label={t("when_none")} on={deadline === null} onClick={() => setDeadline(null)} />
         </div>
 
+        <MoneyFields
+          text={amountText}
+          currency={currency}
+          category={spendCategory}
+          onText={onAmountText}
+          onCurrency={setCurrency}
+          onCategory={setSpendCategory}
+        />
+
         {deadline !== null ? (
           <>
             <div className="label">{t("field_repeat")}</div>
@@ -269,7 +368,7 @@ export function Editor({ id, title: initialTitle, categoryId, day }: { id?: stri
           <>
             <div className="label">{t("field_reminders")}</div>
             <div className="chips">
-              {D.EDITOR_CHOICES.map((offset) => {
+              {(amount !== null ? M.PAYMENT_CHOICES : D.EDITOR_CHOICES).map((offset) => {
                 const on = offsets.includes(offset);
                 return (
                   <Chip
@@ -282,10 +381,16 @@ export function Editor({ id, title: initialTitle, categoryId, day }: { id?: stri
               })}
               <Chip
                 label={t("reminders_default")}
-                on={D.cleanOffsets(offsets).join(",") === D.DEFAULT_OFFSETS.join(",")}
-                onClick={() => setOffsets(D.DEFAULT_OFFSETS)}
+                on={D.cleanOffsets(offsets).join(",") === (amount !== null ? M.PAYMENT_OFFSETS : D.DEFAULT_OFFSETS).join(",")}
+                onClick={() => setOffsets(amount !== null ? M.PAYMENT_OFFSETS : D.DEFAULT_OFFSETS)}
               />
             </div>
+            <div className="label">{t("field_alert")}</div>
+            <div className="chips">
+              <Chip label={t("alert_ring")} on={alert === "ring"} onClick={() => setAlert("ring")} />
+              <Chip label={t("alert_quiet")} on={alert === "quiet"} onClick={() => setAlert("quiet")} />
+            </div>
+            {alert === "quiet" && <div className="hint">{t("alert_quiet_hint")}</div>}
             {silentHint && <div className="hint">{t("hint_quiet_hours", snap.settings.quiet.from, snap.settings.quiet.to)}</div>}
             {offsets.length === 0 && <div className="hint">{t("hint_no_reminders")}</div>}
           </>

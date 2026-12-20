@@ -141,6 +141,54 @@ impl Api {
         Ok(())
     }
 
+    /// Telegram (этап 6): состояние и настройки.
+    pub async fn telegram_state(&self, s: &Session) -> Result<protocol::TelegramState, ApiError> {
+        let reply = self.call(Method::GET, &format!("{}/api/v1/telegram", s.state.server), Some(&s.token), None).await?;
+        Ok(protocol::parse_telegram_state(&reply.unwrap_or(Value::Null)))
+    }
+
+    /// Одноразовая ссылка t.me/<бот>?start=<код> — живёт 15 минут.
+    pub async fn telegram_link(&self, s: &Session) -> Result<String, ApiError> {
+        let reply = self.call(Method::POST, &format!("{}/api/v1/telegram/link", s.state.server), Some(&s.token), None).await?;
+        reply
+            .as_ref()
+            .and_then(|r| r.get("url"))
+            .and_then(Value::as_str)
+            .filter(|u| u.starts_with("https://t.me/"))
+            .map(str::to_string)
+            .ok_or_else(|| ApiError::Protocol("ответ без ссылки".into()))
+    }
+
+    pub async fn telegram_unlink(&self, s: &Session) -> Result<(), ApiError> {
+        self.call(Method::DELETE, &format!("{}/api/v1/telegram/link", s.state.server), Some(&s.token), None).await?;
+        Ok(())
+    }
+
+    pub async fn telegram_settings(
+        &self,
+        s: &Session,
+        settings: &protocol::TelegramSettings,
+    ) -> Result<protocol::TelegramState, ApiError> {
+        let body = protocol::telegram_settings_json(settings);
+        let reply =
+            self.call(Method::PUT, &format!("{}/api/v1/telegram/settings", s.state.server), Some(&s.token), Some(&body)).await?;
+        Ok(protocol::parse_telegram_state(&reply.unwrap_or(Value::Null)))
+    }
+
+    /// Перенос из платёжного бота: оба CSV из его /export — записи заводит сервер.
+    pub async fn import_payments_bot(
+        &self,
+        s: &Session,
+        payments_csv: &str,
+        expenses_csv: &str,
+    ) -> Result<protocol::ImportResult, ApiError> {
+        let body = json!({"payments_csv": payments_csv, "expenses_csv": expenses_csv});
+        let reply = self
+            .call(Method::POST, &format!("{}/api/v1/import/payments-bot", s.state.server), Some(&s.token), Some(&body))
+            .await?;
+        Ok(protocol::parse_import_result(&reply.unwrap_or(Value::Null)))
+    }
+
     fn attachment_url(s: &Session, attachment_id: &str) -> Result<Url, ApiError> {
         let mut url =
             Url::parse(&format!("{}/api/v1/attachments/", s.state.server)).map_err(|e| ApiError::Protocol(e.to_string()))?;

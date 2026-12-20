@@ -1,9 +1,11 @@
 package com.programulsky.forgetmenot.data
 
+import com.programulsky.forgetmenot.domain.Alert
 import com.programulsky.forgetmenot.domain.Attachment
 import com.programulsky.forgetmenot.domain.ChecklistEntry
 import com.programulsky.forgetmenot.domain.Freq
 import com.programulsky.forgetmenot.domain.HistoryEntry
+import com.programulsky.forgetmenot.domain.Money
 import com.programulsky.forgetmenot.domain.Repeat
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -27,6 +29,20 @@ class ContentCodecTest {
         assertEquals(ContentParts.EMPTY, ContentCodec.decode(null))
         assertEquals(ContentParts.EMPTY, ContentCodec.decode(""))
         assertEquals(ContentParts.EMPTY, ContentCodec.decode("не json"))
+    }
+
+    @Test
+    fun moneyAndAlertRoundTrip() {
+        val parts = ContentParts(money = Money(59000, "RUB", "server", of = "p1"), alert = Alert.QUIET)
+        assertEquals(parts, ContentCodec.decode(ContentCodec.encode(parts)))
+        // Запись до этапа 6: без суммы и «звонком».
+        val old = ContentCodec.decode("""{"tags":["x"]}""")
+        assertEquals(null, old.money)
+        assertEquals(Alert.RING, old.alert)
+        // Сумма, которую сервер уже знал, не теряется при переходе; своя — главнее.
+        val server = ContentParts(money = Money(59000), alert = Alert.QUIET)
+        assertEquals(server, mergeContent(server, ContentParts.EMPTY))
+        assertEquals(Money(100), mergeContent(server, ContentParts(money = Money(100))).money)
     }
 
     @Test

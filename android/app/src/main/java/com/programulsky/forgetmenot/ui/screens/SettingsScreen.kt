@@ -81,6 +81,8 @@ import com.programulsky.forgetmenot.domain.Lists
 import com.programulsky.forgetmenot.domain.Priority
 import com.programulsky.forgetmenot.sync.FeedState
 import com.programulsky.forgetmenot.sync.SyncStatus
+import com.programulsky.forgetmenot.sync.TelegramSettings
+import com.programulsky.forgetmenot.sync.TelegramState
 import com.programulsky.forgetmenot.ui.Check
 import com.programulsky.forgetmenot.ui.CheckState
 import com.programulsky.forgetmenot.ui.FeedProblem
@@ -141,8 +143,10 @@ fun SettingsScreen(vm: MainViewModel, nav: Navigator) {
             SettingsSection(stringResource(R.string.settings_sync))
             SyncRow(account, syncStatus, now, onClick = { nav.account() })
 
-            // ——— Ссылка для календаря (.ics) — только с сервером: ленту отдаёт он.
+            // ——— Telegram и ссылка для календаря (.ics) — только с сервером: их обслуживает он.
             if (account != null) {
+                SettingsSection(stringResource(R.string.tg_title))
+                TelegramSection(vm)
                 SettingsSection(stringResource(R.string.feed_title))
                 FeedSection(vm)
             }
@@ -267,6 +271,127 @@ private fun feedProblemText(context: Context, problem: FeedProblem): String = co
         FeedProblem.FAILED -> R.string.feed_failed
     },
 )
+
+/**
+ * Telegram (этап 6): привязка одноразовой ссылкой и что присылать. Ссылку
+ * открывает Telegram — там «Запустить»; пока ждём, экран заглядывает на сервер.
+ */
+@Composable
+private fun TelegramSection(vm: MainViewModel) {
+    val context = LocalContext.current
+    val p = LocalPalette.current
+    val scope = rememberCoroutineScope()
+    var state by remember { mutableStateOf<TelegramState?>(null) }
+    var problem by remember { mutableStateOf<FeedProblem?>(null) }
+    var waiting by remember { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
+
+    suspend fun load() {
+        val result = vm.telegramState()
+        if (result.value != null) {
+            state = result.value
+            if (result.value.linked) waiting = false
+        }
+        problem = result.problem
+    }
+    LaunchedEffect(Unit) { load() }
+    // Пока ждём «Запустить» в Telegram — раз в три секунды, но не дольше 15 минут:
+    // дальше ссылка всё равно не сработает.
+    LaunchedEffect(waiting, attempt) {
+        var polls = 0
+        while (waiting && polls < 300) {
+            kotlinx.coroutines.delay(3_000)
+            load()
+            polls++
+        }
+        waiting = false
+    }
+
+    fun connect() {
+        scope.launch {
+            busy = true
+            val result = vm.telegramLink()
+            val url = result.value
+            if (url != null) {
+                attempt++
+                waiting = true
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            } else {
+                problem = result.problem
+            }
+            busy = false
+        }
+    }
+
+    fun save(next: TelegramSettings) {
+        scope.launch {
+            val result = vm.telegramSettings(next)
+            if (result.value != null) state = result.value else problem = result.problem
+        }
+    }
+
+    val current = state
+    when {
+        current == null -> problem?.let {
+            Text(feedProblemText(context, it), style = MaterialTheme.typography.bodyMedium, color = p.burning)
+        }
+        !current.available ->
+            Text(stringResource(R.string.tg_not_available), style = MaterialTheme.typography.bodyMedium, color = p.ink2)
+        else -> {
+            Text(stringResource(R.string.tg_intro), style = MaterialTheme.typography.bodyMedium, color = p.ink2)
+            Spacer(Modifier.height(8.dp))
+            if (current.linked) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        stringResource(R.string.tg_linked, current.bot ?: "Telegram"),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = p.ink,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        enabled = !busy,
+                        onClick = {
+                            scope.launch {
+                                busy = true
+                                vm.telegramUnlink()
+                                load()
+                                busy = false
+                            }
+                        },
+                    ) { Text(stringResource(R.string.tg_disconnect), color = p.burning) }
+                }
+                val s = current.settings
+                SwitchRow(stringResource(R.string.tg_payments), checked = s.payments) { save(s.copy(payments = it)) }
+                SwitchRow(stringResource(R.string.tg_tasks), checked = s.tasks) { save(s.copy(tasks = it)) }
+                SwitchRow(stringResource(R.string.tg_summary), checked = s.summary) { save(s.copy(summary = it)) }
+                if (s.summary) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.tg_summary_at), color = p.ink2)
+                        val at = runCatching { LocalTime.parse(s.summaryAt) }.getOrDefault(LocalTime.of(9, 0))
+                        Chip(Format.time(at), selected = false, onClick = {
+                            pickTime(context, at) { picked -> save(s.copy(summaryAt = "%02d:%02d".format(java.util.Locale.ROOT, picked.hour, picked.minute))) }
+                        })
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(stringResource(R.string.tg_privacy), style = MaterialTheme.typography.bodySmall, color = p.ink2)
+            } else {
+                Button(onClick = { connect() }, enabled = !busy) { Text(stringResource(R.string.tg_connect)) }
+                if (waiting) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(stringResource(R.string.tg_connect_hint), style = MaterialTheme.typography.bodySmall, color = p.ink2)
+                }
+            }
+            problem?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(feedProblemText(context, it), style = MaterialTheme.typography.bodyMedium, color = p.burning)
+            }
+        }
+    }
+}
 
 /**
  * Ссылка .ics для внешних календарей (этап 5). Выключена, пока её не включат;

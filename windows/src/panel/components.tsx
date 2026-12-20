@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { urgencyOf, type Urgency } from "../lib/domain";
 import * as F from "../lib/format";
 import { plural, t } from "../lib/i18n";
+import { formatMoney } from "../lib/money";
 import type { Conflict, DoneResult, Item, Priority, Status, SyncStatus } from "../lib/types";
 import { isOpen } from "../lib/types";
 import { useApp, type Ctx } from "./App";
@@ -118,12 +119,20 @@ export function StatusLabel({ status }: { status: Status }) {
   return <span className={status === "active" ? "status-active" : ""}>{F.status(status)}</span>;
 }
 
-/** «Готово» с «Отменить». Повторяющаяся задача не закрывается, а переезжает — подтверждение говорит, куда. */
+/** «Готово» («Оплачено» у платежа) с «Отменить». Повторяющаяся задача не закрывается,
+ *  а переезжает — подтверждение говорит, куда; «Отменить» убирает и записанную трату. */
 export async function markDone(id: string, run: Ctx["run"], snack: Ctx["snack"]): Promise<void> {
   const done = await run<DoneResult | null>("mark_done", { id });
   if (!done) return;
-  const text = done.next !== null ? t("snack_done_repeat", F.deadline(done.next, Date.now())) : t("snack_done");
-  snack(text, () => run("put_item", { item: done.before }));
+  const next = done.next !== null ? F.deadline(done.next, Date.now()) : null;
+  const text = done.paid
+    ? next !== null
+      ? t("snack_paid_repeat", next)
+      : t("snack_paid")
+    : next !== null
+      ? t("snack_done_repeat", next)
+      : t("snack_done");
+  snack(text, () => run("undo_done", { before: done.before, expense: done.expense }));
 }
 
 /**
@@ -162,6 +171,7 @@ export function ItemRow({ item, compact }: { item: Item; compact?: boolean }) {
             {item.deadlineAt !== null && (
               <span className={urgency === "overdue" ? "overdue" : ""}>{F.deadline(item.deadlineAt, now)}</span>
             )}
+            {item.money && <span className="money-mark">{formatMoney(item.money.amount, item.money.currency)}</span>}
             <PriorityLabel priority={item.priority} />
             {item.status === "active" && <StatusLabel status="active" />}
             <ContentMarks item={item} />
@@ -172,9 +182,12 @@ export function ItemRow({ item, compact }: { item: Item; compact?: boolean }) {
             <span>
               {item.deletedAt !== null
                 ? t("in_trash")
-                : t("closed_at", F.deadline(item.completedAt ?? item.updatedAt, now))}
+                : item.money && item.status === "done"
+                  ? t("card_spent_on", F.deadline(item.completedAt ?? item.updatedAt, now))
+                  : t("closed_at", F.deadline(item.completedAt ?? item.updatedAt, now))}
             </span>
-            {item.deletedAt === null && <StatusLabel status={item.status} />}
+            {item.money && <span className="money-mark">{formatMoney(item.money.amount, item.money.currency)}</span>}
+            {item.deletedAt === null && !(item.money && item.status === "done") && <StatusLabel status={item.status} />}
           </div>
         )}
       </div>
@@ -185,7 +198,12 @@ export function ItemRow({ item, compact }: { item: Item; compact?: boolean }) {
               <IconLater />
             </button>
           )}
-          <button className="icon-btn done" onClick={done} title={t("swipe_done")} aria-label={t("swipe_done")}>
+          <button
+            className="icon-btn done"
+            onClick={done}
+            title={item.money ? t("action_paid") : t("swipe_done")}
+            aria-label={item.money ? t("action_paid") : t("swipe_done")}
+          >
             <IconCheck />
           </button>
         </div>

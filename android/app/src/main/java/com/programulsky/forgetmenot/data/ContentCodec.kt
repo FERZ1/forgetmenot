@@ -1,11 +1,14 @@
 package com.programulsky.forgetmenot.data
 
+import com.programulsky.forgetmenot.domain.Alert
 import com.programulsky.forgetmenot.domain.Attachment
 import com.programulsky.forgetmenot.domain.ChecklistEntry
 import com.programulsky.forgetmenot.domain.ContentRules
 import com.programulsky.forgetmenot.domain.Freq
 import com.programulsky.forgetmenot.domain.HistoryEntry
 import com.programulsky.forgetmenot.domain.Item
+import com.programulsky.forgetmenot.domain.Money
+import com.programulsky.forgetmenot.domain.MoneyRules
 import com.programulsky.forgetmenot.domain.Repeat
 import com.programulsky.forgetmenot.domain.RepeatRules
 import org.json.JSONArray
@@ -15,7 +18,8 @@ import java.time.Instant
 
 /**
  * Содержимое одной записи — как оно лежит в базе (data/ContentDatabase.kt):
- * категории, теги, чек-лист, вложения (этап 4), повтор и история (этап 5).
+ * категории, теги, чек-лист, вложения (этап 4), повтор и история (этап 5),
+ * сумма и способ напоминания (этап 6).
  */
 data class ContentParts(
     val categoryIds: List<String> = emptyList(),
@@ -24,17 +28,19 @@ data class ContentParts(
     val attachments: List<Attachment> = emptyList(),
     val repeat: Repeat? = null,
     val history: List<HistoryEntry> = emptyList(),
+    val money: Money? = null,
+    val alert: Alert = Alert.RING,
 ) {
     val isEmpty: Boolean
         get() = categoryIds.isEmpty() && tags.isEmpty() && checklist.isEmpty() && attachments.isEmpty() &&
-            repeat == null && history.isEmpty()
+            repeat == null && history.isEmpty() && money == null && alert == Alert.RING
 
     companion object {
         val EMPTY = ContentParts()
     }
 }
 
-fun Item.contentParts(): ContentParts = ContentParts(categoryIds, tags, checklist, attachments, repeat, history)
+fun Item.contentParts(): ContentParts = ContentParts(categoryIds, tags, checklist, attachments, repeat, history, money, alert)
 
 fun Item.withContent(parts: ContentParts): Item =
     copy(
@@ -44,6 +50,8 @@ fun Item.withContent(parts: ContentParts): Item =
         attachments = parts.attachments,
         repeat = parts.repeat,
         history = parts.history,
+        money = parts.money,
+        alert = parts.alert,
     )
 
 /** Сдвиг мест своих пунктов при объединении: они встают после серверных. */
@@ -65,6 +73,9 @@ fun mergeContent(server: ContentParts, local: ContentParts): ContentParts {
         // Повтор, заведённый здесь после обновления, — свой; иначе — серверный.
         repeat = local.repeat ?: server.repeat,
         history = RepeatRules.unionHistory(server.history, local.history),
+        // Так же сумма и способ напоминания (этап 6).
+        money = local.money ?: server.money,
+        alert = if (local.alert == Alert.QUIET) Alert.QUIET else server.alert,
     )
 }
 
@@ -98,6 +109,18 @@ object ContentCodec {
             .put("checklist", checklist)
             .put("attachments", files)
             .put("history", history)
+        val money = parts.money
+        if (money != null) {
+            o.put(
+                "money",
+                JSONObject()
+                    .put("amount", money.amount)
+                    .put("currency", money.currency)
+                    .put("category", money.category)
+                    .put("of", money.of ?: JSONObject.NULL),
+            )
+        }
+        if (parts.alert != Alert.RING) o.put("alert", parts.alert.wire)
         val rule = parts.repeat
         if (rule != null) {
             o.put(
@@ -155,10 +178,26 @@ object ContentCodec {
                         whenMarked = Instant.ofEpochMilli(it.getLong("when")),
                     )
                 },
+                money = moneyOf(o.optJSONObject("money")),
+                alert = Alert.fromWire(o.optString("alert", "ring")),
             )
         } catch (e: JSONException) {
             ContentParts.EMPTY
         }
+    }
+
+    /** Сумма из содержимого — в базе телефона и в записи с сервера одинаково. */
+    fun moneyOf(o: JSONObject?): Money? {
+        if (o == null || !o.has("amount")) return null
+        val of = if (o.isNull("of")) null else o.optString("of", "").ifEmpty { null }
+        return MoneyRules.clean(
+            Money(
+                amount = o.optLong("amount", 0L),
+                currency = o.optString("currency", "RUB"),
+                category = o.optString("category", "other"),
+                of = of,
+            ),
+        )
     }
 
     private fun ints(array: JSONArray?): List<Int> {

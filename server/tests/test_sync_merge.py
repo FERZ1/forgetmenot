@@ -323,3 +323,45 @@ class RepeatMergeTests(unittest.TestCase):
     def test_history_takes_part_in_same(self):
         self.assertFalse(same(item(history=[done(D1)]), item(history=[])))
         self.assertTrue(same(item(), item(history=[], repeat={})))
+
+
+VPS = {"amount": 59000, "currency": "RUB", "category": "server", "of": None}
+
+
+class MoneyMergeTests(unittest.TestCase):
+    """Сумма и способ напоминания (этап 6) сливаются по общему правилу."""
+
+    def test_old_app_without_money_keeps_it(self):
+        theirs = item(money=VPS, alert="quiet")
+        result = merge(item(), item(title="VPS Timeweb"), theirs)
+        self.assertTrue(result.ok)
+        self.assertEqual(result.merged["money"]["amount"], 59000)
+        self.assertEqual(result.merged["alert"], "quiet")
+
+    def test_amount_set_on_one_device_is_taken(self):
+        base = item(money={}, alert="ring")
+        result = merge(base, item(money=VPS, alert="quiet"), base)
+        self.assertTrue(result.ok)
+        self.assertEqual(result.merged["money"]["category"], "server")
+        self.assertEqual(result.merged["alert"], "quiet")
+
+    def test_amount_changed_differently_is_a_conflict(self):
+        base = item(money=VPS)
+        result = merge(base, item(money={**VPS, "amount": 64000}), item(money={**VPS, "amount": 61000}))
+        self.assertIn("money", result.conflicts)
+
+    def test_amount_removed_on_one_device_is_removed(self):
+        base = item(money=VPS)
+        result = merge(base, item(money={}), base)
+        self.assertTrue(result.ok)
+        self.assertEqual(result.merged["money"], {})
+
+    def test_money_and_alert_take_part_in_same(self):
+        self.assertFalse(same(item(money=VPS), item(money={})))
+        self.assertFalse(same(item(alert="quiet"), item(alert="ring")))
+        # Без поля — «звонком» и «без суммы», как было до этапа 6.
+        self.assertTrue(same(item(), item(money={}, alert="ring")))
+
+    def test_expense_link_is_kept(self):
+        paid = {**VPS, "of": "1b1e1c6a-2f33-4a0c-9d5f-9f43d1a0a111"}
+        self.assertEqual(normalize(item(money=paid))["money"]["of"], paid["of"])

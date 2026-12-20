@@ -13,6 +13,8 @@
     docker compose exec api python -m fmn.cli enable-user незнакомец
     docker compose exec api python -m fmn.cli key-info
     docker compose exec api python -m fmn.cli housekeeping
+    docker compose exec api python -m fmn.cli telegram-token      # токен бота, ввод скрытый
+    docker compose exec api python -m fmn.cli telegram-status
 
 Смена мастер-ключа описана в docs/security.md: она делается отдельным
 одноразовым контейнером, которому видны и старый, и новый ключ.
@@ -132,6 +134,8 @@ def passwd(args: argparse.Namespace) -> None:
             feed = conn.execute(
                 "delete from calendar_feeds where user_id = %s returning user_id", (row["id"],)
             ).fetchone()
+            # Telegram мог привязать и тот, кто узнал пароль: привязка — заново.
+            conn.execute("delete from telegram_links where user_id = %s", (row["id"],))
 
     print(f"Пароль для {args.login} изменён.")
     if args.keep_devices:
@@ -140,6 +144,7 @@ def passwd(args: argparse.Namespace) -> None:
         print(f"Отключено устройств: {revoked}. На каждом нужно войти заново с новым паролем.")
         if feed is not None:
             print("Лента календаря выключена: старая ссылка больше не работает. Включить заново — в настройках приложения.")
+        print("Telegram, если был подключён, отвязан: подключить заново — в настройках приложения.")
 
 
 def disable_user(args: argparse.Namespace) -> None:
@@ -161,6 +166,7 @@ def disable_user(args: argparse.Namespace) -> None:
             (row["id"],),
         ).fetchall())
         conn.execute("delete from calendar_feeds where user_id = %s", (row["id"],))
+        conn.execute("delete from telegram_links where user_id = %s", (row["id"],))
     print(f"Пользователь {args.login} отключён. Отключено устройств: {revoked}.")
     print("Данные сохранены. Включить обратно: enable-user (устройствам нужно будет войти заново).")
 
@@ -231,7 +237,17 @@ def rotate_master_key(args: argparse.Namespace) -> None:
             )
             rotated += 1
 
+        # Токен бота зашифрован ключом, выведенным из мастер-ключа, — его тоже на новый.
+        from .telegram import store as telegram_store
+
+        try:
+            token = telegram_store.rewrap_token(conn, old, new)
+        except crypto.DecryptionError:
+            token = False  # уже на новом ключе: прошлая попытка смены дошла до конца
+
     print(f"Переобёрнуто ключей: {rotated}, уже были на новом ключе: {skipped}.")
+    if token:
+        print("Токен бота Telegram перешифрован новым ключом.")
     print(f"Новый отпечаток: {new.fingerprint_hex}.")
     print("Теперь замените файл ключа на новый и перезапустите сервер — см. docs/security.md.")
 
@@ -313,6 +329,10 @@ def housekeeping(_: argparse.Namespace) -> None:
         ).fetchall()
         # Попытки регистрации нужны только для ограничения частоты за последний час.
         conn.execute("delete from registration_attempts where at < now() - interval '1 day'")
+        # Telegram: просроченные коды привязки, старые отметки об отправленном.
+        from .telegram import store as telegram_store
+
+        telegram_store.housekeeping(conn)
 
         stale = conn.execute(
             """
@@ -333,6 +353,41 @@ def housekeeping(_: argparse.Namespace) -> None:
         f"Удалено старых устройств: {len(stale)}. "
         f"Стёрто файлов удалённых вложений: {files}."
     )
+
+
+def telegram_token(args: argparse.Namespace) -> None:
+    """Задать токен бота Telegram (от @BotFather). Ввод скрытый: в историю команд
+    токен не попадает. В базе он хранится зашифрованным."""
+    from .telegram import store as telegram_store
+
+    with db.connection() as conn:
+        if args.clear:
+            telegram_store.clear_token(conn)
+            print("Токен удалён: бот замолчит в течение минуты.")
+            return
+        token = getpass.getpass("Токен бота от @BotFather (ввод не отображается): ").strip()
+        if not telegram_store.valid_token(token):
+            sys.exit("Это не похоже на токен бота: он выглядит как 123456789:AAH… Ничего не изменено.")
+        keys.master_key()
+        telegram_store.save_token(conn, token)
+    print("Токен сохранён. Сервис telegram подхватит его в течение минуты: "
+          "docker compose logs telegram покажет «бот @… запущен».")
+
+
+def telegram_status(_: argparse.Namespace) -> None:
+    with db.connection() as conn:
+        bot = conn.execute("select username, updated_at from telegram_bot where id = 1").fetchone()
+        linked = conn.execute(
+            "select u.login, l.linked_at from telegram_links l join users u on u.id = l.user_id order by l.linked_at"
+        ).fetchall()
+    if bot is None:
+        print("Токен бота не задан: python -m fmn.cli telegram-token")
+        return
+    name = f"@{bot['username']}" if bot["username"] else "ещё не запущен (проверьте docker compose logs telegram)"
+    print(f"Бот: {name}. Токен задан {bot['updated_at']:%d.%m.%Y %H:%M}.")
+    print(f"Подключено пользователей: {len(linked)}")
+    for row in linked:
+        print(f"  {row['login']:<20} с {row['linked_at']:%d.%m.%Y}")
 
 
 def reset_sync(_: argparse.Namespace) -> None:
@@ -391,6 +446,13 @@ def main(argv: list[str] | None = None) -> None:
 
     p = sub.add_parser("housekeeping", help="Корзина, статусы, старые попытки входа")
     p.set_defaults(func=housekeeping)
+
+    p = sub.add_parser("telegram-token", help="Задать токен бота Telegram (ввод скрытый)")
+    p.add_argument("--clear", action="store_true", help="Удалить токен и выключить бота")
+    p.set_defaults(func=telegram_token)
+
+    p = sub.add_parser("telegram-status", help="Бот Telegram и подключённые пользователи")
+    p.set_defaults(func=telegram_status)
 
     p = sub.add_parser("reset-sync", help="После восстановления базы: устройства выгрузят свои данные заново")
     p.set_defaults(func=reset_sync)

@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.programulsky.forgetmenot.alarm.AlarmScheduler
 import com.programulsky.forgetmenot.alarm.ReminderActions
+import com.programulsky.forgetmenot.domain.Alert
 import com.programulsky.forgetmenot.domain.AppTime
 import com.programulsky.forgetmenot.domain.Attachment
 import com.programulsky.forgetmenot.domain.Category
@@ -11,6 +12,8 @@ import com.programulsky.forgetmenot.domain.ContentRules
 import com.programulsky.forgetmenot.domain.Freq
 import com.programulsky.forgetmenot.domain.HistoryEntry
 import com.programulsky.forgetmenot.domain.Item
+import com.programulsky.forgetmenot.domain.Money
+import com.programulsky.forgetmenot.domain.MoneyRules
 import com.programulsky.forgetmenot.domain.Priority
 import com.programulsky.forgetmenot.domain.Reminders
 import com.programulsky.forgetmenot.domain.Repeat
@@ -103,6 +106,8 @@ class ItemsRepository(
         categoryIds: List<String> = emptyList(),
         tags: List<String> = emptyList(),
         repeat: Repeat? = null,
+        money: Money? = null,
+        alert: Alert = Alert.RING,
         now: Instant = Instant.now(),
     ): Item {
         val item = ContentRules.clean(
@@ -120,6 +125,8 @@ class ItemsRepository(
                     categoryIds = categoryIds,
                     tags = tags,
                     repeat = repeat,
+                    money = money,
+                    alert = alert,
                 ),
             ),
         )
@@ -157,14 +164,83 @@ class ItemsRepository(
      * «Готово». Повторяющаяся задача не закрывается: срок переезжает на
      * следующий раз, в историю ложится «сделано», чек-лист начинается заново.
      */
-    suspend fun markDone(id: String, now: Instant = Instant.now()): Pair<Item, Item>? = modify(id) { item ->
-        val rule = item.repeat
-        val deadline = item.deadlineAt
-        if (rule != null && deadline != null && item.isOpen) {
-            advanced(item, RepeatRules.afterDone(rule, deadline, now), done = true, now = now)
+    suspend fun markDone(id: String, now: Instant = Instant.now()): Pair<Item, Item>? =
+        complete(id, now)?.let { it.before to it.after }
+
+    /** Итог «Готово»: прежняя и новая версия записи и трата, если это был повторяющийся платёж. */
+    data class Completed(val before: Item, val after: Item, val expense: Item?)
+
+    /**
+     * «Готово» («Оплачено» у записи с суммой). У повторяющегося платежа ещё и
+     * записывается трата — отдельная выполненная запись с той же суммой и
+     * ссылкой на платёж; разовый платёж, закрываясь, сам становится тратой.
+     * Так же делают программа для Windows и сервер на кнопку в Telegram.
+     */
+    suspend fun complete(id: String, now: Instant = Instant.now()): Completed? {
+        var repeating = false
+        val (before, after) = modify(id) { item ->
+            val rule = item.repeat
+            val deadline = item.deadlineAt
+            if (rule != null && deadline != null && item.isOpen) {
+                repeating = true
+                advanced(item, RepeatRules.afterDone(rule, deadline, now), done = true, now = now)
+            } else {
+                item.copy(status = Status.DONE, completedAt = now, snoozeAt = null, updatedAt = now)
+            }
+        } ?: return null
+        val money = before.money
+        val expense = if (repeating && money != null) {
+            val paid = ContentRules.clean(
+                Item(
+                    id = UUID.randomUUID().toString(),
+                    title = before.title,
+                    status = Status.DONE,
+                    createdAt = now,
+                    updatedAt = now,
+                    completedAt = now,
+                    categoryIds = before.categoryIds,
+                    tags = before.tags,
+                    money = money.copy(of = before.id),
+                ),
+            )
+            withContext(Dispatchers.IO) {
+                saveContent(paid)
+                saveRow(paid, markDirty = true)
+            }
+            listener?.onLocalChange()
+            paid
         } else {
-            item.copy(status = Status.DONE, completedAt = now, snoozeAt = null, updatedAt = now)
+            null
         }
+        return Completed(before, after, expense)
+    }
+
+    /** «Отменить» после «Готово»: запись — как была, записанная трата — удаляется. */
+    suspend fun undoComplete(before: Item, expenseId: String?) {
+        put(before)
+        if (expenseId != null) deleteForever(expenseId)
+    }
+
+    /** Трата — уже потраченное (этап 6): выполненная запись с суммой на этот день. */
+    suspend fun recordExpense(title: String, money: Money, spentAt: Instant, now: Instant = Instant.now()): Item? {
+        val clean = ContentRules.cleanLine(title, Item.MAX_TITLE)
+        val amount = MoneyRules.clean(money.copy(of = null))
+        if (clean.isEmpty() || amount == null) return null
+        val item = Item(
+            id = UUID.randomUUID().toString(),
+            title = clean,
+            status = Status.DONE,
+            createdAt = now,
+            updatedAt = now,
+            completedAt = spentAt,
+            money = amount,
+        )
+        withContext(Dispatchers.IO) {
+            saveContent(item)
+            saveRow(item, markDirty = true)
+        }
+        listener?.onLocalChange()
+        return item
     }
 
     suspend fun setStatus(id: String, status: Status, now: Instant = Instant.now()): Pair<Item, Item>? {

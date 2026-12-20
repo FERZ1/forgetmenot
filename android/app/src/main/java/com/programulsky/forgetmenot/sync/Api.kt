@@ -93,6 +93,27 @@ class Api {
         call("DELETE", "${account.server}/api/v1/calendar-feed", account.token, body = null)
     }
 
+    /** Telegram (этап 6): состояние и настройки. */
+    suspend fun telegramState(account: AccountState): TelegramState =
+        Protocol.parseTelegramState(call("GET", "${account.server}/api/v1/telegram", account.token, body = null) as JSONObject)
+
+    /** Одноразовая ссылка t.me/<бот>?start=<код> — живёт 15 минут. */
+    suspend fun telegramLink(account: AccountState): String {
+        val reply = call("POST", "${account.server}/api/v1/telegram/link", account.token, body = null) as? JSONObject
+        val url = reply?.optString("url").orEmpty()
+        if (!url.startsWith("https://t.me/")) throw ServerException(200, "ответ без ссылки")
+        return url
+    }
+
+    suspend fun telegramUnlink(account: AccountState) {
+        call("DELETE", "${account.server}/api/v1/telegram/link", account.token, body = null)
+    }
+
+    suspend fun telegramSettings(account: AccountState, settings: TelegramSettings): TelegramState =
+        Protocol.parseTelegramState(
+            call("PUT", "${account.server}/api/v1/telegram/settings", account.token, Protocol.telegramSettingsJson(settings)) as JSONObject,
+        )
+
     /**
      * Загрузить файл вложения. Описание вложения должно быть уже на сервере
      * (запись синхронизирована), иначе — 404. Файл идёт потоком, не целиком в памяти.

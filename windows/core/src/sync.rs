@@ -123,6 +123,47 @@ pub enum FeedError {
     Unknown,
 }
 
+/// Почему не вышло с Telegram или переносом из бота (этап 6) — словами на экране.
+/// `rejected:<причина>` — сервер объяснил, что не так (например, не тот файл).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ServiceError {
+    #[error("notSignedIn")]
+    NotSignedIn,
+    #[error("needsLogin")]
+    NeedsLogin,
+    #[error("offline")]
+    Offline,
+    #[error("notConfigured")]
+    NotConfigured,
+    #[error("rejected:{0}")]
+    Rejected(String),
+    #[error("unknown")]
+    Unknown,
+}
+
+impl From<ApiError> for ServiceError {
+    fn from(e: ApiError) -> Self {
+        match e {
+            ApiError::Auth => ServiceError::NeedsLogin,
+            ApiError::Offline(_) => ServiceError::Offline,
+            ApiError::Server { code: 409, .. } => ServiceError::NotConfigured,
+            ApiError::Server { code: 422, detail } => ServiceError::Rejected(detail.unwrap_or_default()),
+            _ => ServiceError::Unknown,
+        }
+    }
+}
+
+impl From<FeedError> for ServiceError {
+    fn from(e: FeedError) -> Self {
+        match e {
+            FeedError::NotSignedIn => ServiceError::NotSignedIn,
+            FeedError::NeedsLogin => ServiceError::NeedsLogin,
+            FeedError::Offline => ServiceError::Offline,
+            FeedError::Unknown => ServiceError::Unknown,
+        }
+    }
+}
+
 impl From<ApiError> for FeedError {
     fn from(e: ApiError) -> Self {
         match e {
@@ -405,6 +446,40 @@ impl SyncEngine {
         self.api.feed_delete(&session).await.map_err(FeedError::from)
     }
 
+    // --------------------------------------------------------------- Telegram
+
+    pub async fn telegram_state(&self) -> Result<protocol::TelegramState, ServiceError> {
+        let session = self.feed_session()?;
+        Ok(self.api.telegram_state(&session).await?)
+    }
+
+    pub async fn telegram_link(&self) -> Result<String, ServiceError> {
+        let session = self.feed_session()?;
+        Ok(self.api.telegram_link(&session).await?)
+    }
+
+    pub async fn telegram_unlink(&self) -> Result<(), ServiceError> {
+        let session = self.feed_session()?;
+        Ok(self.api.telegram_unlink(&session).await?)
+    }
+
+    pub async fn telegram_settings(&self, settings: &protocol::TelegramSettings) -> Result<protocol::TelegramState, ServiceError> {
+        let session = self.feed_session()?;
+        Ok(self.api.telegram_settings(&session, settings).await?)
+    }
+
+    /// Перенос из платёжного бота; новые записи приезжают следующим обменом — он запускается сразу.
+    pub async fn import_payments_bot(
+        self: &Arc<Self>,
+        payments_csv: &str,
+        expenses_csv: &str,
+    ) -> Result<protocol::ImportResult, ServiceError> {
+        let session = self.feed_session()?;
+        let result = self.api.import_payments_bot(&session, payments_csv, expenses_csv).await?;
+        self.sync_now().await;
+        Ok(result)
+    }
+
     // -------------------------------------------------------------- конфликты
 
     /// Оставить версию этого компьютера: отправить её поверх серверной.
@@ -639,8 +714,8 @@ impl SyncEngine {
     /// перекачиваются с сервера — чтобы оно появилось и у тех, чья база его не несёт.
     fn prepare_content(&self) -> Result<(), SyncError> {
         if self.account.content_version() < account::CONTENT_VERSION {
-            // Новые поля записи (этап 5: повтор и история): прежняя версия их не
-            // хранила — тот же переход, что и на этап 4, ещё раз.
+            // Новые поля записи (этап 5 — повтор и история, этап 6 — сумма и способ
+            // напоминания): прежняя версия их не хранила — тот же переход, что и на этап 4.
             self.account.set_content_from_bases(false);
             self.account.set_content_refresh(false);
             self.account.set_content_ready(false);

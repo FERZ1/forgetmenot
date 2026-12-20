@@ -49,17 +49,21 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.programulsky.forgetmenot.R
 import com.programulsky.forgetmenot.data.CategoryProblem
 import com.programulsky.forgetmenot.data.parseReminders
+import com.programulsky.forgetmenot.domain.Alert
 import com.programulsky.forgetmenot.domain.AppTime
 import com.programulsky.forgetmenot.domain.CalendarDays
 import com.programulsky.forgetmenot.domain.ContentRules
 import com.programulsky.forgetmenot.domain.Freq
 import com.programulsky.forgetmenot.domain.Item
+import com.programulsky.forgetmenot.domain.Money
+import com.programulsky.forgetmenot.domain.MoneyRules
 import com.programulsky.forgetmenot.domain.Priority
 import com.programulsky.forgetmenot.domain.QuickWhen
 import com.programulsky.forgetmenot.domain.Reminders
@@ -93,16 +97,23 @@ private fun split(text: String): List<String> = if (text.isEmpty()) emptyList() 
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EditorScreen(vm: MainViewModel, id: String?, nav: Navigator, categoryId: String? = null, day: LocalDate? = null) {
+fun EditorScreen(
+    vm: MainViewModel,
+    id: String?,
+    nav: Navigator,
+    categoryId: String? = null,
+    day: LocalDate? = null,
+    payment: Boolean = false,
+) {
     val items by vm.items.collectAsStateWithLifecycle()
     val list = items
     Box(Modifier.fillMaxSize()) {
         when {
             list == null -> Unit
-            id == null -> EditorForm(vm, null, nav, categoryId, day)
+            id == null -> EditorForm(vm, null, nav, categoryId, day, payment)
             else -> {
                 val existing = list.firstOrNull { it.id == id }
-                if (existing != null) EditorForm(vm, existing, nav, null, null)
+                if (existing != null) EditorForm(vm, existing, nav, null, null, false)
             }
         }
     }
@@ -110,7 +121,15 @@ fun EditorScreen(vm: MainViewModel, id: String?, nav: Navigator, categoryId: Str
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator, categoryId: String?, day: LocalDate?) {
+private fun EditorForm(
+    vm: MainViewModel,
+    existing: Item?,
+    nav: Navigator,
+    categoryId: String?,
+    day: LocalDate?,
+    /** Новый платёж (из раздела «Платежи»): завтра в 10:00, напоминания как в боте, тихо. */
+    payment: Boolean,
+) {
     val context = LocalContext.current
     val p = LocalPalette.current
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -124,6 +143,7 @@ private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator, categ
         mutableLongStateOf(
             when {
                 // Из календаря — на выбранный день.
+                existing == null && payment -> QuickWhen.tomorrowMorning(openedAt).toEpochMilli()
                 existing == null && day != null -> CalendarDays.defaultOnDay(day, openedAt).toEpochMilli()
                 existing == null -> QuickWhen.default(openedAt).toEpochMilli()
                 else -> existing.deadlineAt?.toEpochMilli() ?: NO_DEADLINE
@@ -134,8 +154,17 @@ private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator, categ
     var priority by rememberSaveable { mutableStateOf((existing?.priority ?: Priority.NORMAL).wire) }
     var reminders by rememberSaveable {
         mutableStateOf(
-            (existing?.reminders?.takeIf { it.isNotEmpty() } ?: Reminders.DEFAULT_OFFSETS).joinToString(","),
+            (
+                existing?.reminders?.takeIf { it.isNotEmpty() }
+                    ?: if (existing == null && payment) MoneyRules.PAYMENT_OFFSETS else Reminders.DEFAULT_OFFSETS
+                ).joinToString(","),
         )
+    }
+    var amountText by rememberSaveable { mutableStateOf(existing?.money?.let { MoneyRules.input(it.amount) }.orEmpty()) }
+    var currency by rememberSaveable { mutableStateOf(existing?.money?.currency ?: "RUB") }
+    var spendCategory by rememberSaveable { mutableStateOf(existing?.money?.category ?: "other") }
+    var alert by rememberSaveable {
+        mutableStateOf((existing?.alert ?: if (existing == null && payment) Alert.QUIET else Alert.RING).wire)
     }
     var categoryIds by rememberSaveable {
         mutableStateOf(joined(existing?.categoryIds ?: listOfNotNull(categoryId)))
@@ -152,7 +181,27 @@ private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator, categ
     val rule = decodeRule(ruleText)
     val offsets = parseReminders(reminders)
     val chosenPriority = Priority.fromWire(priority)
-    val canSave = title.isNotBlank()
+    val amount = MoneyRules.parse(amountText)
+    val amountBad = amountText.isNotBlank() && amount == null
+    val chosenAlert = Alert.fromWire(alert)
+    val canSave = title.isNotBlank() && !amountBad
+
+    fun moneyToSave(): Money? =
+        amount?.let { (cents, _) -> Money(cents, currency, spendCategory, existing?.money?.of) }
+
+    /** Сумма впервые появилась у новой записи — это платёж: тихо и напоминания как в боте. */
+    fun onAmount(text: String) {
+        val was = MoneyRules.parse(amountText) != null
+        val parsed = MoneyRules.parse(text)
+        amountText = text
+        if (parsed != null && Regex("[$€]|usd|eur|долл|евро", RegexOption.IGNORE_CASE).containsMatchIn(text)) {
+            currency = parsed.second
+        }
+        if (existing == null && !was && parsed != null) {
+            if (Reminders.clean(offsets) == Reminders.DEFAULT_OFFSETS) reminders = MoneyRules.PAYMENT_OFFSETS.joinToString(",")
+            alert = Alert.QUIET.wire
+        }
+    }
 
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
@@ -174,7 +223,10 @@ private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator, categ
     fun save() {
         if (!canSave) return
         if (existing == null) {
-            vm.create(title, body, deadlineAt, chosenPriority, offsets, chosenCategories, chosenTags, repeatToSave()) { created ->
+            vm.create(
+                title, body, deadlineAt, chosenPriority, offsets, chosenCategories, chosenTags, repeatToSave(),
+                moneyToSave(), chosenAlert,
+            ) { created ->
                 // При первой задаче со сроком объясняем, что разрешить, чтобы звонок точно прозвучал.
                 if (created.deadlineAt != null && !settings.permissionsIntroShown) {
                     vm.updateSettings { it.copy(permissionsIntroShown = true) }
@@ -194,6 +246,8 @@ private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator, categ
                     categoryIds = chosenCategories,
                     tags = chosenTags,
                     repeat = repeatToSave(),
+                    money = moneyToSave(),
+                    alert = chosenAlert,
                     // Новый срок — новый отсчёт: прежний повтор звонка больше не к месту.
                     snoozeAt = if (deadlineAt == existing.deadlineAt) existing.snoozeAt else null,
                     updatedAt = Instant.now(),
@@ -206,7 +260,17 @@ private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator, categ
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(if (existing == null) R.string.editor_new else R.string.editor_edit)) },
+                title = {
+                    Text(
+                        stringResource(
+                            when {
+                                existing != null -> R.string.editor_edit
+                                payment -> R.string.payments_new
+                                else -> R.string.editor_new
+                            },
+                        ),
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = { nav.back() }) {
                         Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cancel))
@@ -270,6 +334,40 @@ private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator, categ
                 )
             }
 
+            EditorSection(stringResource(R.string.field_amount))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { onAmount(it.take(30)) },
+                    placeholder = { Text("590") },
+                    isError = amountBad,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.weight(1f),
+                )
+                for (c in MoneyRules.CURRENCIES) {
+                    Chip(MoneyRules.sign(c), selected = currency == c, onClick = { currency = c })
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                stringResource(if (amountBad) R.string.amount_bad else R.string.amount_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (amountBad) p.burning else p.ink2,
+            )
+            if (amount != null) {
+                EditorSection(stringResource(R.string.field_spend_category))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (code in MoneyRules.CATEGORIES) {
+                        Chip(
+                            "${MoneyRules.EMOJI[code].orEmpty()} ${Format.spend(context, code)}",
+                            selected = spendCategory == code,
+                            onClick = { spendCategory = code },
+                        )
+                    }
+                }
+            }
+
             if (deadlineAt != null) {
                 EditorSection(stringResource(R.string.field_repeat))
                 RepeatPicker(rule, deadlineAt) { ruleText = encodeRule(it) }
@@ -310,7 +408,7 @@ private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator, categ
             if (deadlineAt != null) {
                 EditorSection(stringResource(R.string.field_reminders))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (offset in Reminders.EDITOR_CHOICES) {
+                    for (offset in if (amount != null) MoneyRules.PAYMENT_CHOICES else Reminders.EDITOR_CHOICES) {
                         val on = offset in offsets
                         Chip(
                             Format.reminder(context, offset),
@@ -321,11 +419,21 @@ private fun EditorForm(vm: MainViewModel, existing: Item?, nav: Navigator, categ
                             },
                         )
                     }
+                    val defaults = if (amount != null) MoneyRules.PAYMENT_OFFSETS else Reminders.DEFAULT_OFFSETS
                     Chip(
                         stringResource(R.string.reminders_default),
-                        selected = Reminders.clean(offsets) == Reminders.DEFAULT_OFFSETS,
-                        onClick = { reminders = Reminders.DEFAULT_OFFSETS.joinToString(",") },
+                        selected = Reminders.clean(offsets) == defaults,
+                        onClick = { reminders = defaults.joinToString(",") },
                     )
+                }
+                EditorSection(stringResource(R.string.field_alert))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip(stringResource(R.string.alert_ring), selected = chosenAlert == Alert.RING, onClick = { alert = Alert.RING.wire })
+                    Chip(stringResource(R.string.alert_quiet), selected = chosenAlert == Alert.QUIET, onClick = { alert = Alert.QUIET.wire })
+                }
+                if (chosenAlert == Alert.QUIET) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(stringResource(R.string.alert_quiet_hint), style = MaterialTheme.typography.bodySmall, color = p.ink2)
                 }
                 if (Reminders.anySilent(deadlineAt, offsets, Instant.now(), chosenPriority, settings.quiet)) {
                     Spacer(Modifier.height(8.dp))

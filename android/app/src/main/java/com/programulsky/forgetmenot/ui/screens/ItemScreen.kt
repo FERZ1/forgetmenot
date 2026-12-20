@@ -7,13 +7,13 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.FileProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -55,12 +55,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.programulsky.forgetmenot.R
+import com.programulsky.forgetmenot.domain.Alert
 import com.programulsky.forgetmenot.domain.AppTime
 import com.programulsky.forgetmenot.domain.Attachment
 import com.programulsky.forgetmenot.domain.Item
 import com.programulsky.forgetmenot.domain.Lists
+import com.programulsky.forgetmenot.domain.MoneyRules
 import com.programulsky.forgetmenot.domain.Reminders
 import com.programulsky.forgetmenot.domain.Status
 import com.programulsky.forgetmenot.domain.UrgencyScale
@@ -80,11 +83,11 @@ import com.programulsky.forgetmenot.ui.components.attachProblemText
 import com.programulsky.forgetmenot.ui.components.fetchProblemText
 import com.programulsky.forgetmenot.ui.components.showUndo
 import com.programulsky.forgetmenot.ui.theme.LocalPalette
-import kotlinx.coroutines.launch
 import java.io.IOException
 import java.time.Instant
 import java.time.LocalDateTime
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 /** Карточка задачи: срок с полосой пройденного времени, текст, чек-лист, вложения, напоминания, действия. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -255,6 +258,10 @@ fun ItemScreen(vm: MainViewModel, id: String, nav: Navigator) {
                     }
                 }
 
+                if (item.money != null) {
+                    Spacer(Modifier.height(16.dp))
+                    MoneyBlock(item, items.orEmpty(), now, onOpen = { nav.open(it) })
+                }
                 val deadline = item.deadlineAt
                 if (deadline != null) {
                     Spacer(Modifier.height(16.dp))
@@ -296,9 +303,11 @@ fun ItemScreen(vm: MainViewModel, id: String, nav: Navigator) {
                     Text(stringResource(R.string.field_reminders), style = MaterialTheme.typography.titleSmall, color = p.ink2)
                     Spacer(Modifier.height(8.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (offset in item.reminders) {
+                        val pills = item.reminders.map { Format.reminder(context, it) } +
+                            listOfNotNull(if (item.alert == Alert.QUIET) stringResource(R.string.alert_quiet) else null)
+                        for (label in pills) {
                             Text(
-                                Format.reminder(context, offset),
+                                label,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = p.ink,
                                 modifier = Modifier
@@ -346,11 +355,11 @@ fun ItemScreen(vm: MainViewModel, id: String, nav: Navigator) {
                                 // Повторяющаяся задача не закрывается, а переезжает — подтверждение говорит, куда.
                                 val message = Format.doneMessage(context, item, Instant.now())
                                 vm.markDone(item.id)
-                                scope.launch { snackbar.showUndo(message, context.getString(R.string.undo)) { vm.put(item) } }
+                                scope.launch { snackbar.showUndo(message, context.getString(R.string.undo)) { vm.undoDone(item) } }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = p.ok),
                             modifier = Modifier.weight(1f),
-                        ) { Text(stringResource(R.string.action_done_card)) }
+                        ) { Text(stringResource(if (item.money != null) R.string.action_paid else R.string.action_done_card)) }
                         if (deadline != null) {
                             Box(Modifier.weight(1f)) {
                                 OutlinedButton(onClick = { postponeMenu = true }, modifier = Modifier.fillMaxWidth()) {
@@ -435,6 +444,59 @@ private fun DeadlineBlock(item: Item, deadline: Instant, now: Instant) {
             }
             Spacer(Modifier.height(10.dp))
             ProgressLine(progress.toFloat(), p.urgency(urgency))
+        }
+    }
+}
+
+/** Сумма записи: у платежа — статья и оплаты, у траты — день и платёж, за который она. */
+@Composable
+private fun MoneyBlock(item: Item, items: List<Item>, now: Instant, onOpen: (String) -> Unit) {
+    val context = LocalContext.current
+    val p = LocalPalette.current
+    val money = item.money ?: return
+    val payment = money.of?.let { id -> items.firstOrNull { it.id == id } }
+    val paid = if (item.status != Status.DONE) MoneyRules.paidFor(items, item.id).take(6) else emptyList()
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(p.surface)
+            .padding(16.dp),
+    ) {
+        Text(MoneyRules.format(money), style = MaterialTheme.typography.headlineSmall, color = p.ink)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "${MoneyRules.EMOJI[money.category].orEmpty()} ${Format.spend(context, money.category)}",
+            style = MaterialTheme.typography.bodyMedium,
+            color = p.ink2,
+        )
+        if (item.status == Status.DONE) {
+            Text(
+                stringResource(R.string.card_spent_on, Format.deadline(context, item.completedAt ?: item.updatedAt, now)),
+                style = MaterialTheme.typography.bodyMedium,
+                color = p.ink2,
+            )
+        }
+        if (payment != null) {
+            TextButton(onClick = { onOpen(payment.id) }, contentPadding = PaddingValues(0.dp)) {
+                Text(stringResource(R.string.card_payment_of, payment.title))
+            }
+        }
+        if (paid.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Text(stringResource(R.string.card_paid_history), style = MaterialTheme.typography.titleSmall, color = p.ink2)
+            for (e in paid) {
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                    Text("✓ ", color = p.ok)
+                    Text(
+                        Format.deadline(context, e.completedAt ?: e.updatedAt, now),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = p.ink,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(e.money?.let(MoneyRules::format).orEmpty(), style = MaterialTheme.typography.bodyMedium, color = p.ink2)
+                }
+            }
         }
     }
 }

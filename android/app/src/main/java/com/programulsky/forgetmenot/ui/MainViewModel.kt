@@ -11,6 +11,7 @@ import com.programulsky.forgetmenot.data.AttachProblem
 import com.programulsky.forgetmenot.data.CategoryException
 import com.programulsky.forgetmenot.data.CategoryProblem
 import com.programulsky.forgetmenot.data.FileEntity
+import com.programulsky.forgetmenot.data.ItemsRepository
 import com.programulsky.forgetmenot.data.SettingsState
 import com.programulsky.forgetmenot.sync.Api
 import com.programulsky.forgetmenot.sync.AuthException
@@ -19,15 +20,21 @@ import com.programulsky.forgetmenot.sync.FeedState
 import com.programulsky.forgetmenot.sync.RemoteDevice
 import com.programulsky.forgetmenot.sync.ServerException
 import com.programulsky.forgetmenot.sync.SyncStatus
+import com.programulsky.forgetmenot.sync.TelegramSettings
+import com.programulsky.forgetmenot.sync.TelegramState
+import com.programulsky.forgetmenot.domain.Alert
 import com.programulsky.forgetmenot.domain.Attachment
 import com.programulsky.forgetmenot.domain.Category
 import com.programulsky.forgetmenot.domain.ContentRules
 import com.programulsky.forgetmenot.domain.Item
+import com.programulsky.forgetmenot.domain.Money
 import com.programulsky.forgetmenot.domain.Postpone
 import com.programulsky.forgetmenot.domain.Priority
 import com.programulsky.forgetmenot.domain.Repeat
 import com.programulsky.forgetmenot.domain.Status
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -164,6 +171,19 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
 
     suspend fun feedDelete(): FeedResult<Unit> = feedCall { c.api.feedDelete(it) }
 
+    // ------------------------------------------------------------------ Telegram
+
+    /** Telegram (этап 6): состояние и настройки или почему не вышло. */
+    suspend fun telegramState(): FeedResult<TelegramState> = feedCall { c.api.telegramState(it) }
+
+    /** Ссылка для привязки: её открывает Telegram, там — «Запустить». 409 — бот на сервере не настроен. */
+    suspend fun telegramLink(): FeedResult<String> = feedCall { c.api.telegramLink(it) }
+
+    suspend fun telegramUnlink(): FeedResult<Unit> = feedCall { c.api.telegramUnlink(it) }
+
+    suspend fun telegramSettings(settings: TelegramSettings): FeedResult<TelegramState> =
+        feedCall { c.api.telegramSettings(it, settings) }
+
     private suspend fun <T> feedCall(block: suspend (AccountState) -> T): FeedResult<T> {
         val account = c.account.current
         if (account == null || c.account.needsLogin) return FeedResult(problem = FeedProblem.NEEDS_SERVER)
@@ -203,10 +223,12 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
         categoryIds: List<String> = emptyList(),
         tags: List<String> = emptyList(),
         repeat: Repeat? = null,
+        money: Money? = null,
+        alert: Alert = Alert.RING,
         onCreated: (Item) -> Unit = {},
     ) {
         viewModelScope.launch {
-            val item = c.repository.create(title, body, deadlineAt, priority, reminders, categoryIds, tags, repeat)
+            val item = c.repository.create(title, body, deadlineAt, priority, reminders, categoryIds, tags, repeat, money, alert)
             onCreated(item)
         }
     }
@@ -315,8 +337,24 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
         c.appScope.launch { c.repository.put(item) }
     }
 
+    /** «Готово» в работе: «Отменить» дожидается его, чтобы убрать и записанную трату. */
+    private val completing = java.util.concurrent.ConcurrentHashMap<String, Deferred<ItemsRepository.Completed?>>()
+
     fun markDone(id: String) {
-        c.appScope.launch { c.repository.markDone(id) }
+        completing[id] = c.appScope.async { c.repository.complete(id) }
+    }
+
+    /** «Отменить» после «Готово» («Оплачено»): запись — как была, трата платежа — удалена. */
+    fun undoDone(before: Item) {
+        c.appScope.launch {
+            val done = completing.remove(before.id)?.await()
+            c.repository.undoComplete(before, done?.expense?.id)
+        }
+    }
+
+    /** Записать трату (этап 6). */
+    fun recordExpense(title: String, money: Money, spentAt: Instant, onDone: (Item?) -> Unit = {}) {
+        viewModelScope.launch { onDone(c.repository.recordExpense(title, money, spentAt)) }
     }
 
     fun setStatus(id: String, status: Status) {

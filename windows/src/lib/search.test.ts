@@ -6,7 +6,7 @@ function item(id: string, extra: Partial<Item> = {}): Item {
   return {
     id, title: id, body: "", deadlineAt: null, status: "planned", priority: "normal", reminders: [],
     createdAt: 0, updatedAt: 0, completedAt: null, deletedAt: null, snoozeAt: null,
-    categoryIds: [], tags: [], checklist: [], attachments: [], repeat: null, history: [], ...extra,
+    categoryIds: [], tags: [], checklist: [], attachments: [], repeat: null, history: [], money: null, alert: "ring", ...extra,
   };
 }
 

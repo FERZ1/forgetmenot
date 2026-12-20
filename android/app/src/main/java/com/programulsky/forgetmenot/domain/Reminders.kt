@@ -119,6 +119,8 @@ object Reminders {
         if (snooze != null && snooze.isAfter(after)) {
             fires += Fire(at = snooze, offsetMin = 0, kind = FireKind.SNOOZE, silent = false)
         }
+        // «Напоминать уведомлением» (этап 6): уведомление без звонка.
+        if (item.alert == Alert.QUIET) return fires.map { it.copy(silent = true) }.sortedBy { it.at }
         return fires.sortedBy { it.at }
     }
 

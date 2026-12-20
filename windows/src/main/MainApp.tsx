@@ -19,6 +19,8 @@ import { CategoryBody, sortedCategories } from "../panel/screens/Categories";
 import { DaysList, QuickAdd, TodayList } from "../panel/screens/Home";
 import { ArchiveBody, EmptyTrashButton, NotesBody, TrashBody } from "../panel/screens/Lists";
 import { CalendarBody } from "../panel/screens/Calendar";
+import { PaymentsBody } from "../panel/screens/Payments";
+import { overview } from "../lib/money";
 import { SearchResults } from "../panel/screens/Search";
 import { Welcome } from "../panel/screens/Welcome";
 
@@ -28,6 +30,7 @@ type View =
   | { kind: "calendar" }
   | { kind: "all" }
   | { kind: "notes" }
+  | { kind: "payments" }
   | { kind: "archive" }
   | { kind: "trash" }
   | { kind: "category"; id: string };
@@ -41,6 +44,8 @@ interface Counts {
   week: number;
   all: number;
   notes: number;
+  /** Платежи: просроченные и ближайшие 30 дней. */
+  payments: number;
   trash: number;
   categories: Map<string, number>;
 }
@@ -53,6 +58,10 @@ function countViews(items: Parameters<typeof D.today>[0], now: number): Counts {
     week: week.overdue.length + week.days.reduce((n, d) => n + d.items.length, 0),
     all: items.filter(isOpen).length,
     notes: today.notesTotal,
+    payments: (() => {
+      const o = overview(items, now);
+      return o.overdue.length + o.soon.length;
+    })(),
     trash: items.filter((i) => i.deletedAt !== null).length,
     categories: categoryCounts(items),
   };
@@ -152,6 +161,7 @@ function Sidebar({
           {nav({ kind: "calendar" }, t("calendar"))}
           {nav({ kind: "all" }, t("nav_all"), counts.all)}
           {nav({ kind: "notes" }, t("nav_notes"), counts.notes)}
+          {nav({ kind: "payments" }, t("payments_title"), counts.payments)}
         </nav>
         <div className="side-title">
           <span>{t("categories")}</span>
@@ -210,6 +220,8 @@ function ViewBody({ view }: { view: View }) {
       return <DaysList items={snap.items} showNotes />;
     case "notes":
       return <NotesBody />;
+    case "payments":
+      return <PaymentsBody />;
     case "archive":
       return <ArchiveBody />;
     case "trash":
@@ -231,6 +243,8 @@ function viewTitle(view: View, ctx: Ctx): string {
       return t("nav_all");
     case "notes":
       return t("nav_notes");
+    case "payments":
+      return t("payments_title");
     case "archive":
       return t("nav_archive");
     case "trash":
@@ -293,6 +307,7 @@ export function MainApp() {
         case "item":
         case "settings":
         case "categories":
+        case "expense":
           guard(() => setPane([r]));
           break;
         case "edit": {
@@ -308,6 +323,7 @@ export function MainApp() {
         case "archive":
         case "trash":
         case "calendar":
+        case "payments":
           setQuery("");
           setView({ kind: r.name });
           break;
@@ -334,7 +350,7 @@ export function MainApp() {
 
   const newEntry = useCallback(() => {
     const v = viewRef.current;
-    push({ name: "edit", categoryId: v.kind === "category" ? v.id : undefined });
+    push({ name: "edit", categoryId: v.kind === "category" ? v.id : undefined, payment: v.kind === "payments" || undefined });
   }, [push]);
 
   const selectView = useCallback((v: View) => {
@@ -400,7 +416,7 @@ export function MainApp() {
 
   const searching = query.trim() !== "";
   const top = pane[pane.length - 1];
-  const quickAdd = !searching && view.kind !== "archive" && view.kind !== "trash" && view.kind !== "calendar";
+  const quickAdd = !searching && view.kind !== "archive" && view.kind !== "trash" && view.kind !== "calendar" && view.kind !== "payments";
 
   return (
     <AppContext.Provider value={ctx}>

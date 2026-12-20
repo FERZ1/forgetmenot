@@ -14,6 +14,7 @@ import { Editor } from "./screens/Editor";
 import { Home } from "./screens/Home";
 import { ItemCard } from "./screens/ItemCard";
 import { ArchiveList, NotesList, TrashList } from "./screens/Lists";
+import { ExpenseScreen, PaymentsScreen } from "./screens/Payments";
 import { CalendarScreen } from "./screens/Calendar";
 import { SearchScreen } from "./screens/Search";
 import { SettingsScreen } from "./screens/Settings";
@@ -22,7 +23,9 @@ import { Welcome } from "./screens/Welcome";
 export type Route =
   | { name: "home" }
   | { name: "item"; id: string }
-  | { name: "edit"; id?: string; title?: string; categoryId?: string; day?: number }
+  | { name: "edit"; id?: string; title?: string; categoryId?: string; day?: number; payment?: boolean }
+  | { name: "payments" }
+  | { name: "expense" }
   | { name: "calendar" }
   | { name: "notes" }
   | { name: "archive" }
@@ -311,7 +314,11 @@ export function Screen({ route }: { route: Route }) {
     case "item":
       return <ItemCard id={route.id} />;
     case "edit":
-      return <Editor id={route.id} title={route.title} categoryId={route.categoryId} day={route.day} />;
+      return <Editor id={route.id} title={route.title} categoryId={route.categoryId} day={route.day} payment={route.payment} />;
+    case "payments":
+      return <PaymentsScreen />;
+    case "expense":
+      return <ExpenseScreen />;
     case "calendar":
       return <CalendarScreen />;
     case "notes":

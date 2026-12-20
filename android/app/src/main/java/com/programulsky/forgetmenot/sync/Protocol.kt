@@ -1,6 +1,8 @@
 package com.programulsky.forgetmenot.sync
 
+import com.programulsky.forgetmenot.data.ContentCodec
 import com.programulsky.forgetmenot.data.ContentParts
+import com.programulsky.forgetmenot.domain.Alert
 import com.programulsky.forgetmenot.domain.Attachment
 import com.programulsky.forgetmenot.domain.Category
 import com.programulsky.forgetmenot.domain.ChecklistEntry
@@ -8,6 +10,7 @@ import com.programulsky.forgetmenot.domain.ContentRules
 import com.programulsky.forgetmenot.domain.Freq
 import com.programulsky.forgetmenot.domain.HistoryEntry
 import com.programulsky.forgetmenot.domain.Item
+import com.programulsky.forgetmenot.domain.Money
 import com.programulsky.forgetmenot.domain.Priority
 import com.programulsky.forgetmenot.domain.Reminders
 import com.programulsky.forgetmenot.domain.Repeat
@@ -48,9 +51,11 @@ data class ServerItem(
     val attachments: List<Attachment> = emptyList(),
     val repeat: Repeat? = null,
     val history: List<HistoryEntry> = emptyList(),
+    val money: Money? = null,
+    val alert: Alert = Alert.RING,
 ) {
     /** Содержимое записи по версии сервера. */
-    val content: ContentParts get() = ContentParts(categoryIds, tags, checklist, attachments, repeat, history)
+    val content: ContentParts get() = ContentParts(categoryIds, tags, checklist, attachments, repeat, history, money, alert)
 
     /** Задача на телефоне по версии сервера; повтор звонка — только местный, он сохраняется. */
     fun toItem(local: Item?): Item = Item(
@@ -72,6 +77,8 @@ data class ServerItem(
         attachments = attachments,
         repeat = if (deadlineAt == null) null else repeat,
         history = history,
+        money = money,
+        alert = alert,
     )
 }
 
@@ -82,6 +89,22 @@ data class FeedState(
     val lastFetchedAt: Instant? = null,
     val lastFetchedFrom: String? = null,
     val fetchCount: Long = 0,
+)
+
+/** Telegram (этап 6): что присылать. [summaryAt] — «09:00». */
+data class TelegramSettings(
+    val payments: Boolean = true,
+    val tasks: Boolean = true,
+    val summary: Boolean = true,
+    val summaryAt: String = "09:00",
+)
+
+/** Telegram: настроен ли бот на сервере ([bot] — «@имя»), привязан ли чат, что присылать. */
+data class TelegramState(
+    val available: Boolean,
+    val bot: String? = null,
+    val linked: Boolean = false,
+    val settings: TelegramSettings = TelegramSettings(),
 )
 
 data class SyncResultEntry(
@@ -193,7 +216,16 @@ object Protocol {
             // Без срока повтора не бывает: ContentRules.clean его уже снял.
             .put("repeat", nullable(clean.repeat?.let(::repeatJson)))
             .put("history", historyJson(clean.history))
+            // Этап 6: null — «без суммы».
+            .put("money", nullable(clean.money?.let(::moneyJson)))
+            .put("alert", clean.alert.wire)
     }
+
+    fun moneyJson(money: Money): JSONObject = JSONObject()
+        .put("amount", money.amount)
+        .put("currency", money.currency)
+        .put("category", money.category)
+        .put("of", nullable(money.of))
 
     fun repeatJson(rule: Repeat): JSONObject = JSONObject()
         .put("freq", rule.freq.wire)
@@ -243,6 +275,28 @@ object Protocol {
         fetchCount = o.optLong("fetch_count", 0L),
     )
 
+    /** Telegram из ответа сервера (GET /api/v1/telegram). Время сводки — без секунд. */
+    fun parseTelegramState(o: JSONObject): TelegramState {
+        val s = o.optJSONObject("settings") ?: JSONObject()
+        return TelegramState(
+            available = o.optBoolean("available", false),
+            bot = o.str("bot"),
+            linked = o.optBoolean("linked", false),
+            settings = TelegramSettings(
+                payments = s.optBoolean("payments", true),
+                tasks = s.optBoolean("tasks", true),
+                summary = s.optBoolean("summary", true),
+                summaryAt = (s.str("summary_at") ?: "09:00").take(5),
+            ),
+        )
+    }
+
+    fun telegramSettingsJson(s: TelegramSettings): JSONObject = JSONObject()
+        .put("payments", s.payments)
+        .put("tasks", s.tasks)
+        .put("summary", s.summary)
+        .put("summary_at", s.summaryAt)
+
     fun categoryJson(category: Category): JSONObject = JSONObject()
         .put("id", category.id)
         .put("name", category.name)
@@ -282,7 +336,7 @@ object Protocol {
         }
     }
 
-    /** Содержимое (этапы 4 и 5) из записи — серверной или базы, сохранённой телефоном. Нет полей — пусто. */
+    /** Содержимое (этапы 4–6) из записи — серверной или базы, сохранённой телефоном. Нет полей — пусто. */
     fun contentOf(o: JSONObject): ContentParts = ContentParts(
         categoryIds = strings(o.optJSONArray("category_ids")),
         tags = strings(o.optJSONArray("tags")),
@@ -290,6 +344,8 @@ object Protocol {
         attachments = attachmentsOf(o.optJSONArray("attachments")),
         repeat = repeatOf(o.optJSONObject("repeat")),
         history = historyOf(o.optJSONArray("history")),
+        money = ContentCodec.moneyOf(o.optJSONObject("money")),
+        alert = Alert.fromWire(o.str("alert")),
     )
 
     fun parseCategory(o: JSONObject): Category? {
@@ -329,6 +385,8 @@ object Protocol {
                 attachments = content.attachments,
                 repeat = content.repeat,
                 history = content.history,
+                money = content.money,
+                alert = content.alert,
             )
         }
     }

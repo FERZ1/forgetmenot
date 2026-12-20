@@ -14,8 +14,8 @@ use uuid::Uuid;
 
 use crate::files::{self, FileError, Files};
 use crate::model::{
-    clean_color, clean_line, take_chars, Attachment, Category, ChecklistEntry, Content, Item, ItemRow, Priority, Status,
-    MAX_ATTACHMENTS, MAX_BODY, MAX_CATEGORY_NAME, MAX_CHECKLIST, MAX_CHECKLIST_TEXT, MAX_TITLE,
+    clean_color, clean_line, take_chars, Alert, Attachment, Category, ChecklistEntry, Content, Item, ItemRow, Money,
+    Priority, Status, MAX_ATTACHMENTS, MAX_BODY, MAX_CATEGORY_NAME, MAX_CHECKLIST, MAX_CHECKLIST_TEXT, MAX_TITLE,
 };
 use crate::reminders;
 use crate::repeat;
@@ -348,10 +348,71 @@ impl Repo {
     /// «Готово». Повторяющаяся задача не закрывается: срок переезжает на
     /// следующий раз, в историю ложится «сделано», чек-лист сбрасывается.
     pub fn mark_done(&self, id: &str, now: i64) -> Result<Option<(Item, Item)>> {
-        self.modify(id, |i| match repeating(i) {
-            Some((rule, deadline)) => advanced(i, repeat::after_done(rule, deadline, now), true, now),
-            None => Item { status: Status::Done, completed_at: Some(now), snooze_at: None, updated_at: now, ..i.clone() },
-        })
+        Ok(self.complete(id, now)?.map(|c| (c.before, c.after)))
+    }
+
+    /// «Готово» («Оплачено» у записи с суммой). У повторяющегося платежа ещё и
+    /// записывается трата — отдельная выполненная запись с той же суммой и ссылкой
+    /// на платёж; разовый платёж, закрываясь, сам становится тратой. Так же делает
+    /// сервер на кнопку в Telegram (server/fmn/item_actions.py).
+    pub fn complete(&self, id: &str, now: i64) -> Result<Option<Completed>> {
+        let Some(before) = self.get(id)? else { return Ok(None) };
+        let after = match repeating(&before) {
+            Some((rule, deadline)) => advanced(&before, repeat::after_done(rule, deadline, now), true, now),
+            None => Item { status: Status::Done, completed_at: Some(now), snooze_at: None, updated_at: now, ..before.clone() },
+        };
+        self.save(&after, true)?;
+        let mut ids = vec![id.to_string()];
+        let expense = match (repeating(&before), &before.content.money) {
+            (Some(_), Some(money)) => {
+                let paid = expense_of(&before, money, now);
+                self.save(&paid, true)?;
+                ids.push(paid.id.clone());
+                Some(paid.id)
+            }
+            _ => None,
+        };
+        self.changed(ids, true);
+        Ok(Some(Completed { before, after, expense }))
+    }
+
+    /// «Отменить» после «Готово»: запись — как была, записанная трата — удаляется.
+    pub fn undo_complete(&self, before: &Item, expense: Option<&str>, now: i64) -> Result<()> {
+        self.put(before)?;
+        if let Some(expense) = expense {
+            self.delete_forever(expense, now)?;
+        }
+        Ok(())
+    }
+
+    /// Трата — уже потраченное (этап 6): выполненная запись с суммой на этот день.
+    pub fn record_expense(&self, title: &str, money: &Money, spent_at: i64, category_ids: &[String], now: i64) -> Result<Item> {
+        let item = Item {
+            id: Uuid::new_v4().to_string(),
+            title: clean_line(title, MAX_TITLE),
+            body: String::new(),
+            deadline_at: None,
+            status: Status::Done,
+            priority: Priority::Normal,
+            reminders: Vec::new(),
+            created_at: now,
+            updated_at: now,
+            completed_at: Some(spent_at),
+            deleted_at: None,
+            snooze_at: None,
+            content: Content {
+                category_ids: category_ids.to_vec(),
+                money: Some(Money { of: None, ..money.clone() }),
+                ..Content::default()
+            }
+            .cleaned(),
+        };
+        if item.title.is_empty() || item.content.money.is_none() {
+            return Err(rusqlite::Error::InvalidParameterName("трата без названия или суммы".into()));
+        }
+        self.save(&item, true)?;
+        self.changed(vec![item.id.clone()], true);
+        Ok(item)
     }
 
     pub fn set_status(&self, id: &str, status: Status, now: i64) -> Result<Option<(Item, Item)>> {
@@ -555,6 +616,9 @@ impl Repo {
             // Повтор, заведённый здесь после обновления, — свой; иначе — серверный.
             repeat: local.repeat.clone().or_else(|| server.repeat.clone()),
             history: repeat::union_history(&server.history, &local.history),
+            // Так же сумма и способ напоминания (этап 6).
+            money: local.money.clone().or_else(|| server.money.clone()),
+            alert: if local.alert == Alert::Quiet { Alert::Quiet } else { server.alert },
         }
         .cleaned();
         if merged == local {
@@ -632,6 +696,38 @@ impl Repo {
 
 /// Сдвиг мест своих пунктов чек-листа при объединении с серверными: они встают после.
 const LOCAL_AFTER: i32 = 1_000_000;
+
+/// Итог «Готово»: прежняя и новая версия записи и трата, если это был повторяющийся платёж.
+#[derive(Clone, Debug)]
+pub struct Completed {
+    pub before: Item,
+    pub after: Item,
+    pub expense: Option<String>,
+}
+
+/// Трата по платежу: та же сумма, статья, категории и теги, ссылка на платёж.
+fn expense_of(payment: &Item, money: &Money, now: i64) -> Item {
+    Item {
+        id: Uuid::new_v4().to_string(),
+        title: payment.title.clone(),
+        body: String::new(),
+        deadline_at: None,
+        status: Status::Done,
+        priority: Priority::Normal,
+        reminders: Vec::new(),
+        created_at: now,
+        updated_at: now,
+        completed_at: Some(now),
+        deleted_at: None,
+        snooze_at: None,
+        content: Content {
+            category_ids: payment.content.category_ids.clone(),
+            tags: payment.content.tags.clone(),
+            money: Some(Money { of: Some(payment.id.clone()), ..money.clone() }),
+            ..Content::default()
+        },
+    }
+}
 
 /// Правило и срок открытой повторяющейся задачи.
 fn repeating(item: &Item) -> Option<(&repeat::Repeat, i64)> {
@@ -733,6 +829,63 @@ mod tests {
         // Тот же «Готово» через меню статуса.
         let (_, again) = r.set_status(&item.id, Status::Done, now).unwrap().unwrap();
         assert_eq!(again.deadline_at, Some(t("2026-12-28T06:00:00Z")));
+    }
+
+    fn vps() -> Money {
+        Money { amount: 59000, currency: "RUB".into(), category: "server".into(), of: None }
+    }
+
+    #[test]
+    fn paid_recurring_payment_moves_and_records_an_expense() {
+        let (r, _rx) = repo();
+        let due = t("2026-12-24T07:00:00Z");
+        let content = Content {
+            category_ids: vec!["cat-vpn".into()],
+            money: Some(vps()),
+            alert: Alert::Quiet,
+            repeat: Some(repeat::Repeat { freq: repeat::Freq::Month, every: 1, days: vec![], anchor: due }),
+            ..Content::default()
+        };
+        let payment = r.create("VPS Timeweb", "", Some(due), Priority::Normal, &[4320, 1440, 0], &content, 1).unwrap();
+        let now = t("2026-12-23T09:00:00Z");
+        let done = r.complete(&payment.id, now).unwrap().unwrap();
+        assert_eq!(done.after.deadline_at, Some(t("2027-01-24T07:00:00Z")));
+        let expense = r.get(done.expense.as_deref().unwrap()).unwrap().unwrap();
+        assert_eq!(expense.status, Status::Done);
+        assert_eq!(expense.completed_at, Some(now));
+        assert!(expense.deadline_at.is_none() && expense.reminders.is_empty());
+        assert_eq!(expense.content.money, Some(Money { of: Some(payment.id.clone()), ..vps() }));
+        assert_eq!(expense.content.category_ids, vec!["cat-vpn".to_string()]);
+        assert!(r.raw(&expense.id).unwrap().unwrap().dirty, "трата уходит на сервер");
+
+        // «Отменить»: платёж — как был, трата — исчезла.
+        r.undo_complete(&done.before, done.expense.as_deref(), now).unwrap();
+        assert_eq!(r.get(&payment.id).unwrap().unwrap().deadline_at, Some(due));
+        assert!(r.get(&expense.id).unwrap().is_none());
+    }
+
+    #[test]
+    fn one_off_payment_becomes_the_expense_itself() {
+        let (r, _rx) = repo();
+        let content = Content { money: Some(vps()), ..Content::default() };
+        let payment = r.create("Домен", "", Some(t("2026-12-24T07:00:00Z")), Priority::Normal, &[0], &content, 1).unwrap();
+        let done = r.complete(&payment.id, 5).unwrap().unwrap();
+        assert!(done.expense.is_none());
+        assert_eq!(done.after.status, Status::Done);
+        assert_eq!(done.after.content.money, Some(vps()));
+    }
+
+    #[test]
+    fn expense_is_a_done_item_with_money() {
+        let (r, _rx) = repo();
+        let spent = t("2026-12-20T09:00:00Z");
+        let money = Money { amount: 45050, currency: "RUB".into(), category: "other".into(), of: Some("x".into()) };
+        let item = r.record_expense("  Такси  ", &money, spent, &[], 10).unwrap();
+        assert_eq!(item.title, "Такси");
+        assert_eq!((item.status, item.completed_at, item.deadline_at), (Status::Done, Some(spent), None));
+        assert_eq!(item.content.money.as_ref().unwrap().of, None, "трата руками — не по платежу");
+        assert!(r.record_expense("", &money, spent, &[], 10).is_err());
+        assert!(r.record_expense("Ноль", &Money { amount: 0, ..money }, spent, &[], 10).is_err());
     }
 
     #[test]

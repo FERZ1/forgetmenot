@@ -24,6 +24,24 @@ export interface Item {
   /** Повтор по расписанию (этап 5) — у записи со сроком. */
   repeat: Repeat | null;
   history: HistoryEntry[];
+  /** Сумма (этап 6): открытая запись с суммой — платёж, выполненная — трата. */
+  money: Money | null;
+  /** Как напоминать: звонком или тихо — окном без звука. */
+  alert: Alert;
+}
+
+export type Currency = "RUB" | "USD" | "EUR";
+export const CURRENCIES: Currency[] = ["RUB", "USD", "EUR"];
+export type SpendCategory = "sub" | "server" | "domain" | "telecom" | "service" | "home" | "other";
+export const SPEND_CATEGORIES: SpendCategory[] = ["sub", "server", "domain", "telecom", "service", "home", "other"];
+export type Alert = "ring" | "quiet";
+
+/** Сумма в копейках (центах). of — у траты, записанной «Оплачено»: id платежа. */
+export interface Money {
+  amount: number;
+  currency: Currency;
+  category: SpendCategory;
+  of: string | null;
 }
 
 export type Freq = "day" | "week" | "month" | "year";
@@ -44,10 +62,37 @@ export interface HistoryEntry {
   when: number;
 }
 
-/** Ответ на «Готово»: прежняя версия для «Отменить» и новый срок повторяющейся задачи. */
+/** Ответ на «Готово»: прежняя версия для «Отменить», новый срок повторяющейся задачи
+ *  и трата, если это был повторяющийся платёж. */
 export interface DoneResult {
   before: Item;
   next: number | null;
+  paid: boolean;
+  expense: string | null;
+}
+
+/** Telegram (этап 6): настроен ли бот на сервере, привязан ли чат, что присылать. */
+export interface TelegramSettings {
+  payments: boolean;
+  tasks: boolean;
+  summary: boolean;
+  /** «09:00». */
+  summaryAt: string;
+}
+
+export interface TelegramState {
+  available: boolean;
+  bot: string | null;
+  linked: boolean;
+  settings: TelegramSettings;
+}
+
+/** Итог переноса из платёжного бота. */
+export interface ImportResult {
+  payments: number;
+  expenses: number;
+  skipped: number;
+  problems: string[];
 }
 
 /** Следующий раз повторяющейся задачи — для календаря. */

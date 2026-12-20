@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import * as D from "../../lib/domain";
 import * as F from "../../lib/format";
 import { t } from "../../lib/i18n";
+import { CATEGORY_EMOJI, formatMoney, paidFor } from "../../lib/money";
 import type { Item } from "../../lib/types";
 import { inTrash, isOpen } from "../../lib/types";
 import { useApp } from "../App";
@@ -27,6 +28,45 @@ function DeadlineBlock({ item, deadline }: { item: Item; deadline: number }) {
           </div>
           <div className="progress">
             <div style={{ width: `${share * 100}%`, background: urgencyColor[urgency] }} />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Сумма записи: платёж — со статьёй и историей оплат, трата — с днём и платежом, за который. */
+function MoneyBlock({ item }: { item: Item }) {
+  const { snap, now, push } = useApp();
+  const money = item.money;
+  if (!money) return null;
+  const payment = money.of ? snap.items.find((i) => i.id === money.of) : undefined;
+  const paid = item.status !== "done" ? paidFor(snap.items, item.id).slice(0, 6) : [];
+  return (
+    <div className="block money-block">
+      <div className="big">{formatMoney(money.amount, money.currency)}</div>
+      <div className="line">
+        <span>
+          {CATEGORY_EMOJI[money.category]} {t(`spend_${money.category}` as const)}
+        </span>
+        {item.status === "done" && <span>{t("card_spent_on", F.deadline(item.completedAt ?? item.updatedAt, now))}</span>}
+      </div>
+      {payment && (
+        <button className="link" onClick={() => push({ name: "item", id: payment.id })}>
+          {t("card_payment_of", payment.title)}
+        </button>
+      )}
+      {paid.length > 0 && (
+        <>
+          <div className="label">{t("card_paid_history")}</div>
+          <div className="history">
+            {paid.map((e) => (
+              <div key={e.id} className="history-row done">
+                <span className="mark">✓</span>
+                <span className="grow">{F.deadline(e.completedAt ?? e.updatedAt, now)}</span>
+                <span className="what">{formatMoney(e.money!.amount, e.money!.currency)}</span>
+              </div>
+            ))}
           </div>
         </>
       )}
@@ -129,6 +169,7 @@ export function ItemCard({ id }: { id: string }) {
           )}
         </div>
 
+        <MoneyBlock item={item} />
         {deadline !== null && <DeadlineBlock item={item} deadline={deadline} />}
         <RepeatBlock item={item} />
 
@@ -147,6 +188,7 @@ export function ItemCard({ id }: { id: string }) {
                   {F.reminder(offset)}
                 </span>
               ))}
+              {item.alert === "quiet" && <span className="pill">{t("alert_quiet")}</span>}
             </div>
             {open && silentHint && (
               <div className="hint">{t("hint_quiet_hours", snap.settings.quiet.from, snap.settings.quiet.to)}</div>
@@ -174,7 +216,7 @@ export function ItemCard({ id }: { id: string }) {
         ) : open ? (
           <div className="buttons">
             <button className="btn ok grow" onClick={done}>
-              {t("action_done_card")}
+              {item.money ? t("action_paid") : t("action_done_card")}
             </button>
             {deadline !== null && (
               <Menu

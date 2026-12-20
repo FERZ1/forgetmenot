@@ -8,7 +8,7 @@
 use chrono::NaiveTime;
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Item, Priority};
+use crate::model::{Alert, Item, Priority};
 use crate::time::{self, MINUTE};
 
 pub const DEFAULT_OFFSETS: [i32; 3] = [60, 15, 0];
@@ -137,6 +137,12 @@ pub fn upcoming(item: &Item, after: i64, quiet: &QuietHours) -> Vec<Fire> {
             fires.push(Fire { at: snooze, offset_min: 0, kind: FireKind::Snooze, silent: false });
         }
     }
+    // «Напоминать уведомлением» (этап 6): окно звонка появляется, но без звука.
+    if item.content.alert == Alert::Quiet {
+        for fire in &mut fires {
+            fire.silent = true;
+        }
+    }
     fires.sort_by_key(|f| f.at);
     fires
 }
@@ -216,6 +222,16 @@ mod tests {
         assert_eq!(fires.iter().map(|f| f.silent).collect::<Vec<_>>(), vec![false, true]);
         item.priority = Priority::Critical;
         assert!(upcoming(&item, t("2026-12-17T12:00:00Z"), &QuietHours::default()).iter().all(|f| !f.silent));
+    }
+
+    #[test]
+    fn quiet_alert_shows_without_sound() {
+        let mut item = task("2026-12-17T15:00:00Z", &[60, 15, 0]);
+        item.priority = Priority::Critical;
+        item.content.alert = crate::model::Alert::Quiet;
+        item.snooze_at = Some(t("2026-12-17T14:30:00Z"));
+        let fires = upcoming(&item, t("2026-12-17T12:00:00Z"), &QuietHours::default());
+        assert!(!fires.is_empty() && fires.iter().all(|f| f.silent), "уведомлением — значит без звука");
     }
 
     #[test]

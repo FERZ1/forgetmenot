@@ -85,7 +85,7 @@ fun HomeScreen(vm: MainViewModel, nav: Navigator) {
         done = { item ->
             val message = Format.doneMessage(context, item, Instant.now())
             vm.markDone(item.id)
-            scope.launch { snackbar.showUndo(message, undo) { vm.put(item) } }
+            scope.launch { snackbar.showUndo(message, undo) { vm.undoDone(item) } }
         },
         postpone = { item ->
             val next = vm.postponeByDay(item)

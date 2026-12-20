@@ -1,4 +1,4 @@
--- forgetmenot · проверка схемы на живом PostgreSQL (после миграций 0001–0003)
+-- forgetmenot · проверка схемы на живом PostgreSQL (после всех миграций)
 -- Запуск:
 --   psql -v ON_ERROR_STOP=1 -d fmn_test -f fmn/migrations/0001_init.sql
 --   psql -v ON_ERROR_STOP=1 -d fmn_test -f fmn/migrations/0002_encryption.sql
@@ -279,5 +279,33 @@ begin
         raise exception 'ПРОВАЛ: нет зашифрованного отпечатка вложения';
     end if;
 
-    raise notice '=== все 17 проверок схемы пройдены ===';
+    -- 18 ---------------------------------------------------------------------
+    raise notice '18. Telegram: одно напоминание — одно сообщение, даже без записи; токен — только шифротекстом';
+    insert into telegram_links (user_id, chat_id) values (u_id, 42);
+    insert into telegram_sent (user_id, item_id, kind, fire_at, chat_id)
+         values (u_id, null, 'summary', '2026-12-21 00:00+03', 42);
+    insert into telegram_sent (user_id, item_id, kind, fire_at, chat_id)
+         values (u_id, null, 'summary', '2026-12-21 00:00+03', 42)
+    on conflict do nothing;
+    select count(*) into n from telegram_sent where user_id = u_id and kind = 'summary';
+    if n <> 1 then
+        raise exception 'ПРОВАЛ: сводка за один день записалась дважды (%)', n;
+    end if;
+    raised := false;
+    begin
+        insert into telegram_sent (user_id, item_id, kind, fire_at, chat_id)
+             values (u_id, null, 'spam', now(), 42);
+    exception when check_violation then
+        raised := true;
+    end;
+    if not raised then
+        raise exception 'ПРОВАЛ: неизвестный вид сообщения прошёл в базу';
+    end if;
+    select count(*) into n from information_schema.columns
+     where table_name = 'telegram_bot' and column_name = 'token';
+    if n <> 0 then
+        raise exception 'ПРОВАЛ: токен бота лежит открытым текстом';
+    end if;
+
+    raise notice '=== все 18 проверок схемы пройдены ===';
 end $$;

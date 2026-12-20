@@ -99,6 +99,39 @@ services:
       resources:
         limits: {memory: 256m, cpus: "0.5"}
 
+  # Уведомления в Telegram (этап 6): напоминания задач и платежей, утренняя
+  # сводка, кнопки «Готово» и «Оплачено». Токен бота задаётся командой
+  # `docker compose exec api python -m fmn.cli telegram-token` и хранится в
+  # базе зашифрованным; пока его нет, сервис просто ждёт. К Telegram он ходит
+  # сам (длинный опрос), входящих портов нет.
+  telegram:
+    build: ./server
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-fmn}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-fmn}
+      MASTER_KEY_FILE: /run/secrets/master_key
+      DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-Europe/Moscow}
+      DB_POOL_MAX: "4"
+      TZ: ${DEFAULT_TIMEZONE:-Europe/Moscow}
+    # Ключ нужен, чтобы расшифровать заголовок задачи для сообщения. Поэтому,
+    # как и api, — без подкачки и без дампов памяти при падении.
+    secrets: [master_key]
+    command: ["python", "-m", "fmn.telegram"]
+    # Это не веб-сервер: проверка /health из образа к нему не относится.
+    healthcheck:
+      disable: true
+    networks: [fmn]
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.5
+    ulimits:
+      core: 0
+
   proxy:
     image: caddy:2-alpine
     restart: unless-stopped

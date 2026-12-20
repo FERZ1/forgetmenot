@@ -200,6 +200,7 @@ export function Home() {
               <button onClick={() => (close(), call("main_open", { item: null }))}>{t("main_window")}</button>
               <hr />
               <button onClick={() => (close(), push({ name: "calendar" }))}>{t("calendar")}</button>
+              <button onClick={() => (close(), push({ name: "payments" }))}>{t("payments_title")}</button>
               <button onClick={() => (close(), push({ name: "categories" }))}>{t("categories")}</button>
               <button onClick={() => (close(), push({ name: "notes" }))}>{t("nav_notes")}</button>
               <button onClick={() => (close(), push({ name: "archive" }))}>{t("nav_archive")}</button>

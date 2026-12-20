@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import com.programulsky.forgetmenot.R
 import com.programulsky.forgetmenot.domain.Item
 import com.programulsky.forgetmenot.domain.Lists
+import com.programulsky.forgetmenot.domain.MoneyRules
 import com.programulsky.forgetmenot.domain.Priority
 import com.programulsky.forgetmenot.domain.Status
 import com.programulsky.forgetmenot.domain.Urgency
@@ -113,17 +114,34 @@ fun ItemRow(item: Item, now: Instant, onClick: () -> Unit, modifier: Modifier = 
             val status = Lists.effectiveStatus(item, now)
             val showStatus = item.isOpen && item.status == Status.ACTIVE
             val marks = item.isOpen && hasContentMarks(item)
-            if (deadline != null || item.priority != Priority.NORMAL || showStatus || marks) {
+            val money = item.money
+            if (deadline != null || item.priority != Priority.NORMAL || showStatus || marks || money != null) {
                 FlowRow(
                     Modifier.padding(top = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    if (deadline != null) {
+                    if (money != null && item.status == Status.DONE) {
+                        // Трата: когда потрачено.
+                        val spent = item.completedAt ?: item.updatedAt
+                        Text(
+                            context.getString(R.string.card_spent_on, Format.deadline(context, spent, now)),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = p.ink2,
+                        )
+                    } else if (deadline != null) {
                         Text(
                             Format.deadline(context, deadline, now),
                             style = MaterialTheme.typography.bodyMedium,
                             color = if (urgency == Urgency.OVERDUE) p.overdue else p.ink2,
+                        )
+                    }
+                    if (money != null) {
+                        Text(
+                            MoneyRules.format(money),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = p.ink,
                         )
                     }
                     PriorityLabel(item.priority)

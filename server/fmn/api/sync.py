@@ -43,6 +43,7 @@ from ..schemas import (
     AttachmentOut,
     CategoryResult,
     ChecklistEntry,
+    Money,
     SyncCategoryIn,
     SyncCategoryOut,
     SyncChange,
@@ -124,6 +125,14 @@ def _history_from_payload(value: Optional[list]) -> list[dict[str, Any]]:
     return [{"at": _when(e["at"]), "done": bool(e["done"]), "when": _when(e["when"])} for e in value or []]
 
 
+def _money_to_payload(money: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """Сумма для зашифрованного содержимого записи; без суммы — null."""
+    if not money:
+        return None
+    return {"amount": money["amount"], "currency": money["currency"], "category": money["category"],
+            "of": money.get("of")}
+
+
 def _from_in(item: SyncItemIn) -> dict[str, Any]:
     if "repeat" in item.model_fields_set:
         repeat: Optional[dict[str, Any]] = {} if item.repeat is None else {
@@ -132,8 +141,17 @@ def _from_in(item: SyncItemIn) -> dict[str, Any]:
         }
     else:
         repeat = None  # устройство о повторах не знает (приложение до этапа 5)
+    if "money" in item.model_fields_set:
+        money: Optional[dict[str, Any]] = {} if item.money is None else {
+            "amount": item.money.amount, "currency": item.money.currency,
+            "category": item.money.category, "of": str(item.money.of) if item.money.of else None,
+        }
+    else:
+        money = None  # устройство о суммах не знает (приложение до этапа 6)
     return {
         "repeat": repeat,
+        "money": money,
+        "alert": item.alert,
         "history": None if item.history is None else [
             {"at": h.at, "done": h.done, "when": h.when} for h in item.history
         ],
@@ -165,6 +183,8 @@ def _from_row(dk: DataKey, row: dict[str, Any], children: dict[str, list]) -> di
     return {
         "repeat": _repeat_from_payload(content.get("repeat")),
         "history": _history_from_payload(content.get("history")),
+        "money": dict(content.get("money") or {}),
+        "alert": content.get("alert") or "ring",
         "title": content["title"],
         "body": content.get("body", ""),
         "deadline_at": row["deadline_at"],
@@ -342,6 +362,8 @@ def _out(dk: DataKey, row: dict[str, Any], device: Optional[str], children: dict
         attachments=[AttachmentOut(**a) for a in attachments],
         repeat=content.get("repeat") or None,
         history=content.get("history") or [],
+        money=Money(**content["money"]) if content.get("money") else None,
+        alert=content.get("alert") or "ring",
     )
 
 
@@ -361,6 +383,7 @@ def _insert(conn, dk: DataKey, caller: Caller, item_id: UUID, data: dict[str, An
     payload = _seal(dk, item_id, {
         "title": data["title"], "body": data["body"], "recurrence": None,
         "repeat": _repeat_to_payload(data["repeat"]), "history": _history_to_payload(data["history"]),
+        "money": _money_to_payload(data["money"]), "alert": data["alert"],
     })
     return conn.execute(
         """
@@ -380,6 +403,8 @@ def _update(conn, dk: DataKey, caller: Caller, row: dict[str, Any], data: dict[s
     content["title"], content["body"] = data["title"], data["body"]
     content["repeat"] = _repeat_to_payload(data["repeat"])
     content["history"] = _history_to_payload(data["history"])
+    content["money"] = _money_to_payload(data["money"])
+    content["alert"] = data["alert"]
     completed = data["completed_at"] or (datetime.now(timezone.utc) if data["status"] == "done" else None)
     return conn.execute(
         """

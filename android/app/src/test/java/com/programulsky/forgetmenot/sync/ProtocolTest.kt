@@ -1,10 +1,12 @@
 package com.programulsky.forgetmenot.sync
 
+import com.programulsky.forgetmenot.domain.Alert
 import com.programulsky.forgetmenot.domain.Attachment
 import com.programulsky.forgetmenot.domain.ChecklistEntry
 import com.programulsky.forgetmenot.domain.Freq
 import com.programulsky.forgetmenot.domain.HistoryEntry
 import com.programulsky.forgetmenot.domain.Item
+import com.programulsky.forgetmenot.domain.Money
 import com.programulsky.forgetmenot.domain.Priority
 import com.programulsky.forgetmenot.domain.Repeat
 import com.programulsky.forgetmenot.domain.Status
@@ -108,6 +110,32 @@ class ProtocolTest {
         // Повтор звонка — только на этом устройстве, на сервер не уходит.
         assertFalse(json.has("snooze_at"))
         assertFalse(json.has("snoozeAt"))
+    }
+
+    @Test
+    fun moneyAndAlertGoOutAndComeBack() {
+        val item = Item(
+            id = "p",
+            title = "VPS Timeweb",
+            deadlineAt = Instant.parse("2026-12-24T07:00:00Z"),
+            reminders = listOf(4320, 1440, 0),
+            createdAt = Instant.EPOCH,
+            money = Money(59000, "RUB", "server"),
+            alert = Alert.QUIET,
+        )
+        val json = Protocol.itemJson(item)
+        assertEquals(59000L, json.getJSONObject("money").getLong("amount"))
+        assertEquals("server", json.getJSONObject("money").getString("category"))
+        assertTrue(json.getJSONObject("money").isNull("of"))
+        assertEquals("quiet", json.getString("alert"))
+        val back = Protocol.contentOf(json)
+        assertEquals(Money(59000, "RUB", "server"), back.money)
+        assertEquals(Alert.QUIET, back.alert)
+        // Без суммы — null, от сервера до этапа 6 — ни суммы, ни «тихо».
+        assertTrue(Protocol.itemJson(item.copy(money = null)).isNull("money"))
+        val old = Protocol.contentOf(JSONObject("""{"title":"x"}"""))
+        assertEquals(null, old.money)
+        assertEquals(Alert.RING, old.alert)
     }
 
     @Test

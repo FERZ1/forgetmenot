@@ -3,7 +3,7 @@
 
 import { postponeByDay } from "./domain";
 import { DAY, HOUR, MINUTE, atLocal, dayOf } from "./time";
-import type { Category, ChecklistEntry, FeedState, Item, Ring, Settings, Snapshot } from "./types";
+import type { Category, ChecklistEntry, FeedState, Item, Ring, Settings, Snapshot, TelegramState } from "./types";
 
 type Handler = (payload: unknown) => void;
 const handlers = new Map<string, Set<Handler>>();
@@ -36,6 +36,8 @@ function item(title: string, partial: Partial<Item> = {}): Item {
     attachments: [],
     repeat: null,
     history: [],
+    money: null,
+    alert: "ring",
     ...partial,
   };
 }
@@ -97,6 +99,37 @@ function sample(): Item[] {
     item("Список для ВПН: проверить ноды", { createdAt: now - 4 * DAY, categoryIds: ["cat-vpn"], tags: ["remnawave"] }),
     item("Заказать термопасту", { status: "done", completedAt: now - 5 * HOUR, deadlineAt: now - 6 * HOUR }),
     item("Старый черновик", { deletedAt: now - DAY }),
+    // Этап 6: платежи и траты.
+    item("VPS Timeweb", {
+      id: "pay-vps",
+      deadlineAt: atLocal(today + 3, 10, 0),
+      reminders: [4320, 1440, 0],
+      alert: "quiet",
+      categoryIds: ["cat-vpn"],
+      money: { amount: 59000, currency: "RUB", category: "server", of: null },
+      repeat: { freq: "month", every: 1, days: [], anchor: atLocal(today + 3, 10, 0) },
+    }),
+    item("Домен programulsky.com", {
+      deadlineAt: atLocal(today - 2, 10, 0),
+      reminders: [1440, 0],
+      alert: "quiet",
+      money: { amount: 129000, currency: "RUB", category: "domain", of: null },
+      repeat: { freq: "year", every: 1, days: [], anchor: atLocal(today - 2, 10, 0) },
+    }),
+    item("ChatGPT Plus", {
+      deadlineAt: atLocal(today + 12, 10, 0),
+      reminders: [1440, 0],
+      alert: "quiet",
+      money: { amount: 2000, currency: "USD", category: "sub", of: null },
+      repeat: { freq: "month", every: 1, days: [], anchor: atLocal(today + 12, 10, 0) },
+    }),
+    item("VPS Timeweb", {
+      status: "done",
+      completedAt: atLocal(today - 27, 11, 0),
+      reminders: [],
+      money: { amount: 59000, currency: "RUB", category: "server", of: "pay-vps" },
+    }),
+    item("Такси до сервиса", { status: "done", completedAt: atLocal(today - 1, 20, 0), reminders: [], money: { amount: 45050, currency: "RUB", category: "other", of: null } }),
   ];
 }
 
@@ -125,6 +158,12 @@ let feed: FeedState =
     ? { enabled: true, createdAt: now - 3 * DAY, lastFetchedAt: now - 2 * HOUR, lastFetchedFrom: "66.249.66.1", fetchCount: 12 }
     : { enabled: false, createdAt: null, lastFetchedAt: null, lastFetchedFrom: null, fetchCount: 0 };
 let pinned = false;
+let telegram: TelegramState = {
+  available: true,
+  bot: "@forgetmenot_bot",
+  linked: scenario === "full",
+  settings: { payments: true, tasks: true, summary: true, summaryAt: "09:00" },
+};
 
 function snapshot(): Snapshot {
   const conflictItem = items[1];
@@ -214,13 +253,54 @@ export async function call<T>(cmd: string, args: Record<string, unknown> = {}): 
           // Упрощённо для макета: повтор переезжает на неделю вперёд.
           const next = it.deadlineAt + 7 * DAY;
           Object.assign(it, { deadlineAt: next, history: [...it.history, { at: it.deadlineAt, done: true, when: Date.now() }] });
+          let expense: string | null = null;
+          if (it.money) {
+            const paid = item(it.title, { status: "done", completedAt: Date.now(), reminders: [], money: { ...it.money, of: it.id } });
+            items.push(paid);
+            expense = paid.id;
+          }
           changed();
-          return { before, next };
+          return { before, next, paid: Boolean(it.money), expense };
         }
         Object.assign(it, { status: "done", completedAt: Date.now(), updatedAt: Date.now() });
         changed();
-        return { before, next: null };
+        return { before, next: null, paid: Boolean(before.money), expense: null };
       }
+      case "undo_done": {
+        const before = args.before as Item;
+        const index = items.findIndex((i) => i.id === before.id);
+        if (index >= 0) items[index] = { ...before };
+        const expense = items.findIndex((i) => i.id === args.expense);
+        if (expense >= 0) items.splice(expense, 1);
+        changed();
+        return null;
+      }
+      case "record_expense": {
+        const created = item(String(args.title), {
+          status: "done",
+          completedAt: Number(args.spentAt),
+          reminders: [],
+          money: args.money as Item["money"],
+        });
+        items.push(created);
+        changed();
+        return created;
+      }
+      case "telegram_state":
+        return telegram;
+      case "telegram_connect":
+        telegram = { ...telegram, linked: true };
+        return "https://t.me/forgetmenot_bot?start=mockcode";
+      case "telegram_disconnect":
+        telegram = { ...telegram, linked: false };
+        return null;
+      case "telegram_settings":
+        telegram = { ...telegram, settings: args.settings as TelegramState["settings"] };
+        return telegram;
+      case "import_payments_bot":
+        return { payments: 7, expenses: 23, skipped: 2, problems: [] };
+      case "open_url":
+        return null;
       case "calendar_repeats": {
         const from = Number(args.from);
         const to = Number(args.to);

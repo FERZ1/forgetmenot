@@ -6,8 +6,8 @@ use std::sync::atomic::Ordering;
 
 use fmn_core::api::normalize_server;
 use fmn_core::files::{self, FileError};
-use fmn_core::model::{Category, ChecklistEntry, Content, Item, Priority, Status};
-use fmn_core::protocol::{FeedState, RemoteDevice};
+use fmn_core::model::{Category, ChecklistEntry, Content, Item, Money, Priority, Status};
+use fmn_core::protocol::{FeedState, ImportResult, RemoteDevice, TelegramSettings, TelegramState};
 use fmn_core::reminders;
 use fmn_core::repo::{AttachError, CategoryError};
 use fmn_core::settings::{Settings, SoundMode};
@@ -340,6 +340,86 @@ pub async fn feed_delete(state: State<'_, AppState>) -> R<()> {
     state.core.sync.feed_delete().await.map_err(|e| e.to_string())
 }
 
+// ------------------------------------------------------------------ Telegram
+
+#[tauri::command]
+pub async fn telegram_state(state: State<'_, AppState>) -> R<TelegramState> {
+    state.core.sync.telegram_state().await.map_err(|e| e.to_string())
+}
+
+/// Получить одноразовую ссылку и открыть её: Telegram сам предложит нажать Start.
+/// Ссылка возвращается и экрану — если браузер не открылся, её можно скопировать.
+#[tauri::command]
+pub async fn telegram_connect(state: State<'_, AppState>) -> R<String> {
+    let url = state.core.sync.telegram_link().await.map_err(|e| e.to_string())?;
+    let _ = platform::open(std::ffi::OsStr::new(&url));
+    Ok(url)
+}
+
+#[tauri::command]
+pub async fn telegram_disconnect(state: State<'_, AppState>) -> R<()> {
+    state.core.sync.telegram_unlink().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn telegram_settings(state: State<'_, AppState>, settings: TelegramSettings) -> R<TelegramState> {
+    if !valid_clock(&settings.summary_at) {
+        return Err("badTime".into());
+    }
+    state.core.sync.telegram_settings(&settings).await.map_err(|e| e.to_string())
+}
+
+/// «ЧЧ:ММ» — время сводки.
+fn valid_clock(text: &str) -> bool {
+    let Some((h, m)) = text.split_once(':') else { return false };
+    h.len() == 2 && m.len() == 2 && h.parse::<u8>().is_ok_and(|h| h < 24) && m.parse::<u8>().is_ok_and(|m| m < 60)
+}
+
+/// Перенос из платёжного бота: системное окно выбора двух CSV из его /export
+/// (payments-… и expenses-…), записи заводит сервер. Файлы различаются по
+/// первой строке, порядок выбора не важен.
+#[tauri::command]
+pub async fn import_payments_bot(app: AppHandle, state: State<'_, AppState>) -> R<Option<ImportResult>> {
+    state.panel.dialog.store(true, Ordering::SeqCst);
+    let dialog = app.dialog().clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        dialog.file().add_filter("CSV", &["csv"]).blocking_pick_files()
+    })
+    .await;
+    state.panel.dialog.store(false, Ordering::SeqCst);
+    let paths: Vec<PathBuf> =
+        picked.ok().flatten().unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect();
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    let (payments, expenses) = bot_files(&paths)?;
+    let result = state.core.sync.import_payments_bot(&payments, &expenses).await.map_err(|e| e.to_string())?;
+    state.refresh_ui();
+    Ok(Some(result))
+}
+
+/// Какой из выбранных файлов — платежи, а какой — траты (по заголовку бота).
+fn bot_files(paths: &[PathBuf]) -> R<(String, String)> {
+    const LIMIT: u64 = 900_000;
+    let (mut payments, mut expenses) = (None, None);
+    for path in paths {
+        if std::fs::metadata(path).map(|m| m.len()).unwrap_or(u64::MAX) > LIMIT {
+            return Err("importTooBig".into());
+        }
+        let text = std::fs::read_to_string(path).map_err(|_| "importUnreadable".to_string())?;
+        let header = text.trim_start_matches('\u{feff}').lines().next().unwrap_or_default().to_string();
+        if header.contains("дата платежа") {
+            payments = Some(text);
+        } else if header.contains(";тип") {
+            expenses = Some(text);
+        }
+    }
+    match (payments, expenses) {
+        (Some(p), Some(e)) => Ok((p, e)),
+        _ => Err("importNeedBoth".into()),
+    }
+}
+
 /// Главное окно загрузилось или его вывели вперёд: какую запись показать.
 #[tauri::command]
 pub fn main_intent() -> Option<String> {
@@ -358,18 +438,41 @@ pub fn put_item(state: State<'_, AppState>, item: Item) -> R<()> {
 /// Возвращает прежнюю версию — для «Отменить».
 #[tauri::command]
 pub fn mark_done(state: State<'_, AppState>, id: String) -> R<Option<Done>> {
-    Ok(state.core.repo.mark_done(&id, now_ms()).map_err(err)?.map(|(before, after)| Done {
+    Ok(state.core.repo.complete(&id, now_ms()).map_err(err)?.map(|c| Done {
         // Повторяющаяся задача не закрылась, а переехала: экран скажет, куда.
-        next: if after.is_open() { after.deadline_at } else { None },
-        before,
+        next: if c.after.is_open() { c.after.deadline_at } else { None },
+        paid: c.before.has_money(),
+        expense: c.expense,
+        before: c.before,
     }))
 }
 
-/// «Готово»: прежняя версия — для «Отменить», и новый срок, если задача повторяется.
+/// «Готово»: прежняя версия — для «Отменить», новый срок, если задача
+/// повторяется, и записанная трата, если это был повторяющийся платёж.
 #[derive(serde::Serialize)]
 pub struct Done {
     before: Item,
     next: Option<i64>,
+    paid: bool,
+    expense: Option<String>,
+}
+
+/// «Отменить» после «Готово»: запись — как была, трата — удалена.
+#[tauri::command]
+pub fn undo_done(state: State<'_, AppState>, before: Item, expense: Option<String>) -> R<()> {
+    state.core.repo.undo_complete(&before, expense.as_deref(), now_ms()).map_err(err)
+}
+
+/// Трата — уже потраченное: выполненная запись с суммой на этот день.
+#[tauri::command]
+pub fn record_expense(
+    state: State<'_, AppState>,
+    title: String,
+    money: Money,
+    spent_at: i64,
+    category_ids: Vec<String>,
+) -> R<Item> {
+    state.core.repo.record_expense(&title, &money, spent_at, &category_ids, now_ms()).map_err(err)
 }
 
 #[tauri::command]

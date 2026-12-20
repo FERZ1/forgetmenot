@@ -3,7 +3,7 @@
 
 use serde_json::{json, Value};
 
-use crate::model::{Attachment, Category, ChecklistEntry, Content, Item, Priority, Status};
+use crate::model::{Alert, Attachment, Category, ChecklistEntry, Content, Item, Money, Priority, Status};
 use crate::reminders::{self, QuietHours};
 use crate::repeat::{Freq, HistoryEntry, Repeat};
 use crate::time;
@@ -132,6 +132,68 @@ pub struct FeedState {
     pub fetch_count: i64,
 }
 
+/// Telegram (этап 6): настроен ли бот на сервере, привязан ли чат, что присылать.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TelegramSettings {
+    pub payments: bool,
+    pub tasks: bool,
+    pub summary: bool,
+    /// «09:00».
+    pub summary_at: String,
+}
+
+impl Default for TelegramSettings {
+    fn default() -> Self {
+        TelegramSettings { payments: true, tasks: true, summary: true, summary_at: "09:00".into() }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TelegramState {
+    pub available: bool,
+    pub bot: Option<String>,
+    pub linked: bool,
+    pub settings: TelegramSettings,
+}
+
+pub fn parse_telegram_state(o: &Value) -> TelegramState {
+    let s = o.get("settings").cloned().unwrap_or(Value::Null);
+    let flag = |key: &str| s.get(key).and_then(Value::as_bool).unwrap_or(true);
+    TelegramState {
+        available: o.get("available").and_then(Value::as_bool).unwrap_or(false),
+        bot: str_of(o, "bot"),
+        linked: o.get("linked").and_then(Value::as_bool).unwrap_or(false),
+        settings: TelegramSettings {
+            payments: flag("payments"),
+            tasks: flag("tasks"),
+            summary: flag("summary"),
+            // Сервер присылает «09:00:00» — секунды не нужны.
+            summary_at: str_of(&s, "summary_at").map(|t| t.chars().take(5).collect()).unwrap_or_else(|| "09:00".into()),
+        },
+    }
+}
+
+pub fn telegram_settings_json(s: &TelegramSettings) -> Value {
+    json!({"payments": s.payments, "tasks": s.tasks, "summary": s.summary, "summary_at": s.summary_at})
+}
+
+/// Итог переноса из платёжного бота.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportResult {
+    pub payments: i64,
+    pub expenses: i64,
+    pub skipped: i64,
+    pub problems: Vec<String>,
+}
+
+pub fn parse_import_result(o: &Value) -> ImportResult {
+    let n = |key: &str| o.get(key).and_then(Value::as_i64).unwrap_or(0);
+    ImportResult { payments: n("payments"), expenses: n("expenses"), skipped: n("skipped"), problems: strings(o, "problems") }
+}
+
 pub fn parse_feed_state(o: &Value) -> FeedState {
     FeedState {
         enabled: o.get("enabled").and_then(Value::as_bool).unwrap_or(false),
@@ -200,7 +262,23 @@ pub fn item_json(item: &Item) -> Value {
         "history": c.history.iter().map(|h| json!({
             "at": time::iso(h.at), "done": h.done, "when": time::iso(h.when),
         })).collect::<Vec<_>>(),
+        // Этап 6: null — «без суммы».
+        "money": c.money.as_ref().map(|m| json!({
+            "amount": m.amount, "currency": m.currency, "category": m.category, "of": m.of,
+        })),
+        "alert": c.alert.wire(),
     })
+}
+
+fn parse_money(o: &Value) -> Option<Money> {
+    let m = o.get("money").filter(|m| m.is_object())?;
+    Money {
+        amount: m.get("amount").and_then(Value::as_i64)?,
+        currency: str_of(m, "currency").unwrap_or_else(|| "RUB".into()),
+        category: str_of(m, "category").unwrap_or_else(|| "other".into()),
+        of: str_of(m, "of"),
+    }
+    .cleaned()
 }
 
 pub fn repeat_json(rule: &Repeat) -> Value {
@@ -252,7 +330,7 @@ fn strings(o: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Поля этапов 4 и 5. У записи от сервера до этапа (и у баз, сохранённых тогда) их нет — пусто.
+/// Поля этапов 4–6. У записи от сервера до этапа (и у баз, сохранённых тогда) их нет — пусто.
 /// Годится и для баз в виде устройства (без ревизии и времени правки).
 pub fn parse_content(o: &Value) -> Content {
     let checklist = o
@@ -297,6 +375,8 @@ pub fn parse_content(o: &Value) -> Content {
         attachments,
         repeat: parse_repeat(o),
         history: crate::repeat::clean_history(&parse_history(o)),
+        money: parse_money(o),
+        alert: o.get("alert").and_then(Value::as_str).map(Alert::from_wire).unwrap_or_default(),
     }
 }
 
@@ -517,6 +597,44 @@ mod tests {
         assert!(v.get("snooze_at").is_none() && v.get("snoozeAt").is_none());
         let note = Item { deadline_at: None, ..item };
         assert_eq!(item_json(&note)["reminders"], json!([]));
+    }
+
+    fn sample_item() -> Item {
+        Item {
+            id: "a".into(),
+            title: "VPS Timeweb".into(),
+            body: String::new(),
+            deadline_at: time::parse_iso("2026-12-24T07:00:00Z"),
+            status: Status::Planned,
+            priority: Priority::Normal,
+            reminders: vec![4320, 1440, 0],
+            created_at: time::parse_iso("2026-12-17T10:15:30.123Z").unwrap(),
+            updated_at: 0,
+            completed_at: None,
+            deleted_at: None,
+            snooze_at: None,
+            content: Content::default(),
+        }
+    }
+
+    #[test]
+    fn money_and_alert_go_out_and_come_back() {
+        let money = crate::model::Money { amount: 59000, currency: "RUB".into(), category: "server".into(), of: None };
+        let content = Content { money: Some(money.clone()), alert: Alert::Quiet, ..Content::default() };
+        let item = Item { content, ..sample_item() };
+        let v = item_json(&item);
+        assert_eq!(v["money"], json!({"amount": 59000, "currency": "RUB", "category": "server", "of": null}));
+        assert_eq!(v["alert"], "quiet");
+        let back = parse_content(&v);
+        assert_eq!((back.money, back.alert), (Some(money), Alert::Quiet));
+        // Запись без суммы: null и «звонком»; от сервера до этапа 6 — так же.
+        assert!(item_json(&sample_item())["money"].is_null());
+        let old = parse_content(&json!({"title": "x"}));
+        assert!(old.money.is_none() && old.alert == Alert::Ring);
+        // Чужая валюта и статья — рубли и «Другое», нулевая сумма — суммы нет.
+        let odd = parse_content(&json!({"money": {"amount": 100, "currency": "GBP", "category": "casino"}}));
+        assert_eq!(odd.money.map(|m| (m.currency, m.category)), Some(("RUB".into(), "other".into())));
+        assert!(parse_content(&json!({"money": {"amount": 0}})).money.is_none());
     }
 
     #[test]

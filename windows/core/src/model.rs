@@ -17,6 +17,11 @@ pub const MAX_CHECKLIST_TEXT: usize = 500;
 pub const MAX_ATTACHMENTS: usize = 20;
 pub const MAX_FILENAME: usize = 255;
 pub const MAX_ATTACHMENT_BYTES: u64 = 25 * 1024 * 1024;
+/// Потолок суммы — 100 миллионов; хранится в копейках (центах), как на сервере.
+pub const MAX_AMOUNT: i64 = 10_000_000_000;
+/// Валюты и статьи расходов (этап 6) — те же, что у сервера и платёжного бота.
+pub const CURRENCIES: [&str; 3] = ["RUB", "USD", "EUR"];
+pub const SPEND_CATEGORIES: [&str; 7] = ["sub", "server", "domain", "telecom", "service", "home", "other"];
 
 /// Значения совпадают с полем status на сервере.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -113,6 +118,11 @@ impl Item {
         self.deadline_at.is_none()
     }
 
+    /// Запись с суммой: открытая — платёж, выполненная — трата.
+    pub fn has_money(&self) -> bool {
+        self.content.money.is_some()
+    }
+
     pub fn in_trash(&self) -> bool {
         self.deleted_at.is_some()
     }
@@ -149,8 +159,62 @@ pub struct Attachment {
     pub uploaded: bool,
 }
 
+/// Сумма записи (этап 6). Платёж — открытая запись с суммой и сроком, трата —
+/// выполненная запись с суммой. `of` — у траты, записанной «Оплачено»: id платежа.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Money {
+    /// В копейках (центах).
+    pub amount: i64,
+    pub currency: String,
+    pub category: String,
+    #[serde(default)]
+    pub of: Option<String>,
+}
+
+impl Money {
+    /// Неизвестная валюта или статья — рубли и «Другое»; сумма вне пределов — суммы нет.
+    pub fn cleaned(&self) -> Option<Money> {
+        if !(1..=MAX_AMOUNT).contains(&self.amount) {
+            return None;
+        }
+        Some(Money {
+            amount: self.amount,
+            currency: if CURRENCIES.contains(&self.currency.as_str()) { self.currency.clone() } else { "RUB".into() },
+            category: if SPEND_CATEGORIES.contains(&self.category.as_str()) { self.category.clone() } else { "other".into() },
+            of: self.of.clone().filter(|o| !o.is_empty()),
+        })
+    }
+}
+
+/// Как напоминать на устройствах (этап 6): звонком или тихо — окном без звука.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Alert {
+    #[default]
+    Ring,
+    Quiet,
+}
+
+impl Alert {
+    pub fn wire(self) -> &'static str {
+        match self {
+            Alert::Ring => "ring",
+            Alert::Quiet => "quiet",
+        }
+    }
+
+    pub fn from_wire(value: &str) -> Alert {
+        if value == "quiet" {
+            Alert::Quiet
+        } else {
+            Alert::Ring
+        }
+    }
+}
+
 /// Содержимое записи: категории, теги, чек-лист и вложения (этап 4), повтор и
-/// история его разов (этап 5).
+/// история его разов (этап 5), сумма и способ напоминания (этап 6).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Content {
@@ -166,6 +230,10 @@ pub struct Content {
     pub repeat: Option<Repeat>,
     #[serde(default)]
     pub history: Vec<HistoryEntry>,
+    #[serde(default)]
+    pub money: Option<Money>,
+    #[serde(default)]
+    pub alert: Alert,
 }
 
 /// Строка без управляющих символов и лишних пробелов.
@@ -222,6 +290,8 @@ impl Content {
             attachments,
             repeat: self.repeat.as_ref().map(Repeat::cleaned),
             history: repeat::clean_history(&self.history),
+            money: self.money.as_ref().and_then(Money::cleaned),
+            alert: self.alert,
         }
     }
 

@@ -31,6 +31,7 @@ OVERRIDES = {
  "sign_out_text": ("Tasks stay on the computer and keep ringing. Syncing stops until you sign in again.", "Задачи останутся на компьютере и будут звонить. Синхронизация остановится, пока вы снова не войдёте."),
  "sync_not_connected_text": ("Tasks are only on this computer.", "Задачи только на этом компьютере."),
  "item_missing": ("This entry no longer exists.", "Этой записи больше нет."),
+ "alert_quiet_hint": ("The reminder window shows up without sound.", "Окно напоминания появится без звука."),
 }
 DESKTOP = {
  # 0.5.1: своя полоса заголовка главного окна и масштаб программы
@@ -99,6 +100,15 @@ DESKTOP = {
  "discard_text": ("The entry you are editing has unsaved changes.", "В записи, которую вы правите, есть несохранённые изменения."),
  "discard_confirm": ("Discard", "Не сохранять"),
  "main_hint": ("Ctrl+N — new entry · Ctrl+F — search · Esc — close the card", "Ctrl+N — новая запись · Ctrl+F — поиск · Esc — закрыть карточку"),
+ # Этап 6: перенос из платёжного бота — только на компьютере
+ "import_title": ("Move from the payments bot", "Перенос из платёжного бота"),
+ "import_hint": ("Send /export to the bot: it replies with two CSV files. Choose both — payments and expenses move here, and the bot can be switched off.", "Отправьте боту /export: он пришлёт два файла CSV. Выберите оба — платежи и траты переедут сюда, а бота можно выключать."),
+ "import_pick": ("Choose files…", "Выбрать файлы…"),
+ "import_done": ("Moved: payments %1$d, expenses %2$d. Already here or closed in the bot: %3$d.", "Перенесено: платежей %1$d, трат %2$d. Уже были или закрыты в боте: %3$d."),
+ "import_problems": ("Rows with errors, not moved: %1$d", "Не перенесено строк с ошибками: %1$d"),
+ "import_need_both": ("Choose both files: payments-… and expenses-….", "Нужны оба файла: payments-… и expenses-…."),
+ "import_too_big": ("The file is too big for a bot export.", "Файл слишком большой для выгрузки бота."),
+ "import_unreadable": ("Could not read the file.", "Не удалось прочитать файл."),
 }
 S.update(OVERRIDES)
 for k, v in DESKTOP.items():

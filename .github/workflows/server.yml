@@ -88,6 +88,7 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f fmn/migrations/0004_content.sql
           psql -v ON_ERROR_STOP=1 -f fmn/migrations/0005_calendar_feed.sql
           psql -v ON_ERROR_STOP=1 -f fmn/migrations/0006_registration.sql
+          psql -v ON_ERROR_STOP=1 -f fmn/migrations/0007_telegram.sql
           psql -v ON_ERROR_STOP=1 -f tests/schema_test.sql
 
       - name: Каждый SQL-запрос из кода разбирается базой
@@ -100,6 +101,7 @@ jobs:
           psql -q -v ON_ERROR_STOP=1 -d fmn_sql -f fmn/migrations/0004_content.sql
           psql -q -v ON_ERROR_STOP=1 -d fmn_sql -f fmn/migrations/0005_calendar_feed.sql
           psql -q -v ON_ERROR_STOP=1 -d fmn_sql -f fmn/migrations/0006_registration.sql
+          psql -q -v ON_ERROR_STOP=1 -d fmn_sql -f fmn/migrations/0007_telegram.sql
           psql -q -d fmn_sql -c "create table if not exists schema_migrations (version text primary key, applied_at timestamptz not null default now());"
           python3 tests/check_sql.py --out /tmp/queries.sql
           psql -v ON_ERROR_STOP=1 -d fmn_sql -f /tmp/queries.sql

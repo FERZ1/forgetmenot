@@ -199,12 +199,28 @@ object Format {
     }
 
     /** Подпись «Готово» с «Отменить»: у повторяющейся задачи — куда переехал срок. */
+    /** Статья расходов словами: «Серверы и хостинг». */
+    fun spend(context: Context, code: String): String = context.getString(
+        when (code) {
+            "sub" -> R.string.spend_sub
+            "server" -> R.string.spend_server
+            "domain" -> R.string.spend_domain
+            "telecom" -> R.string.spend_telecom
+            "service" -> R.string.spend_service
+            "home" -> R.string.spend_home
+            else -> R.string.spend_other
+        },
+    )
+
     fun doneMessage(context: Context, item: Item, now: Instant): String {
         val rule = item.repeat
         val due = item.deadlineAt
-        if (rule == null || due == null || !item.isOpen) return context.getString(R.string.snack_done)
-        val next = RepeatRules.afterDone(rule, due, now)
-        return context.getString(R.string.snack_done_repeat, deadline(context, next, now))
+        val paid = item.money != null
+        if (rule == null || due == null || !item.isOpen) {
+            return context.getString(if (paid) R.string.snack_paid else R.string.snack_done)
+        }
+        val next = deadline(context, RepeatRules.afterDone(rule, due, now), now)
+        return context.getString(if (paid) R.string.snack_paid_repeat else R.string.snack_done_repeat, next)
     }
 
     /** Строка истории: день раза и что с ним стало — «сделано 21 дек, 08:40» или «пропущено». */

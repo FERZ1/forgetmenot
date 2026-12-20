@@ -9,11 +9,11 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from . import db, keys, security
-from .api import attachments, auth, calendar_feed, items, sync
+from .api import attachments, auth, calendar_feed, imports, items, sync, telegram
 from .config import settings
 from .crypto import DecryptionError, MasterKeyError
 
-VERSION = "0.5.1"
+VERSION = "0.6.0"
 
 logging.basicConfig(
     level=logging.INFO,
@@ -135,6 +135,8 @@ app.include_router(items.router, prefix="/api/v1")
 app.include_router(sync.router, prefix="/api/v1")
 app.include_router(attachments.router, prefix="/api/v1")
 app.include_router(calendar_feed.router, prefix="/api/v1")
+app.include_router(telegram.router, prefix="/api/v1")
+app.include_router(imports.router, prefix="/api/v1")
 # Адрес ленты — без /api/v1: его вставляют в календари, и он не должен
 # меняться вместе с версией API.
 app.include_router(calendar_feed.public)

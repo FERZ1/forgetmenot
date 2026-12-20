@@ -37,6 +37,9 @@
 повторяющейся задачи двигают сами устройства, одинаково: от одного правила и
 одного прежнего срока оба получают один и тот же новый.
 
+Сумма и способ напоминания (этап 6) сливаются по общему правилу: сумму
+поменяли по-разному на двух устройствах — конфликт.
+
 Модуль держится на одной стандартной библиотеке: логику проверяют обычные
 юнит-тесты, без базы и сети.
 """
@@ -52,7 +55,12 @@ from .recurrence import MAX_HISTORY, Rule
 
 # Поля, которые сливаются по общему правилу. Статус и момент выполнения —
 # отдельно, у них своё правило.
-FIELDS: tuple[str, ...] = ("title", "body", "deadline_at", "priority", "reminders", "deleted_at", "repeat")
+FIELDS: tuple[str, ...] = (
+    "title", "body", "deadline_at", "priority", "reminders", "deleted_at", "repeat", "money", "alert",
+)
+
+# Как напоминать, если устройство не сказало: звонком — так было до этапа 6.
+DEFAULT_ALERT = "ring"
 
 DONE = "done"
 
@@ -135,6 +143,19 @@ def _repeat(value: dict[str, Any]) -> dict[str, Any]:
     return {"freq": rule.freq, "every": rule.every, "days": list(rule.days), "anchor": _ms(rule.anchor)}
 
 
+def _money(value: dict[str, Any]) -> dict[str, Any]:
+    """Сумма в одном виде. Пустой словарь — «без суммы»."""
+    if not value:
+        return {}
+    of = value.get("of")
+    return {
+        "amount": int(value["amount"]),
+        "currency": str(value.get("currency") or "RUB"),
+        "category": str(value.get("category") or "other"),
+        "of": str(of) if of else None,
+    }
+
+
 def _history_entry(entry: dict[str, Any]) -> dict[str, Any]:
     return {"at": _ms(entry["at"]), "done": bool(entry["done"]), "when": _ms(entry["when"])}
 
@@ -181,11 +202,13 @@ def normalize(item: dict[str, Any]) -> dict[str, Any]:
     if out.get("repeat") is not None:
         # Повторяется только то, у чего есть срок, — как и напоминания.
         out["repeat"] = _repeat(out["repeat"]) if out.get("deadline_at") is not None else {}
+    if out.get("money") is not None:
+        out["money"] = _money(out["money"])
     return out
 
 
 def fill_missing(item: dict[str, Any], source: Optional[dict[str, Any]]) -> dict[str, Any]:
-    """Поля этапов 4 и 5, которых в версии нет, — взять из source, а без него — пустыми.
+    """Поля этапов 4–6, которых в версии нет, — взять из source, а без него — пустыми.
 
     Правка от старого приложения (полей нет вовсе) получает их из версии
     сервера и потому ничего в них не меняет. База без этих полей получает
@@ -197,6 +220,10 @@ def fill_missing(item: dict[str, Any], source: Optional[dict[str, Any]]) -> dict
             out[key] = list(source.get(key) or []) if source is not None else []
     if out.get("repeat") is None:
         out["repeat"] = dict(source.get("repeat") or {}) if source is not None else {}
+    if out.get("money") is None:
+        out["money"] = dict(source.get("money") or {}) if source is not None else {}
+    if out.get("alert") is None:
+        out["alert"] = (source.get("alert") if source is not None else None) or DEFAULT_ALERT
     return out
 
 

@@ -74,7 +74,8 @@ data class Category(
  * «отложить 10/30/60 минут», сам срок при этом не меняется.
  *
  * Категории, теги, чек-лист и вложения — содержимое этапа 4 (domain/Content.kt),
- * повтор и история его разов — этапа 5 (domain/Repeat.kt).
+ * повтор и история его разов — этапа 5 (domain/Repeat.kt), сумма и способ
+ * напоминания — этапа 6 (domain/Money.kt).
  */
 data class Item(
     val id: String,
@@ -95,6 +96,8 @@ data class Item(
     val attachments: List<Attachment> = emptyList(),
     val repeat: Repeat? = null,
     val history: List<HistoryEntry> = emptyList(),
+    val money: Money? = null,
+    val alert: Alert = Alert.RING,
 ) {
     val isNote: Boolean get() = deadlineAt == null
     val inTrash: Boolean get() = deletedAt != null

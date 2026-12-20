@@ -11,6 +11,11 @@ from pydantic import AwareDatetime, BaseModel, Field, field_validator
 Status = Literal["planned", "active", "done", "cancelled"]
 Priority = Literal["low", "normal", "high", "critical"]
 Platform = Literal["android", "windows", "other"]
+# Этап 6: статьи расходов — те же, что в платёжном боте, и валюты.
+SpendCategory = Literal["sub", "server", "domain", "telecom", "service", "home", "other"]
+Currency = Literal["RUB", "USD", "EUR"]
+# Как напоминать о записи на устройствах: звонком или тихим уведомлением.
+Alert = Literal["ring", "quiet"]
 
 MAX_TITLE = 500
 MAX_BODY = 100_000
@@ -276,6 +281,21 @@ class HistoryEntry(BaseModel):
     when: AwareDatetime
 
 
+# Потолок суммы — 100 миллионов в рублях (долларах, евро); хранится в копейках (центах).
+MAX_AMOUNT = 100_000_000_00
+
+
+class Money(BaseModel):
+    """Сумма записи (этап 6). Платёж — открытая запись с суммой и сроком; трата —
+    выполненная запись с суммой. of — у траты, записанной кнопкой «Оплачено»:
+    id платежа, за который она."""
+
+    amount: int = Field(ge=1, le=MAX_AMOUNT)
+    currency: Currency = "RUB"
+    category: SpendCategory = "other"
+    of: Optional[UUID] = None
+
+
 def _clean_reminders(value: list[int]) -> list[int]:
     cleaned = sorted({int(v) for v in value if 0 <= int(v) <= 60 * 24 * 30}, reverse=True)
     if len(cleaned) > 10:
@@ -307,6 +327,10 @@ class SyncItemIn(BaseModel):
     # оставляет как есть), null — «не повторяется». История: нет поля — не знает.
     repeat: Optional[RepeatRule] = None
     history: Optional[list[HistoryEntry]] = Field(default=None, max_length=MAX_HISTORY_IN)
+    # Поля этапа 6. Сумма: поля нет — устройство о суммах не знает (сервер
+    # оставляет как есть), null — «без суммы». Как напоминать: нет поля — не знает.
+    money: Optional[Money] = None
+    alert: Optional[Alert] = None
 
     @field_validator("reminders")
     @classmethod
@@ -480,6 +504,8 @@ class SyncItemOut(BaseModel):
     attachments: list[AttachmentOut] = Field(default_factory=list)
     repeat: Optional[RepeatRule] = None
     history: list[HistoryEntry] = Field(default_factory=list)
+    money: Optional[Money] = None
+    alert: Alert = "ring"
 
 
 SyncOutcome = Literal["ok", "merged", "conflict", "gone", "rejected"]

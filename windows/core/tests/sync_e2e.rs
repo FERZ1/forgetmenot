@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use chrono::NaiveTime;
 use fmn_core::account::MemoryTokens;
-use fmn_core::model::{Content, Item, Priority, Status};
+use fmn_core::model::{Alert, Content, Item, Money, Priority, Status};
 use fmn_core::reminders::QuietHours;
 use fmn_core::repeat::{Freq, Repeat};
 use fmn_core::store::Store;
@@ -308,6 +308,49 @@ async fn two_devices_against_real_server() {
     ok!(back.content.repeat == on_pc.content.repeat && back.content.history.len() == 1, "повтор и история вернулись на телефон");
     ok!(phone.account.content_version() == fmn_core::account::CONTENT_VERSION && phone.account.content_ready(),
         "перекачка после перехода на этап 5 закончена");
+
+    // 10л. Платёж (этап 6): сумма и «уведомлением» доехали до компьютера; «Оплачено»
+    // на компьютере — срок на следующий месяц, трата с суммой и ссылкой на платёж
+    // доезжает до телефона; «Отменить» убирает трату и там.
+    let due = (now_ms() / MINUTE) * MINUTE + 3 * DAY;
+    let vps = Money { amount: 59000, currency: "RUB".into(), category: "server".into(), of: None };
+    let monthly = Repeat { freq: Freq::Month, every: 1, days: vec![], anchor: due };
+    let paying = Content { money: Some(vps.clone()), alert: Alert::Quiet, repeat: Some(monthly), ..none() };
+    let payment = phone.repo.create("VPS Timeweb", "", Some(due), Priority::Normal, &[4320, 1440, 0], &paying, now_ms()).unwrap();
+    phone.sync.sync_now().await;
+    pc.sync.sync_now().await;
+    let on_pc = get(&pc, &payment.id).unwrap();
+    ok!(on_pc.content.money == Some(vps.clone()) && on_pc.content.alert == Alert::Quiet, "сумма и «уведомлением» доехали до компьютера");
+    let paid = pc.repo.complete(&payment.id, now_ms()).unwrap().unwrap();
+    pc.sync.sync_now().await;
+    phone.sync.sync_now().await;
+    let expense_id = paid.expense.clone().unwrap();
+    let expense = get(&phone, &expense_id);
+    ok!(expense.as_ref().is_some_and(|e| e.status == Status::Done && e.content.money.as_ref().and_then(|m| m.of.clone()) == Some(payment.id.clone())),
+        "«Оплачено»: трата доехала до телефона");
+    ok!(get(&phone, &payment.id).unwrap().deadline_at > Some(due), "срок платежа переехал на следующий месяц");
+    pc.repo.undo_complete(&paid.before, paid.expense.as_deref(), now_ms()).unwrap();
+    pc.sync.sync_now().await;
+    phone.sync.sync_now().await;
+    ok!(get(&phone, &expense_id).is_none() && get(&phone, &payment.id).unwrap().deadline_at == Some(due),
+        "«Отменить»: трата исчезла и на телефоне, срок вернулся");
+
+    // 10м. Переход с версии без сумм: она их не хранила. Правка сразу после обновления
+    // не стирает сумму на сервере, а сама сумма возвращается и сюда.
+    let mut old = phone.repo.raw(&payment.id).unwrap().unwrap();
+    old.item.content.money = None;
+    old.item.content.alert = Alert::Ring;
+    phone.store.upsert(&old).unwrap();
+    phone.store.kv_set("content_version", "5").unwrap();
+    edit(&phone, &payment.id, |i| i.body = "тариф на 2 ядра".into());
+    phone.sync.sync_now().await;
+    pc.sync.sync_now().await;
+    let on_pc = get(&pc, &payment.id).unwrap();
+    ok!(on_pc.content.money == Some(vps.clone()) && on_pc.body == "тариф на 2 ядра", "правка после перехода не стёрла сумму");
+    let back = get(&phone, &payment.id).unwrap();
+    ok!(back.content.money == Some(vps) && back.content.alert == Alert::Quiet, "сумма и способ напоминания вернулись на телефон");
+    ok!(phone.account.content_version() == fmn_core::account::CONTENT_VERSION && phone.account.content_ready(),
+        "перекачка после перехода на этап 6 закончена");
 
     // 11. Компьютер отключили: «нужен вход», после входа всё на месте.
     let pc_device = pc.account.current().unwrap().state.device_id;

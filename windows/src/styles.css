@@ -2492,3 +2492,85 @@ body.dragging * {
   margin: 0;
   padding: 10px 12px;
 }
+
+/* ——— Этап 6: платежи и траты */
+.money-mark {
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.money-block .big {
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.money-block .link {
+  margin-top: 8px;
+}
+
+.amount-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.amount-row .field {
+  flex: 0 1 180px;
+  min-width: 110px;
+}
+
+.empty.small {
+  padding: 10px 16px;
+  font-size: 13.5px;
+}
+
+.payments {
+  padding-bottom: 18px;
+}
+
+.payments-actions {
+  padding: 12px 16px 4px;
+}
+
+.payments-monthly {
+  padding: 6px 16px 2px;
+  font-size: 13.5px;
+  color: var(--ink2);
+}
+
+.payments-total {
+  padding: 6px 16px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink2);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.payments-total.overdue,
+.stats-line.overdue {
+  color: var(--overdue);
+}
+
+.stats {
+  margin: 4px 16px 6px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.stats-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-line.sub {
+  padding-left: 14px;
+  font-size: 13px;
+  color: var(--ink2);
+}

@@ -70,8 +70,9 @@ const K_CONTENT_READY: &str = "content_ready";
 const K_CONTENT_VERSION: &str = "content_version";
 
 /// Набор полей записи, который хранит эта версия программы. Вырос — содержимое
-/// записей перекачивается заново (как при переходе на этап 4): 5 — повтор и история.
-pub const CONTENT_VERSION: i64 = 5;
+/// записей перекачивается заново (как при переходе на этап 4): 5 — повтор и
+/// история, 6 — сумма и способ напоминания.
+pub const CONTENT_VERSION: i64 = 6;
 
 pub struct Account {
     store: Arc<Store>,

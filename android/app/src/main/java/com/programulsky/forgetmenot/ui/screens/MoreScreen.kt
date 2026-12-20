@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.programulsky.forgetmenot.R
 import com.programulsky.forgetmenot.domain.Lists
+import com.programulsky.forgetmenot.domain.MoneyRules
 import com.programulsky.forgetmenot.ui.MainViewModel
 import com.programulsky.forgetmenot.ui.Navigator
 import com.programulsky.forgetmenot.ui.components.MainNavBar
@@ -44,6 +45,8 @@ fun MoreScreen(vm: MainViewModel, nav: Navigator) {
     val notes = remember(all) { Lists.notes(all).size }
     val archive = remember(all) { Lists.archive(all).size }
     val trash = remember(all) { Lists.trash(all).size }
+    // Платежи: просроченные и ближайшие 30 дней.
+    val payments = remember(all) { MoneyRules.overview(all, java.time.Instant.now()).let { it.overdue.size + it.soon.size } }
 
     Scaffold(
         topBar = { TopAppBar(title = { Text(stringResource(R.string.nav_more)) }) },
@@ -56,6 +59,7 @@ fun MoreScreen(vm: MainViewModel, nav: Navigator) {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
+            MoreRow(stringResource(R.string.payments_title), payments) { nav.payments() }
             MoreRow(stringResource(R.string.categories), categories.size) { nav.categories() }
             MoreRow(stringResource(R.string.nav_notes), notes) { nav.notes() }
             MoreRow(stringResource(R.string.nav_archive), archive) { nav.archive() }

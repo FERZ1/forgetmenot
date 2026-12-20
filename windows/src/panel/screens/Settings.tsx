@@ -5,7 +5,7 @@ import { call, errorText } from "../../lib/backend";
 import * as F from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { dayOf } from "../../lib/time";
-import type { Corner, FeedState, Settings } from "../../lib/types";
+import type { Corner, FeedState, ImportResult, Settings, TelegramSettings, TelegramState } from "../../lib/types";
 import { CORNERS, RING_CHOICES } from "../../lib/types";
 import { nextZoom } from "../../lib/zoom";
 import { useApp } from "../App";
@@ -177,6 +177,179 @@ function FeedSection() {
 }
 
 /** Горячая клавиша: «Изменить» — и нажать новое сочетание. */
+function serviceError(e: unknown): string {
+  const text = errorText(e);
+  switch (text) {
+    case "notSignedIn":
+    case "needsLogin":
+      return t("tg_needs_server");
+    case "notConfigured":
+      return t("tg_not_available");
+    case "offline":
+      return t("feed_offline");
+    case "importNeedBoth":
+      return t("import_need_both");
+    case "importTooBig":
+      return t("import_too_big");
+    case "importUnreadable":
+      return t("import_unreadable");
+    default:
+      return text.startsWith("rejected:") ? text.slice("rejected:".length) : t("feed_failed");
+  }
+}
+
+/** Telegram (этап 6): привязка одноразовой ссылкой и что присылать. */
+function TelegramSection() {
+  const [state, setState] = useState<TelegramState | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [link, setLink] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = () =>
+    call<TelegramState>("telegram_state")
+      .then((s) => (setState(s), setProblem(null), s.linked && setLink(null)))
+      .catch((e) => setProblem(serviceError(e)));
+  useEffect(() => {
+    load();
+  }, []);
+  // Пока ждём «Запустить» в Telegram — заглядываем на сервер раз в три секунды,
+  // но не дольше 15 минут: дальше ссылка всё равно не сработает.
+  useEffect(() => {
+    if (!link) return;
+    const timer = setInterval(load, 3000);
+    const expire = setTimeout(() => setLink(null), 15 * 60_000);
+    return () => (clearInterval(timer), clearTimeout(expire));
+  }, [link]);
+
+  const act = async (action: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await action();
+    } catch (e) {
+      setProblem(serviceError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const connect = () => act(async () => setLink(await call<string>("telegram_connect")));
+  const disconnect = () =>
+    act(async () => {
+      await call("telegram_disconnect");
+      await load();
+    });
+  const save = (patch: Partial<TelegramSettings>) =>
+    state &&
+    act(async () => {
+      setState(await call<TelegramState>("telegram_settings", { settings: { ...state.settings, ...patch } }));
+    });
+
+  if (problem && !state) return <div className="hint first">{problem}</div>;
+  if (!state) return null;
+  if (!state.available) return <div className="hint first">{t("tg_not_available")}</div>;
+
+  return (
+    <>
+      <div className="hint first">{t("tg_intro")}</div>
+      {state.linked ? (
+        <>
+          <div className="settings-row">
+            <span className="grow">{t("tg_linked", state.bot ?? "Telegram")}</span>
+            <button className="btn text danger" disabled={busy} onClick={disconnect}>
+              {t("tg_disconnect")}
+            </button>
+          </div>
+          <div className="settings-row">
+            <span className="grow">{t("tg_payments")}</span>
+            <Switch label={t("tg_payments")} on={state.settings.payments} onChange={(v) => save({ payments: v })} />
+          </div>
+          <div className="settings-row">
+            <span className="grow">{t("tg_tasks")}</span>
+            <Switch label={t("tg_tasks")} on={state.settings.tasks} onChange={(v) => save({ tasks: v })} />
+          </div>
+          <div className="settings-row">
+            <span className="grow">{t("tg_summary")}</span>
+            <Switch label={t("tg_summary")} on={state.settings.summary} onChange={(v) => save({ summary: v })} />
+          </div>
+          {state.settings.summary && (
+            <div className="settings-row">
+              <span className="muted">{t("tg_summary_at")}</span>
+              <TimeField
+                label={t("tg_summary_at")}
+                value={parseTime(state.settings.summaryAt) ?? 9 * 60}
+                onChange={(m) => save({ summaryAt: formatTime(m) })}
+              />
+            </div>
+          )}
+          <div className="hint">{t("tg_privacy")}</div>
+        </>
+      ) : (
+        <>
+          <div className="settings-row">
+            <button className="btn primary" disabled={busy} onClick={connect}>
+              {t("tg_connect")}
+            </button>
+          </div>
+          {link && (
+            <>
+              <div className="hint">{t("tg_connect_hint")}</div>
+              <button className="link" onClick={() => call("open_url", { url: link })}>
+                {t("tg_open_again")}
+              </button>
+            </>
+          )}
+        </>
+      )}
+      {problem && <div className="hint error">{problem}</div>}
+    </>
+  );
+}
+
+/** Перенос из платёжного бота: оба CSV из его /export. */
+function ImportSection() {
+  const [result, setResult] = useState<ImportResult | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const pick = async () => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      const r = await call<ImportResult | null>("import_payments_bot");
+      if (r) setResult(r);
+    } catch (e) {
+      setProblem(serviceError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <div className="hint first">{t("import_hint")}</div>
+      <div className="settings-row">
+        <button className="btn" disabled={busy} onClick={pick}>
+          {t("import_pick")}
+        </button>
+      </div>
+      {result && (
+        <div className="hint">
+          {t("import_done", result.payments, result.expenses, result.skipped)}
+          {result.problems.length > 0 && (
+            <>
+              <br />
+              {t("import_problems", result.problems.length)}
+              {result.problems.slice(0, 5).map((line) => (
+                <div key={line} className="small muted">
+                  {line}
+                </div>
+              ))}
+            </>
+          )}
+        </div>
+      )}
+      {problem && <div className="hint error">{problem}</div>}
+    </>
+  );
+}
+
 function HotkeyRow({ value, onSave }: { value: string; onSave: (hotkey: string) => Promise<string | null> }) {
   const [recording, setRecording] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -251,13 +424,18 @@ export function SettingsScreen() {
           <button className="btn text">{snap.account ? t("action_open") : t("sync_connect")}</button>
         </div>
 
-        {/* ——— Звонок */}
         {snap.account && (
           <>
+            <Section title={t("tg_title")} />
+            <TelegramSection />
             <Section title={t("feed_title")} />
             <FeedSection />
+            <Section title={t("import_title")} />
+            <ImportSection />
           </>
         )}
+
+        {/* ——— Звонок */}
 
         <Section title={t("settings_ring")} />
         <label className="radio">

@@ -31,7 +31,9 @@ import com.programulsky.forgetmenot.ui.screens.EditorScreen
 import com.programulsky.forgetmenot.ui.screens.HomeScreen
 import com.programulsky.forgetmenot.ui.screens.ItemScreen
 import com.programulsky.forgetmenot.ui.screens.MoreScreen
+import com.programulsky.forgetmenot.ui.screens.ExpenseScreen
 import com.programulsky.forgetmenot.ui.screens.NotesScreen
+import com.programulsky.forgetmenot.ui.screens.PaymentsScreen
 import com.programulsky.forgetmenot.ui.screens.SearchScreen
 import com.programulsky.forgetmenot.ui.screens.SettingsScreen
 import com.programulsky.forgetmenot.ui.screens.TrashScreen
@@ -78,6 +80,15 @@ class Navigator(private val nav: NavHostController) {
     fun category(id: String) = nav.navigate("category/$id") { launchSingleTop = true }
 
     fun notes() = nav.navigate("notes")
+
+    /** Платежи и траты (этап 6). */
+    fun payments() = nav.navigate("payments") { launchSingleTop = true }
+
+    /** Новый платёж: завтра в 10:00, напоминания как в платёжном боте, тихо. */
+    fun newPayment() = nav.navigate("new?payment=true")
+
+    /** Записать трату. */
+    fun expense() = nav.navigate("expense")
 
     fun archive() = nav.navigate("archive")
 
@@ -131,7 +142,7 @@ fun AppNav(vm: MainViewModel, openRequests: MutableStateFlow<OpenRequest?>) {
                 composable("item/{id}") { entry -> ItemScreen(vm, entry.arguments?.getString("id").orEmpty(), nav) }
                 composable("edit/{id}") { entry -> EditorScreen(vm, entry.arguments?.getString("id"), nav) }
                 composable(
-                    "new?category={category}&day={day}",
+                    "new?category={category}&day={day}&payment={payment}",
                     arguments = listOf(
                         navArgument("category") {
                             type = NavType.StringType
@@ -143,11 +154,22 @@ fun AppNav(vm: MainViewModel, openRequests: MutableStateFlow<OpenRequest?>) {
                             nullable = true
                             defaultValue = null
                         },
+                        navArgument("payment") {
+                            type = NavType.BoolType
+                            defaultValue = false
+                        },
                     ),
                 ) { entry ->
                     val day = entry.arguments?.getString("day")?.toLongOrNull()?.let { LocalDate.ofEpochDay(it) }
-                    EditorScreen(vm, null, nav, categoryId = entry.arguments?.getString("category"), day = day)
+                    EditorScreen(
+                        vm, null, nav,
+                        categoryId = entry.arguments?.getString("category"),
+                        day = day,
+                        payment = entry.arguments?.getBoolean("payment") ?: false,
+                    )
                 }
+                composable("payments") { PaymentsScreen(vm, nav) }
+                composable("expense") { ExpenseScreen(vm, nav) }
                 composable("notes") { NotesScreen(vm, nav) }
                 composable("archive") { ArchiveScreen(vm, nav) }
                 composable("trash") { TrashScreen(vm, nav) }
