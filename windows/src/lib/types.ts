@@ -121,6 +121,8 @@ export interface Settings {
   hotEdge: boolean;
   reminderCorner: Corner;
   autostart: boolean;
+  /** Масштаб окон программы, проценты (0.5.1). */
+  zoom: number;
 }
 
 export type SyncStatus =
@@ -149,6 +151,8 @@ export interface Snapshot {
   items: Item[];
   settings: Settings;
   account: Account | null;
+  /** Стартовый экран «Вход / Регистрация / Пока без сервера» (0.5.1). */
+  showWelcome: boolean;
   lastServer: string;
   lastLogin: string;
   defaultDeviceName: string;
@@ -193,4 +197,18 @@ export type Intent =
   | { kind: "item"; id: string }
   | { kind: "settings" };
 
-export type LoginProblem = "wrongPassword" | "tooManyAttempts" | "busy" | "noConnection" | "server" | "badServer" | "fillAll";
+export type LoginProblem =
+  | "wrongPassword"
+  | "tooManyAttempts"
+  | "busy"
+  | "noConnection"
+  | "server"
+  | "badServer"
+  | "fillAll"
+  // Регистрация (0.5.1)
+  | "loginTaken"
+  | "registrationClosed"
+  | "badInput"
+  | "badLogin"
+  | "shortPassword"
+  | "passwordMismatch";

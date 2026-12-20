@@ -39,6 +39,9 @@ services:
       LOGIN_MAX_FAILURES: ${LOGIN_MAX_FAILURES:-10}
       LOGIN_MAX_FAILURES_PER_IP: ${LOGIN_MAX_FAILURES_PER_IP:-30}
       LOGIN_WINDOW_MINUTES: ${LOGIN_WINDOW_MINUTES:-15}
+      # Регистрация из приложения: 1 — открыта, 0 — пользователей заводит только сервер.
+      REGISTRATION_OPEN: ${REGISTRATION_OPEN:-1}
+      REGISTRATION_ATTEMPTS_PER_HOUR: ${REGISTRATION_ATTEMPTS_PER_HOUR:-10}
       TOKEN_TTL_DAYS: ${TOKEN_TTL_DAYS:-90}
       TRASH_DAYS: ${TRASH_DAYS:-30}
       # Место под вложения на одного пользователя, мегабайт; один файл — до 25 МБ.

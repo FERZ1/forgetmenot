@@ -93,6 +93,7 @@ def app(database, master_key_file, attachments_dir):
         "MASTER_KEY_FILE": str(master_key_file),
         "LOGIN_MAX_FAILURES": "3",
         "LOGIN_MAX_FAILURES_PER_IP": "6",
+        "REGISTRATION_ATTEMPTS_PER_HOUR": "3",
         "MAX_REQUEST_BYTES": str(64 * 1024),
         "MAX_ATTACHMENT_BYTES": str(300 * 1024),
         "ATTACHMENTS_DIR": str(attachments_dir),

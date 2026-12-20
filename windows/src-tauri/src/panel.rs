@@ -43,10 +43,11 @@ pub fn cursor_monitor(app: &AppHandle) -> Option<Monitor> {
     app.monitor_from_point(cursor.x, cursor.y).ok().flatten().or_else(|| app.primary_monitor().ok().flatten())
 }
 
-fn place(w: &WebviewWindow, monitor: &Monitor) {
+fn place(w: &WebviewWindow, monitor: &Monitor, zoom: f64) {
     let area = monitor.work_area();
     let scale = monitor.scale_factor();
-    let width = (WIDTH * scale).round() as u32;
+    // С масштабом программы панель шире: в ней то же содержимое, только крупнее.
+    let width = ((WIDTH * zoom * scale).round() as u32).min(area.size.width);
     let x = area.position.x + area.size.width as i32 - width as i32;
     let _ = w.set_position(PhysicalPosition::new(x, area.position.y));
     let _ = w.set_size(PhysicalSize::new(width, area.size.height));
@@ -55,7 +56,7 @@ fn place(w: &WebviewWindow, monitor: &Monitor) {
 pub fn show(app: &AppHandle, intent: Intent, by_edge: bool) {
     let Some(w) = window(app) else { return };
     if let Some(monitor) = cursor_monitor(app) {
-        place(&w, &monitor);
+        place(&w, &monitor, crate::zoom::factor(app));
     }
     let state = app.state::<AppState>();
     state.panel.mark_shown(by_edge);
@@ -66,6 +67,17 @@ pub fn show(app: &AppHandle, intent: Intent, by_edge: bool) {
     // Открыли панель — заодно забрать свежее с других устройств.
     if state.panel.take_sync_turn() {
         state.core.sync.request_sync(Some(0));
+    }
+}
+
+/// Масштаб сменился, пока панель открыта: та же сторона экрана, новая ширина.
+pub fn refit(app: &AppHandle) {
+    let Some(w) = window(app) else { return };
+    if !app.state::<AppState>().panel.is_visible() {
+        return;
+    }
+    if let Some(monitor) = w.current_monitor().ok().flatten().or_else(|| cursor_monitor(app)) {
+        place(&w, &monitor, crate::zoom::factor(app));
     }
 }
 

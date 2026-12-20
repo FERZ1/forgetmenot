@@ -12,7 +12,7 @@ use fmn_core::model::{Content, Item, Priority, Status};
 use fmn_core::reminders::QuietHours;
 use fmn_core::repeat::{Freq, Repeat};
 use fmn_core::store::Store;
-use fmn_core::sync::SyncStatus;
+use fmn_core::sync::{LoginProblem, SyncStatus};
 use fmn_core::time::{now_ms, DAY, HOUR, MINUTE};
 use fmn_core::Core;
 use tokio::runtime::Handle;
@@ -336,6 +336,7 @@ async fn two_devices_against_real_server() {
     let count = pc.repo.items().unwrap().len();
     pc.sync.sign_out().await;
     ok!(pc.sync.status() == SyncStatus::Off && pc.repo.items().unwrap().len() == count, "выход: задачи на месте, обмена нет");
+    ok!(!pc.account.show_welcome(), "после выхода стартовый экран не возвращается");
 
     // 14. Другая учётная запись: записи уходят туда с новыми id.
     let titles: Vec<String> = pc.repo.items().unwrap().into_iter().map(|i| i.title).collect();
@@ -343,4 +344,25 @@ async fn two_devices_against_real_server() {
     let after = pc.repo.items().unwrap();
     ok!(titles.iter().all(|t| after.iter().any(|i| &i.title == t)) && dirty(&pc) == 0, "другая учётка: записи выгружены туда");
     ok!(after.iter().all(|i| i.id != task.id), "занятые id заменены новыми");
+
+    // 15. Регистрация из приложения (0.5.1): новый пользователь — и сразу вход; то, что
+    // уже было на компьютере, уезжает к нему. Пароль — тот же, что у проверочных учёток.
+    let newcomer = device();
+    let before = newcomer.repo.create("Запись до регистрации", "", Some(deadline), Priority::Normal, &[0], &none(), now_ms()).unwrap();
+    ok!(newcomer.account.show_welcome(), "до входа — стартовый экран");
+    let login = format!("app{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    newcomer.sync.sign_up(&server, &login, &password, "Новый ноутбук").await.unwrap();
+    ok!(matches!(newcomer.sync.status(), SyncStatus::Ok { .. }) && !newcomer.account.show_welcome() && dirty(&newcomer) == 0,
+        "регистрация: сразу вошёл, записи отправлены");
+    let other = device();
+    ok!(other.sync.sign_up(&server, &login.to_uppercase(), &password, "Второй").await == Err(LoginProblem::LoginTaken),
+        "занятый логин без учёта регистра — «логин занят»");
+    other.sync.sign_in(&server, &login, &password, "Второй").await.unwrap();
+    ok!(get(&other, &before.id).map(|i| i.title) == Some("Запись до регистрации".into()), "второе устройство нового пользователя получило записи");
+    ok!(get(&other, &task.id).is_none(), "чужих записей у нового пользователя нет");
+
+    // 16. «Пока без сервера» — стартовый экран больше не показывается.
+    let offline = device();
+    offline.account.skip_welcome();
+    ok!(!offline.account.show_welcome(), "«пока без сервера»: стартового экрана больше нет");
 }

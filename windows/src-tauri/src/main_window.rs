@@ -1,11 +1,18 @@
 //! Главное окно: три колонки — виды и категории слева, список в центре,
-//! карточка задачи справа. Обычное окно Windows с рамкой; закрытие только
-//! прячет его, приложение остаётся в трее. Размер и место запоминаются.
+//! карточка задачи справа. Закрытие только прячет его, приложение остаётся в
+//! трее. Размер и место запоминаются.
+//!
+//! Системной полосы заголовка нет (0.5.1): её рисует само окно в цветах темы —
+//! перетаскивание, двойной щелчок и кнопки свернуть / развернуть / закрыть идут
+//! командами window_*. Края окна, тень, прилипание к краям экрана и Win+стрелки
+//! остаются системными.
 
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use fmn_core::settings::Theme;
+use tauri::window::Color;
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 use crate::state::AppState;
 
@@ -67,6 +74,46 @@ fn save(app: &AppHandle, w: &WebviewWindow) {
     let _ = app.state::<AppState>().core.store.kv_set(KV_GEOMETRY, &serde_json::to_string(&g).unwrap_or_default());
 }
 
+/// Наименьший размер окна с масштабом программы: при 150 % колонкам нужно в полтора
+/// раза больше места. Но не больше рабочей области экрана, на котором окно.
+fn min_size(app: &AppHandle, w: Option<&WebviewWindow>) -> (f64, f64) {
+    let zoom = crate::zoom::factor(app);
+    let (mut width, mut height) = (MIN_SIZE.0 * zoom, MIN_SIZE.1 * zoom);
+    let monitor = w.and_then(|w| w.current_monitor().ok().flatten()).or_else(|| app.primary_monitor().ok().flatten());
+    if let Some(m) = monitor {
+        let scale = m.scale_factor();
+        width = width.min(f64::from(m.work_area().size.width) / scale);
+        height = height.min(f64::from(m.work_area().size.height) / scale);
+    }
+    (width, height)
+}
+
+/// Масштаб программы сменился: окну — тот же масштаб и новый наименьший размер.
+pub fn refit(app: &AppHandle) {
+    let Some(w) = app.get_webview_window(LABEL) else { return };
+    let (width, height) = min_size(app, Some(&w));
+    let _ = w.set_min_size(Some(LogicalSize::new(width, height)));
+}
+
+/// Цвет окна до отрисовки страницы — как у темы, чтобы тёмное окно не мелькало белым.
+fn background(app: &AppHandle) -> Color {
+    let dark = match app.state::<AppState>().core.settings.get().theme {
+        Theme::Dark => true,
+        Theme::Light => false,
+        Theme::System => app
+            .get_webview_window(crate::panel::LABEL)
+            .and_then(|w| w.theme().ok())
+            .is_some_and(|t| t == tauri::Theme::Dark),
+    };
+    if dark { Color(0x0C, 0x11, 0x1A, 0xFF) } else { Color(0xF2, 0xF5, 0xFA, 0xFF) }
+}
+
+/// Крестик своей полосы заголовка и Alt+F4: окно прячется, размер и место запоминаются.
+pub fn hide(app: &AppHandle, w: &WebviewWindow) {
+    save(app, w);
+    let _ = w.hide();
+}
+
 /// Открыть главное окно (или вывести вперёд уже открытое). `item` — сразу показать эту запись.
 pub fn open(app: &AppHandle, item: Option<String>) {
     if item.is_some() {
@@ -80,10 +127,15 @@ pub fn open(app: &AppHandle, item: Option<String>) {
         return;
     }
     let geometry = load(app);
+    let (min_width, min_height) = min_size(app, None);
     let mut builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("main.html".into()))
         .title("forgetmenot")
-        .min_inner_size(MIN_SIZE.0, MIN_SIZE.1)
+        .min_inner_size(min_width, min_height)
         .resizable(true)
+        // Полосу заголовка рисует само окно; тень и края для изменения размера — системные.
+        .decorations(false)
+        .shadow(true)
+        .background_color(background(app))
         .visible(false);
     builder = match geometry {
         Some(g) => builder.inner_size(g.width, g.height).position(g.x, g.y),
@@ -96,6 +148,7 @@ pub fn open(app: &AppHandle, item: Option<String>) {
             return;
         }
     };
+    let _ = w.set_zoom(crate::zoom::factor(app));
     if geometry.is_some_and(|g| g.maximized) {
         let _ = w.maximize();
     }
@@ -108,8 +161,11 @@ pub fn open(app: &AppHandle, item: Option<String>) {
         WindowEvent::CloseRequested { api, .. } => {
             // Закрытие прячет окно: следующее открытие — мгновенное, со всем, что было выбрано.
             api.prevent_close();
-            save(&handle, &window);
-            let _ = window.hide();
+            hide(&handle, &window);
+        }
+        WindowEvent::Resized(_) => {
+            // Своя кнопка «развернуть» меняет вид на «восстановить» и обратно.
+            let _ = window.emit("window-maximized", window.is_maximized().unwrap_or(false));
         }
         WindowEvent::DragDrop(drop) => crate::on_drag_drop(&handle, LABEL, drop),
         _ => {}

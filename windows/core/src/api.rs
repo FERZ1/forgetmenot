@@ -70,6 +70,17 @@ impl Api {
         Ok(LoginResult { token: token.to_string(), device_id: device_id.to_string() })
     }
 
+    /// Регистрация из приложения (0.5.1): новый пользователь и сразу вход —
+    /// ответ такой же, как у входа.
+    pub async fn register(&self, server: &str, login: &str, password: &str, device_name: &str) -> Result<LoginResult, ApiError> {
+        let body = json!({"login": login, "password": password, "device_name": device_name, "platform": "windows"});
+        let reply = self.call(Method::POST, &format!("{server}/api/v1/auth/register"), None, Some(&body)).await?;
+        let reply = reply.ok_or_else(|| ApiError::Protocol("пустой ответ на регистрацию".into()))?;
+        let token = reply.get("token").and_then(Value::as_str).ok_or_else(|| ApiError::Protocol("token".into()))?;
+        let device_id = reply.get("device_id").and_then(Value::as_str).ok_or_else(|| ApiError::Protocol("device_id".into()))?;
+        Ok(LoginResult { token: token.to_string(), device_id: device_id.to_string() })
+    }
+
     pub async fn logout(&self, s: &Session) -> Result<(), ApiError> {
         self.call(Method::POST, &format!("{}/api/v1/auth/logout", s.state.server), Some(&s.token), None).await?;
         Ok(())

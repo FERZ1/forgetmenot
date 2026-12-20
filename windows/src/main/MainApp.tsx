@@ -1,6 +1,7 @@
 // Главное окно: виды и категории слева, список в центре, карточка справа.
 // Карточка, редактор, настройки и категории — те же экраны, что в панели:
 // правая колонка для них — та же стопка, только список всегда рядом.
+// Полосу заголовка окно рисует само, в цветах темы (0.5.1).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { call, on } from "../lib/backend";
@@ -10,15 +11,16 @@ import { t } from "../lib/i18n";
 import { categoryCounts } from "../lib/search";
 import { dayOf } from "../lib/time";
 import { isOpen } from "../lib/types";
-import { AppContext, routeItem, Screen, screenKey, useApp, useLook, useNow, useSnack, useSnapshot, type Ctx, type Route } from "../panel/App";
+import { AppContext, routeItem, Screen, screenKey, useApp, useLook, useNow, useSnack, useSnapshot, useZoomKeys, type Ctx, type Route } from "../panel/App";
 import { Confirm, ConflictsBanner, StorageBanner, SyncIndicator } from "../panel/components";
 import { DropOverlay, useFileDrop } from "../panel/content";
-import { IconEdit, IconGear, IconPlus, IconSearch } from "../panel/icons";
+import { IconEdit, IconFlower, IconGear, IconPlus, IconSearch, IconWinClose, IconWinMaximize, IconWinMinimize, IconWinRestore } from "../panel/icons";
 import { CategoryBody, sortedCategories } from "../panel/screens/Categories";
 import { DaysList, QuickAdd, TodayList } from "../panel/screens/Home";
 import { ArchiveBody, EmptyTrashButton, NotesBody, TrashBody } from "../panel/screens/Lists";
 import { CalendarBody } from "../panel/screens/Calendar";
 import { SearchResults } from "../panel/screens/Search";
+import { Welcome } from "../panel/screens/Welcome";
 
 type View =
   | { kind: "today" }
@@ -54,6 +56,50 @@ function countViews(items: Parameters<typeof D.today>[0], now: number): Counts {
     trash: items.filter((i) => i.deletedAt !== null).length,
     categories: categoryCounts(items),
   };
+}
+
+// ------------------------------------------------------------------ полоса заголовка
+
+/**
+ * Своя полоса заголовка вместо белой системной: знак программы над левой
+ * колонкой, место для перетаскивания и кнопки окна. Двойной щелчок — развернуть
+ * или вернуть, как у системной. Края окна, тень и прилипание к краям — системные.
+ */
+function TitleBar({ plain }: { plain: boolean }) {
+  const [maximized, setMaximized] = useState(false);
+  useEffect(() => {
+    call<boolean>("window_maximized").then((v) => setMaximized(Boolean(v)));
+    const off = on<boolean>("window-maximized", (v) => setMaximized(Boolean(v)));
+    return () => {
+      off.then((f) => f());
+    };
+  }, []);
+  const onDown = (e: React.MouseEvent) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+    e.preventDefault();
+    call(e.detail === 2 ? "window_toggle_maximize" : "window_start_drag");
+  };
+  const restoreLabel = maximized ? t("window_restore") : t("window_maximize");
+  return (
+    <header className={plain ? "titlebar plain" : "titlebar"} onMouseDown={onDown}>
+      <div className="titlebar-brand">
+        <IconFlower size={15} />
+        <span>forgetmenot</span>
+      </div>
+      <div className="titlebar-space" />
+      <div className="titlebar-buttons">
+        <button className="win-btn" onClick={() => call("window_minimize")} title={t("window_minimize")} aria-label={t("window_minimize")}>
+          <IconWinMinimize />
+        </button>
+        <button className="win-btn" onClick={() => call("window_toggle_maximize")} title={restoreLabel} aria-label={restoreLabel}>
+          {maximized ? <IconWinRestore /> : <IconWinMaximize />}
+        </button>
+        <button className="win-btn close" onClick={() => call("window_close")} title={t("window_close")} aria-label={t("window_close")}>
+          <IconWinClose />
+        </button>
+      </div>
+    </header>
+  );
 }
 
 // ------------------------------------------------------------------ левая колонка
@@ -95,7 +141,6 @@ function Sidebar({
 
   return (
     <aside className="sidebar">
-      <div className="brand">forgetmenot</div>
       <button className="btn primary new-entry" onClick={onNew} title="Ctrl+N">
         <IconPlus />
         {t("new_entry")}
@@ -212,6 +257,7 @@ export function MainApp() {
   const viewRef = useRef(view);
   viewRef.current = view;
   useLook(snap);
+  useZoomKeys(snap);
 
   /** Открыть другое в правой колонке; несохранённую правку — только с согласия. */
   const guard = useCallback((action: () => void) => {
@@ -335,7 +381,22 @@ export function MainApp() {
     [snap, now, route, push, back, home, snack, run, afterCreate, pane.length, setDirty],
   );
 
-  if (!ctx) return <div className="main-window" />;
+  if (!ctx) return <div className="main-shell" />;
+
+  // Ещё не вошли и не выбрали «пока без сервера» — сначала вход или регистрация.
+  if (ctx.snap.showWelcome) {
+    return (
+      <AppContext.Provider value={ctx}>
+        <div className="main-shell">
+          <TitleBar plain />
+          <div className="main-welcome">
+            <Welcome />
+          </div>
+          {snackView}
+        </div>
+      </AppContext.Provider>
+    );
+  }
 
   const searching = query.trim() !== "";
   const top = pane[pane.length - 1];
@@ -343,69 +404,72 @@ export function MainApp() {
 
   return (
     <AppContext.Provider value={ctx}>
-      <div className="main-window">
-        <Sidebar view={view} counts={counts} onView={selectView} onNew={newEntry} />
+      <div className="main-shell">
+        <TitleBar plain={false} />
+        <div className="main-window">
+          <Sidebar view={view} counts={counts} onView={selectView} onNew={newEntry} />
 
-        <section className="center">
-          <header className="center-top">
-            <div className="titles">
-              <h1>{searching ? t("search") : viewTitle(view, ctx)}</h1>
-              {!searching && view.kind === "today" && <div className="sub">{F.weekdayDate(dayOf(now))}</div>}
-            </div>
-            {!searching && view.kind === "trash" && <EmptyTrashButton />}
-            <label className="search-box" title={t("search_hint")}>
-              <IconSearch />
-              <input
-                ref={searchRef}
-                type="search"
-                value={query}
-                maxLength={200}
-                placeholder={`${t("search")} · Ctrl+F`}
-                aria-label={t("search_placeholder")}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape" && query) {
-                    e.preventDefault();
-                    setQuery("");
-                  }
-                }}
-              />
-            </label>
-          </header>
-          {quickAdd && <QuickAdd categoryId={view.kind === "category" ? view.id : undefined} />}
-          <ConflictsBanner />
-          <StorageBanner />
-          <div className="content">{searching ? <SearchResults query={query} /> : <ViewBody view={view} />}</div>
-          <div className="center-foot">{t("main_hint")}</div>
-        </section>
+          <section className="center">
+            <header className="center-top">
+              <div className="titles">
+                <h1>{searching ? t("search") : viewTitle(view, ctx)}</h1>
+                {!searching && view.kind === "today" && <div className="sub">{F.weekdayDate(dayOf(now))}</div>}
+              </div>
+              {!searching && view.kind === "trash" && <EmptyTrashButton />}
+              <label className="search-box" title={t("search_hint")}>
+                <IconSearch />
+                <input
+                  ref={searchRef}
+                  type="search"
+                  value={query}
+                  maxLength={200}
+                  placeholder={`${t("search")} · Ctrl+F`}
+                  aria-label={t("search_placeholder")}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape" && query) {
+                      e.preventDefault();
+                      setQuery("");
+                    }
+                  }}
+                />
+              </label>
+            </header>
+            {quickAdd && <QuickAdd categoryId={view.kind === "category" ? view.id : undefined} />}
+            <ConflictsBanner />
+            <StorageBanner />
+            <div className="content">{searching ? <SearchResults query={query} /> : <ViewBody view={view} />}</div>
+            <div className="center-foot">{t("main_hint")}</div>
+          </section>
 
-        <section className="pane">
-          {top ? (
-            <div className="pane-screen" key={screenKey(top)}>
-              <Screen route={top} />
-            </div>
-          ) : (
-            <div className="pane-empty">{t("select_item")}</div>
+          <section className="pane">
+            {top ? (
+              <div className="pane-screen" key={screenKey(top)}>
+                <Screen route={top} />
+              </div>
+            ) : (
+              <div className="pane-empty">{t("select_item")}</div>
+            )}
+          </section>
+
+          <DropOverlay show={dropHover} />
+          {snackView}
+          {pending && (
+            <Confirm
+              title={t("discard_title")}
+              text={t("discard_text")}
+              confirm={t("discard_confirm")}
+              danger
+              onCancel={() => setPending(null)}
+              onConfirm={() => {
+                const action = pending;
+                setPending(null);
+                dirty.current = false;
+                action();
+              }}
+            />
           )}
-        </section>
-
-        <DropOverlay show={dropHover} />
-        {snackView}
-        {pending && (
-          <Confirm
-            title={t("discard_title")}
-            text={t("discard_text")}
-            confirm={t("discard_confirm")}
-            danger
-            onCancel={() => setPending(null)}
-            onConfirm={() => {
-              const action = pending;
-              setPending(null);
-              dirty.current = false;
-              action();
-            }}
-          />
-        )}
+        </div>
       </div>
     </AppContext.Provider>
   );

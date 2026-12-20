@@ -26,7 +26,9 @@
 * **Содержимое задач хранится в базе зашифрованным** (AES-256-GCM, ключ вне
   базы). Как устроено и от чего защищает — **[docs/security.md](docs/security.md)**.
 * Вход по логину и паролю, токен на устройство со сроком жизни, список
-  устройств и отзыв любого из них.
+  устройств и отзыв любого из них. Регистрация прямо с первого экрана
+  приложения — логин и пароль, без писем; сбросить пароль можно только на
+  сервере. Владелец может закрыть регистрацию одной настройкой.
 * Ограничение перебора пароля по паре «логин + адрес» и по адресу: блокируется
   атакующий, а не ваш логин. Второй рубеж — fail2ban.
 * Записи: задачи со сроком и заметки без него — одна сущность, у которой поле
@@ -56,6 +58,8 @@
 * Свой календарь (месяц, неделя, день) с переносом срока перетаскиванием,
   виджет «Ближайшее» на Android, лента для внешних календарей (.ics) —
   выключена, пока её не включат, отдаёт только заголовки и время.
+* На компьютере — свой заголовок главного окна в цвет темы и масштаб
+  интерфейса (80–250 %, Ctrl + колесо) для больших мониторов.
 
 ## Чего ещё нет
 
@@ -74,7 +78,7 @@ cp .env.example .env && chmod 600 .env && nano .env    # домен, почта,
 mkdir -p secrets && openssl rand -base64 32 | sudo tee secrets/master.key >/dev/null
 sudo chown 10001:10001 secrets/master.key && sudo chmod 400 secrets/master.key
 docker compose up -d --build
-docker compose exec api python -m fmn.cli create-user ВАШ_ЛОГИН
+docker compose exec api python -m fmn.cli create-user ВАШ_ЛОГИН   # или «Регистрация» в приложении
 ```
 
 **Копию мастер-ключа сохраните вне сервера.** Без него данные не восстановить.
@@ -170,6 +174,7 @@ psql -v ON_ERROR_STOP=1 -d fmn_test -f fmn/migrations/0002_encryption.sql
 psql -v ON_ERROR_STOP=1 -d fmn_test -f fmn/migrations/0003_sync.sql
 psql -v ON_ERROR_STOP=1 -d fmn_test -f fmn/migrations/0004_content.sql
 psql -v ON_ERROR_STOP=1 -d fmn_test -f fmn/migrations/0005_calendar_feed.sql
+psql -v ON_ERROR_STOP=1 -d fmn_test -f fmn/migrations/0006_registration.sql
 psql -v ON_ERROR_STOP=1 -d fmn_test -f tests/schema_test.sql
 ```
 

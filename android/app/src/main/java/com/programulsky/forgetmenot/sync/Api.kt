@@ -40,6 +40,17 @@ class Api {
         return LoginResult(token = reply.getString("token"), deviceId = reply.getString("device_id"))
     }
 
+    /** Регистрация из приложения (0.5.1): новый пользователь и сразу вход — ответ как у входа. */
+    suspend fun register(server: String, login: String, password: String, deviceName: String): LoginResult {
+        val body = JSONObject()
+            .put("login", login)
+            .put("password", password)
+            .put("device_name", deviceName)
+            .put("platform", "android")
+        val reply = call("POST", "$server/api/v1/auth/register", token = null, body = body) as JSONObject
+        return LoginResult(token = reply.getString("token"), deviceId = reply.getString("device_id"))
+    }
+
     suspend fun logout(account: AccountState) {
         call("POST", "${account.server}/api/v1/auth/logout", account.token, body = null)
     }

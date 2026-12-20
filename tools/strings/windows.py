@@ -33,6 +33,16 @@ OVERRIDES = {
  "item_missing": ("This entry no longer exists.", "Этой записи больше нет."),
 }
 DESKTOP = {
+ # 0.5.1: своя полоса заголовка главного окна и масштаб программы
+ "window_minimize": ("Minimize", "Свернуть"),
+ "window_maximize": ("Maximize", "Развернуть"),
+ "window_restore": ("Restore", "Восстановить"),
+ "window_close": ("Close", "Закрыть"),
+ "zoom_title": ("Scale", "Масштаб"),
+ "zoom_in": ("Larger", "Крупнее"),
+ "zoom_out": ("Smaller", "Мельче"),
+ "zoom_reset": ("100 %", "100 %"),
+ "zoom_hint": ("For all windows of the program, on top of the Windows scale. Also Ctrl + mouse wheel and Ctrl + plus / minus; Ctrl + 0 — back to 100 %.", "Для всех окон программы, поверх масштаба Windows. Ещё — Ctrl + колесо мыши и Ctrl + плюс / минус; Ctrl + 0 — снова 100 %."),
  "quick_placeholder": ("What needs doing? Enter to add", "Что сделать? Enter — записать"),
  "quick_more": ("More…", "Подробнее…"),
  "quick_added": ("Added: %1$s", "Записано: %1$s"),

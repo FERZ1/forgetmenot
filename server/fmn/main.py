@@ -13,7 +13,7 @@ from .api import attachments, auth, calendar_feed, items, sync
 from .config import settings
 from .crypto import DecryptionError, MasterKeyError
 
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 
 logging.basicConfig(
     level=logging.INFO,

@@ -6,6 +6,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { call, errorText, on } from "../lib/backend";
 import { setLanguage, t } from "../lib/i18n";
 import type { Intent, Item, Snapshot } from "../lib/types";
+import { nextZoom } from "../lib/zoom";
 import { DropOverlay, useFileDrop } from "./content";
 import { Account } from "./screens/Account";
 import { CategoriesScreen, CategoryScreen } from "./screens/Categories";
@@ -16,6 +17,7 @@ import { ArchiveList, NotesList, TrashList } from "./screens/Lists";
 import { CalendarScreen } from "./screens/Calendar";
 import { SearchScreen } from "./screens/Search";
 import { SettingsScreen } from "./screens/Settings";
+import { Welcome } from "./screens/Welcome";
 
 export type Route =
   | { name: "home" }
@@ -106,6 +108,50 @@ export function useLook(snap: Snapshot | null) {
   }, [language]);
 }
 
+/**
+ * Масштаб программы с клавиатуры и колеса: Ctrl+плюс / Ctrl+минус, Ctrl+0 —
+ * снова 100 %, Ctrl+колесо. Меняет масштаб всех окон сразу — его применяет ядро.
+ */
+export function useZoomKeys(snap: Snapshot | null) {
+  const zoom = snap?.settings.zoom ?? 100;
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  useEffect(() => {
+    const set = (value: number) => {
+      if (value !== zoomRef.current) call("set_zoom", { zoom: value });
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (e.code === "Equal" || e.code === "NumpadAdd") {
+        e.preventDefault();
+        set(nextZoom(zoomRef.current, 1));
+      } else if (e.code === "Minus" || e.code === "NumpadSubtract") {
+        e.preventDefault();
+        set(nextZoom(zoomRef.current, -1));
+      } else if (e.code === "Digit0" || e.code === "Numpad0") {
+        e.preventDefault();
+        set(100);
+      }
+    };
+    let last = 0;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      // Колесо и тачпад шлют много событий подряд — один шаг за 150 мс.
+      const now = Date.now();
+      if (now - last < 150 || e.deltaY === 0) return;
+      last = now;
+      set(nextZoom(zoomRef.current, e.deltaY < 0 ? 1 : -1));
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("wheel", onWheel);
+    };
+  }, []);
+}
+
 /** Подтверждение внизу и выполнение команд с ошибкой в него. */
 export function useSnack() {
   const [snackState, setSnackState] = useState<Snack | null>(null);
@@ -173,6 +219,7 @@ export function App() {
   const { snack, run, view: snackView } = useSnack();
   const touchedSent = useRef(false);
   useLook(snap);
+  useZoomKeys(snap);
 
   useEffect(() => {
     const offShown = on<Intent>("panel-shown", (intent) => {
@@ -245,7 +292,7 @@ export function App() {
   return (
     <AppContext.Provider value={ctx}>
       <div className={entering ? "app entering" : "app"}>
-        <Screen route={route} key={screenKey(route)} />
+        {snap?.showWelcome ? <Welcome /> : <Screen route={route} key={screenKey(route)} />}
         <DropOverlay show={dropHover} />
         {snackView}
       </div>

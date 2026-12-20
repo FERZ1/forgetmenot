@@ -50,6 +50,10 @@ pub enum Corner {
 }
 
 pub const RING_CHOICES: [u32; 4] = [30, 60, 120, 300];
+/// Масштаб окон программы, проценты: шаги для Ctrl+колеса и Ctrl+плюс/минус.
+pub const ZOOM_STEPS: [u32; 9] = [80, 90, 100, 110, 125, 150, 175, 200, 250];
+pub const ZOOM_MIN: u32 = 80;
+pub const ZOOM_MAX: u32 = 250;
 pub const PRE_REMINDER_SECONDS: u32 = 20;
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Alt+N";
 
@@ -70,6 +74,9 @@ pub struct Settings {
     pub hot_edge: bool,
     pub reminder_corner: Corner,
     pub autostart: bool,
+    /// Масштаб всех окон программы, проценты (0.5.1): поверх масштаба Windows —
+    /// на 4K-мониторе без него всё мелкое. Свой у каждого компьютера.
+    pub zoom: u32,
 }
 
 impl Default for Settings {
@@ -86,6 +93,7 @@ impl Default for Settings {
             hot_edge: true,
             reminder_corner: Corner::BottomRight,
             autostart: true,
+            zoom: 100,
         }
     }
 }
@@ -118,7 +126,13 @@ impl Settings {
             self.sound_mode = SoundMode::Default;
         }
         self.hotkey = self.hotkey.trim().to_string();
+        self.zoom = self.zoom.clamp(ZOOM_MIN, ZOOM_MAX);
         self
+    }
+
+    /// Масштаб как множитель: 125 % — 1.25.
+    pub fn zoom_factor(&self) -> f64 {
+        f64::from(self.zoom.clamp(ZOOM_MIN, ZOOM_MAX)) / 100.0
     }
 }
 
@@ -193,5 +207,15 @@ mod tests {
         assert_eq!(x.quiet.to, "08:00");
         assert_eq!(x.sound_mode, SoundMode::Default);
         assert_eq!(x.ring_seconds_for(false), PRE_REMINDER_SECONDS);
+    }
+
+    #[test]
+    fn zoom_is_kept_in_range_and_old_settings_get_100() {
+        let old: Settings = serde_json::from_str(r#"{"theme":"dark","ringSeconds":60}"#).unwrap();
+        assert_eq!(old.zoom, 100);
+        assert!((old.zoom_factor() - 1.0).abs() < f64::EPSILON);
+        assert_eq!(Settings { zoom: 500, ..Settings::default() }.sanitized().zoom, ZOOM_MAX);
+        assert_eq!(Settings { zoom: 10, ..Settings::default() }.sanitized().zoom, ZOOM_MIN);
+        assert!((Settings { zoom: 125, ..Settings::default() }.zoom_factor() - 1.25).abs() < 1e-9);
     }
 }

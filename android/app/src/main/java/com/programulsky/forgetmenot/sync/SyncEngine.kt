@@ -179,7 +179,18 @@ class SyncEngine(private val app: Context, private val c: AppContainer) : ItemsL
     // ------------------------------------------------------------------ вход
 
     suspend fun signIn(server: String, login: String, password: String, deviceName: String) {
-        val reply = c.api.login(server, login, password, deviceName)
+        signedIn(server, login, deviceName, c.api.login(server, login, password, deviceName))
+    }
+
+    /**
+     * Регистрация из приложения (0.5.1): новый пользователь на сервере и сразу
+     * вход с этого телефона. Всё, что уже есть здесь, уезжает в новую учётную запись.
+     */
+    suspend fun signUp(server: String, login: String, password: String, deviceName: String) {
+        signedIn(server, login, deviceName, c.api.register(server, login, password, deviceName))
+    }
+
+    private suspend fun signedIn(server: String, login: String, deviceName: String, reply: LoginResult) {
         val key = "${server.lowercase()}|${login.lowercase()}"
         mutex.withLock {
             if (c.account.boundTo != key) startOver()

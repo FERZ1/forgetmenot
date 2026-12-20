@@ -271,15 +271,23 @@ impl Ringer {
         });
     }
 
-    /// Окно просит размер под свои карточки.
+    /// Окно просит размер под свои карточки — в точках страницы, до масштаба программы.
     pub fn fit(&self, height: f64) {
         let height = height.clamp(120.0, 640.0);
         *self.height.lock().unwrap_or_else(|p| p.into_inner()) = height;
+        self.refit();
+    }
+
+    /// Размер окна под карточки с нынешним масштабом программы.
+    pub fn refit(&self) {
+        let height = *self.height.lock().unwrap_or_else(|p| p.into_inner());
         let app = self.app.clone();
         let _ = self.app.run_on_main_thread(move || {
             if let Some(w) = app.get_webview_window(LABEL) {
-                let _ = w.set_size(LogicalSize::new(WIDTH, height));
-                position(&app, &w, height);
+                let zoom = crate::zoom::factor(&app);
+                let _ = w.set_zoom(zoom);
+                let _ = w.set_size(LogicalSize::new(WIDTH * zoom, height * zoom));
+                position(&app, &w, height * zoom, zoom);
             }
         });
     }
@@ -320,13 +328,15 @@ impl Ringer {
 fn open_window(app: &AppHandle, height: f64) {
     // Новое окно — на экране, где сейчас мышь: там человек и смотрит.
     let Some(monitor) = panel::cursor_monitor(app) else { return };
-    let (x, y) = corner_position(app, &monitor, height);
+    let zoom = crate::zoom::factor(app);
+    let height = height * zoom;
+    let (x, y) = corner_position(app, &monitor, height, zoom);
     let scale = monitor.scale_factor();
     // Видимым окно создаётся сразу и без фокуса: так Windows показывает его, не
     // забирая фокус у того, кто сейчас печатает. Показ уже созданного окна его бы забрал.
     let built = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("reminder.html".into()))
         .title("forgetmenot")
-        .inner_size(WIDTH, height)
+        .inner_size(WIDTH * zoom, height)
         .position(f64::from(x) / scale, f64::from(y) / scale)
         .decorations(false)
         .resizable(false)
@@ -339,16 +349,19 @@ fn open_window(app: &AppHandle, height: f64) {
         .background_color(Color(0x13, 0x1B, 0x26, 0xFF))
         .build();
     match built {
-        Ok(w) => position(app, &w, height),
+        Ok(w) => {
+            let _ = w.set_zoom(zoom);
+            position(app, &w, height, zoom);
+        }
         Err(e) => log::error!("окно напоминания не открылось: {e}"),
     }
 }
 
-/// Угол рабочей области экрана, в физических пикселях.
-fn corner_position(app: &AppHandle, monitor: &Monitor, height: f64) -> (i32, i32) {
+/// Угол рабочей области экрана, в физических пикселях. `height` — уже с масштабом программы.
+fn corner_position(app: &AppHandle, monitor: &Monitor, height: f64, zoom: f64) -> (i32, i32) {
     let area = monitor.work_area();
     let scale = monitor.scale_factor();
-    let (w_px, h_px, m) = ((WIDTH * scale) as i32, (height * scale) as i32, (MARGIN * scale) as i32);
+    let (w_px, h_px, m) = ((WIDTH * zoom * scale) as i32, (height * scale) as i32, (MARGIN * scale) as i32);
     let (left, top) = (area.position.x, area.position.y);
     let (right, bottom) = (left + area.size.width as i32, top + area.size.height as i32);
     let corner = app.state::<crate::state::AppState>().core.settings.get().reminder_corner;
@@ -361,10 +374,10 @@ fn corner_position(app: &AppHandle, monitor: &Monitor, height: f64) -> (i32, i32
 }
 
 /// Окно остаётся на своём экране, даже если мышь ушла на другой.
-fn position(app: &AppHandle, w: &tauri::WebviewWindow, height: f64) {
+fn position(app: &AppHandle, w: &tauri::WebviewWindow, height: f64, zoom: f64) {
     let monitor = w.current_monitor().ok().flatten().or_else(|| panel::cursor_monitor(app));
     if let Some(monitor) = monitor {
-        let (x, y) = corner_position(app, &monitor, height);
+        let (x, y) = corner_position(app, &monitor, height, zoom);
         let _ = w.set_position(PhysicalPosition::new(x, y));
     }
 }

@@ -31,6 +31,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.programulsky.forgetmenot.R
 import com.programulsky.forgetmenot.data.AccountState
+import com.programulsky.forgetmenot.domain.Registration
 import com.programulsky.forgetmenot.sync.Api
 import com.programulsky.forgetmenot.sync.ConflictEntity
 import com.programulsky.forgetmenot.sync.RemoteDevice
@@ -67,8 +69,8 @@ import kotlinx.coroutines.launch
 import java.time.Instant
 
 /**
- * Сервер: вход с этого телефона, состояние синхронизации, устройства и выход.
- * Без входа телефон работает сам по себе, как на этапе 1.
+ * Сервер: вход и регистрация с этого телефона, состояние синхронизации,
+ * устройства и выход. Без входа телефон работает сам по себе, как на этапе 1.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -101,10 +103,20 @@ fun AccountScreen(vm: MainViewModel, nav: Navigator) {
         ) {
             val current = account
             if (current == null) {
+                var mode by rememberSaveable { mutableStateOf(LoginMode.SIGN_IN) }
                 Spacer(Modifier.height(8.dp))
                 Text(stringResource(R.string.account_intro), style = MaterialTheme.typography.bodyMedium, color = p.ink2)
                 Spacer(Modifier.height(16.dp))
-                LoginForm(vm, server = vm.lastServer, login = vm.lastLogin, deviceName = defaultDeviceName())
+                key(mode) {
+                    LoginForm(
+                        vm,
+                        server = vm.lastServer,
+                        login = if (mode == LoginMode.SIGN_IN) vm.lastLogin else "",
+                        deviceName = defaultDeviceName(),
+                        mode = mode,
+                        onMode = { mode = it },
+                    )
+                }
             } else {
                 if (status == SyncStatus.NeedsLogin) {
                     Notice(stringResource(R.string.account_needs_login))
@@ -124,15 +136,31 @@ fun AccountScreen(vm: MainViewModel, nav: Navigator) {
     }
 }
 
+/** Вход или регистрация (0.5.1). */
+enum class LoginMode { SIGN_IN, SIGN_UP }
+
+/**
+ * Форма входа или регистрации. Пароль не попадает в сохраняемое состояние
+ * экрана: живёт, только пока открыт экран. [onMode] — ссылка «Нет учётной
+ * записи? / Уже есть?» под кнопкой.
+ */
 @Composable
-private fun LoginForm(vm: MainViewModel, server: String, login: String, deviceName: String) {
+fun LoginForm(
+    vm: MainViewModel,
+    server: String,
+    login: String,
+    deviceName: String,
+    mode: LoginMode = LoginMode.SIGN_IN,
+    onMode: ((LoginMode) -> Unit)? = null,
+) {
     val p = LocalPalette.current
     val focus = LocalFocusManager.current
+    val signUp = mode == LoginMode.SIGN_UP
     var serverText by rememberSaveable { mutableStateOf(server) }
     var loginText by rememberSaveable { mutableStateOf(login) }
     var device by rememberSaveable { mutableStateOf(deviceName) }
-    // Пароль не попадает в сохраняемое состояние экрана: живёт, только пока открыт экран.
     var password by remember { mutableStateOf("") }
+    var repeat by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<Int?>(null) }
 
@@ -143,19 +171,34 @@ private fun LoginForm(vm: MainViewModel, server: String, login: String, deviceNa
             problem = R.string.account_bad_server
             return
         }
-        if (loginText.isBlank() || password.isEmpty()) {
+        val loginValue = loginText.trim()
+        if (loginValue.isBlank() || password.isEmpty()) {
             problem = R.string.account_fill_all
             return
+        }
+        if (signUp) {
+            // Писем нет, сбросить пароль можно только на сервере — ошибки ловим здесь.
+            problem = when {
+                !Registration.validLogin(loginValue) -> R.string.registration_bad_login
+                !Registration.longEnough(password) -> R.string.registration_short_password
+                password != repeat -> R.string.registration_password_mismatch
+                else -> null
+            }
+            if (problem != null) return
         }
         busy = true
         problem = null
         focus.clearFocus()
         val name = device.trim().ifBlank { deviceName }.take(MAX_DEVICE_NAME)
-        vm.signIn(normalized, loginText.trim(), password, name) { result ->
+        val done: (LoginProblem?) -> Unit = { result ->
             busy = false
-            problem = result?.message()
-            if (result == null) password = ""
+            problem = result?.message(signUp)
+            if (result == null) {
+                password = ""
+                repeat = ""
+            }
         }
+        if (signUp) vm.signUp(normalized, loginValue, password, name, done) else vm.signIn(normalized, loginValue, password, name, done)
     }
 
     OutlinedTextField(
@@ -171,10 +214,16 @@ private fun LoginForm(vm: MainViewModel, server: String, login: String, deviceNa
     Spacer(Modifier.height(10.dp))
     OutlinedTextField(
         value = loginText,
-        onValueChange = { loginText = it.take(MAX_LOGIN) },
+        onValueChange = { loginText = it.take(if (signUp) Registration.MAX_LOGIN else MAX_LOGIN) },
         label = { Text(stringResource(R.string.account_login)) },
+        supportingText = if (signUp) {
+            { Text(stringResource(R.string.account_login_rules)) }
+        } else {
+            null
+        },
         singleLine = true,
         enabled = !busy,
+        isError = problem == R.string.registration_bad_login || problem == R.string.registration_login_taken,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
         modifier = Modifier.fillMaxWidth(),
     )
@@ -186,9 +235,25 @@ private fun LoginForm(vm: MainViewModel, server: String, login: String, deviceNa
         singleLine = true,
         enabled = !busy,
         visualTransformation = PasswordVisualTransformation(),
+        isError = problem == R.string.registration_short_password,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
         modifier = Modifier.fillMaxWidth(),
     )
+    if (signUp) {
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = repeat,
+            onValueChange = { repeat = it.take(MAX_PASSWORD) },
+            label = { Text(stringResource(R.string.account_password_repeat)) },
+            supportingText = { Text(stringResource(R.string.account_password_rules)) },
+            singleLine = true,
+            enabled = !busy,
+            visualTransformation = PasswordVisualTransformation(),
+            isError = problem == R.string.registration_password_mismatch,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
     Spacer(Modifier.height(10.dp))
     OutlinedTextField(
         value = device,
@@ -208,18 +273,36 @@ private fun LoginForm(vm: MainViewModel, server: String, login: String, deviceNa
     }
     Spacer(Modifier.height(14.dp))
     Button(onClick = { submit() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-        Text(stringResource(if (busy) R.string.account_signing_in else R.string.account_sign_in))
+        val label = when {
+            signUp && busy -> R.string.account_signing_up
+            signUp -> R.string.account_sign_up
+            busy -> R.string.account_signing_in
+            else -> R.string.account_sign_in
+        }
+        Text(stringResource(label))
+    }
+    if (onMode != null) {
+        TextButton(
+            onClick = { onMode(if (signUp) LoginMode.SIGN_IN else LoginMode.SIGN_UP) },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(if (signUp) R.string.account_have_account else R.string.account_no_account))
+        }
     }
     Spacer(Modifier.height(10.dp))
     Text(stringResource(R.string.account_password_hint), style = MaterialTheme.typography.bodySmall, color = p.ink2)
 }
 
-private fun LoginProblem.message(): Int = when (this) {
+private fun LoginProblem.message(signUp: Boolean): Int = when (this) {
     LoginProblem.WRONG_PASSWORD -> R.string.login_wrong_password
-    LoginProblem.TOO_MANY_ATTEMPTS -> R.string.login_too_many
+    LoginProblem.TOO_MANY_ATTEMPTS -> if (signUp) R.string.registration_too_many else R.string.login_too_many
     LoginProblem.BUSY -> R.string.login_busy
     LoginProblem.NO_CONNECTION -> R.string.login_no_connection
     LoginProblem.SERVER -> R.string.login_server_error
+    LoginProblem.LOGIN_TAKEN -> R.string.registration_login_taken
+    LoginProblem.REGISTRATION_CLOSED -> R.string.registration_closed
+    LoginProblem.BAD_INPUT -> R.string.registration_bad_input
 }
 
 @Composable
@@ -415,7 +498,7 @@ private fun Notice(text: String) {
 }
 
 /** «Samsung SM-S916B» — так телефон будет подписан в списке устройств. */
-private fun defaultDeviceName(): String {
+internal fun defaultDeviceName(): String {
     val maker = Build.MANUFACTURER.orEmpty().replaceFirstChar { it.uppercaseChar() }
     val model = Build.MODEL.orEmpty()
     val name = when {

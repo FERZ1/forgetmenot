@@ -121,6 +121,8 @@ pub struct Snapshot {
     pub items: Vec<Item>,
     pub settings: Settings,
     pub account: Option<AccountDto>,
+    /// Стартовый экран «Вход / Регистрация / Пока без сервера» (0.5.1).
+    pub show_welcome: bool,
     pub last_server: String,
     pub last_login: String,
     pub default_device_name: String,
@@ -180,6 +182,7 @@ pub fn snapshot(state: &AppState, autostart_active: bool) -> Snapshot {
             device_name: s.state.device_name,
             device_id: s.state.device_id,
         }),
+        show_welcome: core.account.show_welcome(),
         last_server: core.account.last_server(),
         last_login: core.account.last_login(),
         default_device_name: default_device_name(),

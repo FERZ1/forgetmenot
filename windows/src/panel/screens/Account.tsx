@@ -1,5 +1,5 @@
-// Сервер: вход с этого компьютера, состояние синхронизации, устройства и выход.
-// Без входа компьютер работает сам по себе.
+// Сервер: вход и регистрация с этого компьютера, состояние синхронизации,
+// устройства и выход. Без входа компьютер работает сам по себе.
 
 import { useEffect, useState } from "react";
 import { call, errorText } from "../../lib/backend";
@@ -17,25 +17,54 @@ const problemText: Record<LoginProblem, Parameters<typeof t>[0]> = {
   server: "login_server_error",
   badServer: "account_bad_server",
   fillAll: "account_fill_all",
+  loginTaken: "registration_login_taken",
+  registrationClosed: "registration_closed",
+  badInput: "registration_bad_input",
+  badLogin: "registration_bad_login",
+  shortPassword: "registration_short_password",
+  passwordMismatch: "registration_password_mismatch",
 };
 
-function LoginForm({ server: initialServer, login: initialLogin, device: initialDevice }: { server: string; login: string; device: string }) {
+export type LoginMode = "signIn" | "signUp";
+
+/** Вход или регистрация (0.5.1). Пароль живёт только в этом поле, пока открыт экран. */
+export function LoginForm({
+  server: initialServer,
+  login: initialLogin,
+  device: initialDevice,
+  mode = "signIn",
+  onMode,
+}: {
+  server: string;
+  login: string;
+  device: string;
+  mode?: LoginMode;
+  /** Ссылка «Нет учётной записи? / Уже есть?» — переключить вид. */
+  onMode?: (mode: LoginMode) => void;
+}) {
   const [server, setServer] = useState(initialServer);
   const [login, setLogin] = useState(initialLogin);
-  // Пароль живёт только в этом поле, пока открыт экран.
   const [password, setPassword] = useState("");
+  const [repeat, setRepeat] = useState("");
   const [device, setDevice] = useState(initialDevice);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<LoginProblem | null>(null);
+  const signUp = mode === "signUp";
 
   const submit = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (busy) return;
-    setBusy(true);
     setProblem(null);
+    // Писем нет, сбросить пароль можно только на сервере — опечатку ловим здесь.
+    if (signUp && password !== repeat) {
+      setProblem("passwordMismatch");
+      return;
+    }
+    setBusy(true);
     try {
-      await call("sign_in", { server, login, password, deviceName: device });
+      await call(signUp ? "sign_up" : "sign_in", { server, login, password, deviceName: device });
       setPassword("");
+      setRepeat("");
     } catch (err) {
       const code = errorText(err) as LoginProblem;
       setProblem(code in problemText ? code : "server");
@@ -43,6 +72,8 @@ function LoginForm({ server: initialServer, login: initialLogin, device: initial
       setBusy(false);
     }
   };
+
+  const problemKey = problem === "tooManyAttempts" && signUp ? "registration_too_many" : problem && problemText[problem];
 
   return (
     <form onSubmit={submit}>
@@ -68,10 +99,11 @@ function LoginForm({ server: initialServer, login: initialLogin, device: initial
         disabled={busy}
         spellCheck={false}
         autoComplete="username"
-        maxLength={100}
+        maxLength={signUp ? 32 : 100}
         onChange={(e) => setLogin(e.target.value)}
         autoFocus={!initialLogin}
       />
+      {signUp && <div className="hint">{t("account_login_rules")}</div>}
       <label className="field-label" htmlFor="password">
         {t("account_password")}
       </label>
@@ -81,11 +113,29 @@ function LoginForm({ server: initialServer, login: initialLogin, device: initial
         type="password"
         value={password}
         disabled={busy}
-        autoComplete="current-password"
+        autoComplete={signUp ? "new-password" : "current-password"}
         maxLength={500}
         onChange={(e) => setPassword(e.target.value)}
         autoFocus={Boolean(initialLogin)}
       />
+      {signUp && (
+        <>
+          <label className="field-label" htmlFor="password-repeat">
+            {t("account_password_repeat")}
+          </label>
+          <input
+            id="password-repeat"
+            className={problem === "passwordMismatch" ? "field error" : "field"}
+            type="password"
+            value={repeat}
+            disabled={busy}
+            autoComplete="new-password"
+            maxLength={500}
+            onChange={(e) => setRepeat(e.target.value)}
+          />
+          <div className="hint">{t("account_password_rules")}</div>
+        </>
+      )}
       <label className="field-label" htmlFor="device">
         {t("account_device")}
       </label>
@@ -98,11 +148,16 @@ function LoginForm({ server: initialServer, login: initialLogin, device: initial
         onChange={(e) => setDevice(e.target.value)}
       />
       <div className="hint">{t("account_device_hint")}</div>
-      {problem && <div className="hint error">{t(problemText[problem])}</div>}
+      {problemKey && <div className="hint error">{t(problemKey)}</div>}
       <div className="spacer" />
       <button className="btn primary wide" type="submit" disabled={busy}>
-        {t(busy ? "account_signing_in" : "account_sign_in")}
+        {signUp ? t(busy ? "account_signing_up" : "account_sign_up") : t(busy ? "account_signing_in" : "account_sign_in")}
       </button>
+      {onMode && (
+        <button type="button" className="btn text wide" disabled={busy} onClick={() => onMode(signUp ? "signIn" : "signUp")}>
+          {t(signUp ? "account_have_account" : "account_no_account")}
+        </button>
+      )}
       <div className="hint">{t("account_password_hint")}</div>
     </form>
   );
@@ -227,6 +282,7 @@ function Connected({ account }: { account: AccountState }) {
 export function Account() {
   const { snap } = useApp();
   const account = snap.account;
+  const [mode, setMode] = useState<LoginMode>("signIn");
   return (
     <>
       <TopBar title={t("account_title")} />
@@ -236,7 +292,14 @@ export function Account() {
             <div className="muted" style={{ marginTop: 6 }}>
               {t("account_intro")}
             </div>
-            <LoginForm server={snap.lastServer} login={snap.lastLogin} device={snap.defaultDeviceName} />
+            <LoginForm
+              key={mode}
+              mode={mode}
+              onMode={setMode}
+              server={snap.lastServer}
+              login={mode === "signIn" ? snap.lastLogin : ""}
+              device={snap.defaultDeviceName}
+            />
           </>
         ) : (
           <>

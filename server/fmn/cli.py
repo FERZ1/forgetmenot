@@ -1,13 +1,16 @@
 """Команды обслуживания сервера.
 
-Открытой регистрации в forgetmenot нет: пользователь заводится отсюда. Пока
-пользователь один, форма регистрации — лишняя дверь, открытая всему интернету.
+Пользователя можно завести отсюда или зарегистрироваться прямо в приложении
+(с 0.5.1, выключается REGISTRATION_OPEN=0). Пароль сбрасывается только здесь:
+писем и подтверждений у сервера нет.
 
 Запуск на сервере:
 
     docker compose exec api python -m fmn.cli create-user ColdPipa
     docker compose exec api python -m fmn.cli list-users
     docker compose exec api python -m fmn.cli passwd ColdPipa
+    docker compose exec api python -m fmn.cli disable-user незнакомец
+    docker compose exec api python -m fmn.cli enable-user незнакомец
     docker compose exec api python -m fmn.cli key-info
     docker compose exec api python -m fmn.cli housekeeping
 
@@ -137,6 +140,40 @@ def passwd(args: argparse.Namespace) -> None:
         print(f"Отключено устройств: {revoked}. На каждом нужно войти заново с новым паролем.")
         if feed is not None:
             print("Лента календаря выключена: старая ссылка больше не работает. Включить заново — в настройках приложения.")
+
+
+def disable_user(args: argparse.Namespace) -> None:
+    """Отключить пользователя: вход и все его устройства перестают работать,
+    лента календаря выключается. Данные остаются — включить можно обратно."""
+    with db.connection() as conn:
+        row = conn.execute(
+            """
+            update users set disabled_at = coalesce(disabled_at, now())
+             where lower(login) = lower(%s)
+         returning id
+            """,
+            (args.login,),
+        ).fetchone()
+        if row is None:
+            sys.exit(f"Пользователь {args.login} не найден.")
+        revoked = len(conn.execute(
+            "update devices set revoked_at = now() where user_id = %s and revoked_at is null returning id",
+            (row["id"],),
+        ).fetchall())
+        conn.execute("delete from calendar_feeds where user_id = %s", (row["id"],))
+    print(f"Пользователь {args.login} отключён. Отключено устройств: {revoked}.")
+    print("Данные сохранены. Включить обратно: enable-user (устройствам нужно будет войти заново).")
+
+
+def enable_user(args: argparse.Namespace) -> None:
+    with db.connection() as conn:
+        row = conn.execute(
+            "update users set disabled_at = null where lower(login) = lower(%s) returning id",
+            (args.login,),
+        ).fetchone()
+    if row is None:
+        sys.exit(f"Пользователь {args.login} не найден.")
+    print(f"Пользователь {args.login} снова может входить.")
 
 
 def key_info(_: argparse.Namespace) -> None:
@@ -274,6 +311,8 @@ def housekeeping(_: argparse.Namespace) -> None:
         attempts = conn.execute(
             "delete from login_attempts where at < now() - interval '30 days' returning id"
         ).fetchall()
+        # Попытки регистрации нужны только для ограничения частоты за последний час.
+        conn.execute("delete from registration_attempts where at < now() - interval '1 day'")
 
         stale = conn.execute(
             """
@@ -333,6 +372,14 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--keep-devices", action="store_true",
                    help="Не отключать уже вошедшие устройства")
     p.set_defaults(func=passwd)
+
+    p = sub.add_parser("disable-user", help="Отключить пользователя и все его устройства (данные остаются)")
+    p.add_argument("login")
+    p.set_defaults(func=disable_user)
+
+    p = sub.add_parser("enable-user", help="Снова разрешить пользователю входить")
+    p.add_argument("login")
+    p.set_defaults(func=enable_user)
 
     p = sub.add_parser("key-info", help="Какой мастер-ключ загружен и подходит ли он к базе")
     p.set_defaults(func=key_info)

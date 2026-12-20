@@ -71,6 +71,15 @@ class Settings:
     login_max_failures: int = field(default_factory=lambda: _env_int("LOGIN_MAX_FAILURES", 10))
     login_max_failures_per_ip: int = field(default_factory=lambda: _env_int("LOGIN_MAX_FAILURES_PER_IP", 30))
 
+    # Регистрация из приложения (0.5.1): логин и пароль, без писем. Сброс пароля —
+    # только командой на сервере. Выключается REGISTRATION_OPEN=0 — например, если
+    # на сервер начнут заходить посторонние.
+    registration_open: bool = field(default_factory=lambda: _env_bool("REGISTRATION_OPEN", True))
+    # Попыток регистрации с одного адреса за час: защита от заведения аккаунтов скриптом.
+    registration_attempts_per_hour: int = field(
+        default_factory=lambda: _env_int("REGISTRATION_ATTEMPTS_PER_HOUR", 10)
+    )
+
     # Срок жизни токена устройства. Продлевается сам, пока устройство на связи.
     token_ttl_days: int = field(default_factory=lambda: _env_int("TOKEN_TTL_DAYS", 90))
 

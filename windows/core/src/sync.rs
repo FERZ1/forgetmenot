@@ -68,6 +68,12 @@ pub enum LoginProblem {
     Busy,
     NoConnection,
     Server,
+    /// Регистрация: такой логин уже есть.
+    LoginTaken,
+    /// Регистрация на сервере выключена (REGISTRATION_OPEN=0).
+    RegistrationClosed,
+    /// Сервер не принял логин или пароль по своим правилам.
+    BadInput,
 }
 
 impl From<&ApiError> for LoginProblem {
@@ -76,6 +82,9 @@ impl From<&ApiError> for LoginProblem {
             ApiError::Auth => LoginProblem::WrongPassword,
             ApiError::Server { code: 429, .. } => LoginProblem::TooManyAttempts,
             ApiError::Server { code: 503, .. } => LoginProblem::Busy,
+            ApiError::Server { code: 409, .. } => LoginProblem::LoginTaken,
+            ApiError::Server { code: 403, .. } => LoginProblem::RegistrationClosed,
+            ApiError::Server { code: 422, .. } => LoginProblem::BadInput,
             ApiError::Offline(_) => LoginProblem::NoConnection,
             _ => LoginProblem::Server,
         }
@@ -284,6 +293,29 @@ impl SyncEngine {
         device_name: &str,
     ) -> Result<(), LoginProblem> {
         let reply = self.api.login(server, login, password, device_name).await.map_err(|e| LoginProblem::from(&e))?;
+        self.signed_in(server, login, device_name, reply).await
+    }
+
+    /// Регистрация из приложения: новый пользователь на сервере и сразу вход
+    /// с этого компьютера. Всё, что уже есть здесь, уезжает в новую учётную запись.
+    pub async fn sign_up(
+        self: &Arc<Self>,
+        server: &str,
+        login: &str,
+        password: &str,
+        device_name: &str,
+    ) -> Result<(), LoginProblem> {
+        let reply = self.api.register(server, login, password, device_name).await.map_err(|e| LoginProblem::from(&e))?;
+        self.signed_in(server, login, device_name, reply).await
+    }
+
+    async fn signed_in(
+        self: &Arc<Self>,
+        server: &str,
+        login: &str,
+        device_name: &str,
+        reply: crate::api::LoginResult,
+    ) -> Result<(), LoginProblem> {
         let key = format!("{}|{}", server.to_lowercase(), login.to_lowercase());
         {
             let _guard = self.lock.lock().await;

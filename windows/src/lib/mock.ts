@@ -114,9 +114,12 @@ let settings: Settings = {
   hotEdge: true,
   reminderCorner: "bottom-right",
   autostart: true,
+  zoom: Number(params.get("zoom") ?? 100),
 };
 
-const signedIn = scenario !== "signedout";
+const signedIn = scenario !== "signedout" && scenario !== "welcome";
+let welcomeSkipped = scenario !== "welcome";
+let maximized = false;
 let feed: FeedState =
   scenario === "full"
     ? { enabled: true, createdAt: now - 3 * DAY, lastFetchedAt: now - 2 * HOUR, lastFetchedFrom: "66.249.66.1", fetchCount: 12 }
@@ -131,6 +134,7 @@ function snapshot(): Snapshot {
     account: signedIn
       ? { server: "https://forgetmenot.programulsky.com", login: "arseny", deviceName: "DESKTOP-ARSENY", deviceId: "d1" }
       : null,
+    showWelcome: !signedIn && !welcomeSkipped,
     lastServer: "https://forgetmenot.programulsky.com",
     lastLogin: "arseny",
     defaultDeviceName: "DESKTOP-ARSENY",
@@ -290,6 +294,27 @@ export async function call<T>(cmd: string, args: Record<string, unknown> = {}): 
         return null;
       case "sign_in":
         throw "wrongPassword";
+      case "sign_up":
+        throw "loginTaken";
+      case "welcome_skip":
+        welcomeSkipped = true;
+        changed();
+        return null;
+      case "set_zoom":
+        settings = { ...settings, zoom: Number(args.zoom) };
+        document.documentElement.style.zoom = String(settings.zoom / 100);
+        changed();
+        return settings.zoom;
+      case "window_maximized":
+        return maximized;
+      case "window_toggle_maximize":
+        maximized = !maximized;
+        emit("window-maximized", maximized);
+        return maximized;
+      case "window_minimize":
+      case "window_close":
+      case "window_start_drag":
+        return null;
       case "devices":
         return [
           { id: "d1", name: "DESKTOP-ARSENY", platform: "windows", lastSeenAt: now, current: true },

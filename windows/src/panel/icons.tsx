@@ -112,3 +112,44 @@ export const IconRepeat = () => (
     <path d="M20 13v2a4 4 0 0 1-4 4H4" />
   </svg>
 );
+
+/** Незабудка — знак программы: лепестки и жёлтая серединка, цвета темы. */
+export const IconFlower = ({ size = 18 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden="true" className="flower">
+    <g fill="var(--petal)">
+      <circle cx="20" cy="10" r="7.4" />
+      <circle cx="29.5" cy="16.9" r="7.4" />
+      <circle cx="25.8" cy="28.1" r="7.4" />
+      <circle cx="14.2" cy="28.1" r="7.4" />
+      <circle cx="10.5" cy="16.9" r="7.4" />
+    </g>
+    <circle cx="20" cy="20" r="4.6" fill="var(--eye)" />
+  </svg>
+);
+
+/** Кнопки своей полосы заголовка — тонкие линии в духе Windows 11. */
+export const IconWinMinimize = () => (
+  <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+    <path d="M0 5h10" stroke="currentColor" strokeWidth="1" />
+  </svg>
+);
+
+export const IconWinMaximize = () => (
+  <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+    <rect x="0.5" y="0.5" width="9" height="9" rx="1" fill="none" stroke="currentColor" strokeWidth="1" />
+  </svg>
+);
+
+export const IconWinRestore = () => (
+  <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+    <rect x="0.5" y="2.5" width="7" height="7" rx="1" fill="none" stroke="currentColor" strokeWidth="1" />
+    <path d="M2.5 2.5v-1a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-1" fill="none" stroke="currentColor" strokeWidth="1" />
+  </svg>
+);
+
+export const IconWinClose = () => (
+  <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+    <path d="M0.5 0.5l9 9M9.5 0.5l-9 9" stroke="currentColor" strokeWidth="1" />
+  </svg>
+);
+

@@ -35,6 +35,7 @@ import com.programulsky.forgetmenot.ui.screens.NotesScreen
 import com.programulsky.forgetmenot.ui.screens.SearchScreen
 import com.programulsky.forgetmenot.ui.screens.SettingsScreen
 import com.programulsky.forgetmenot.ui.screens.TrashScreen
+import com.programulsky.forgetmenot.ui.screens.WelcomeScreen
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.time.LocalDate
 
@@ -92,9 +93,17 @@ fun AppNav(vm: MainViewModel, openRequests: MutableStateFlow<OpenRequest?>) {
     val controller = rememberNavController()
     val nav = remember(controller) { Navigator(controller) }
 
+    // Стартовый экран «Вход / Регистрация» (0.5.1) — пока телефон не вошёл и не
+    // выбрали «Пока без сервера».
+    val account by vm.account.collectAsStateWithLifecycle()
+    val welcomeSkipped by vm.welcomeSkipped.collectAsStateWithLifecycle()
+    val showWelcome = account == null && !welcomeSkipped
+
     // Открыть задачу из уведомления, окна напоминания или виджета; плюс виджета — новая запись.
+    // Пока виден стартовый экран, просьба ждёт: экранов задач ещё нет.
     val request by openRequests.collectAsStateWithLifecycle()
-    LaunchedEffect(request) {
+    LaunchedEffect(request, showWelcome) {
+        if (showWelcome) return@LaunchedEffect
         when (val r = request ?: return@LaunchedEffect) {
             is OpenRequest.OpenItem -> nav.open(r.id)
             OpenRequest.NewEntry -> nav.create()
@@ -105,44 +114,48 @@ fun AppNav(vm: MainViewModel, openRequests: MutableStateFlow<OpenRequest?>) {
     // Категории нужны строкам списков и карточкам на всех экранах.
     val categories by vm.categories.collectAsStateWithLifecycle()
     CompositionLocalProvider(LocalCategories provides categories) {
-        // Короткое растворение вместо стандартных 0,7 с: разделы нижнего меню переключаются сразу.
-        NavHost(
-            navController = controller,
-            startDestination = "home",
-            enterTransition = { fadeIn(animationSpec = tween(FADE_MS)) },
-            exitTransition = { fadeOut(animationSpec = tween(FADE_MS)) },
-        ) {
-            composable("home") { HomeScreen(vm, nav) }
-            composable("calendar") { CalendarScreen(vm, nav) }
-            composable("search") { SearchScreen(vm, nav) }
-            composable("more") { MoreScreen(vm, nav) }
-            composable("item/{id}") { entry -> ItemScreen(vm, entry.arguments?.getString("id").orEmpty(), nav) }
-            composable("edit/{id}") { entry -> EditorScreen(vm, entry.arguments?.getString("id"), nav) }
-            composable(
-                "new?category={category}&day={day}",
-                arguments = listOf(
-                    navArgument("category") {
-                        type = NavType.StringType
-                        nullable = true
-                        defaultValue = null
-                    },
-                    navArgument("day") {
-                        type = NavType.StringType
-                        nullable = true
-                        defaultValue = null
-                    },
-                ),
-            ) { entry ->
-                val day = entry.arguments?.getString("day")?.toLongOrNull()?.let { LocalDate.ofEpochDay(it) }
-                EditorScreen(vm, null, nav, categoryId = entry.arguments?.getString("category"), day = day)
+        if (showWelcome) {
+            WelcomeScreen(vm)
+        } else {
+            // Короткое растворение вместо стандартных 0,7 с: разделы нижнего меню переключаются сразу.
+            NavHost(
+                navController = controller,
+                startDestination = "home",
+                enterTransition = { fadeIn(animationSpec = tween(FADE_MS)) },
+                exitTransition = { fadeOut(animationSpec = tween(FADE_MS)) },
+            ) {
+                composable("home") { HomeScreen(vm, nav) }
+                composable("calendar") { CalendarScreen(vm, nav) }
+                composable("search") { SearchScreen(vm, nav) }
+                composable("more") { MoreScreen(vm, nav) }
+                composable("item/{id}") { entry -> ItemScreen(vm, entry.arguments?.getString("id").orEmpty(), nav) }
+                composable("edit/{id}") { entry -> EditorScreen(vm, entry.arguments?.getString("id"), nav) }
+                composable(
+                    "new?category={category}&day={day}",
+                    arguments = listOf(
+                        navArgument("category") {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
+                        },
+                        navArgument("day") {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
+                        },
+                    ),
+                ) { entry ->
+                    val day = entry.arguments?.getString("day")?.toLongOrNull()?.let { LocalDate.ofEpochDay(it) }
+                    EditorScreen(vm, null, nav, categoryId = entry.arguments?.getString("category"), day = day)
+                }
+                composable("notes") { NotesScreen(vm, nav) }
+                composable("archive") { ArchiveScreen(vm, nav) }
+                composable("trash") { TrashScreen(vm, nav) }
+                composable("settings") { SettingsScreen(vm, nav) }
+                composable("account") { AccountScreen(vm, nav) }
+                composable("categories") { CategoriesScreen(vm, nav) }
+                composable("category/{id}") { entry -> CategoryScreen(vm, entry.arguments?.getString("id").orEmpty(), nav) }
             }
-            composable("notes") { NotesScreen(vm, nav) }
-            composable("archive") { ArchiveScreen(vm, nav) }
-            composable("trash") { TrashScreen(vm, nav) }
-            composable("settings") { SettingsScreen(vm, nav) }
-            composable("account") { AccountScreen(vm, nav) }
-            composable("categories") { CategoriesScreen(vm, nav) }
-            composable("category/{id}") { entry -> CategoryScreen(vm, entry.arguments?.getString("id").orEmpty(), nav) }
         }
     }
 }

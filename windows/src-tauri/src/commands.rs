@@ -13,7 +13,7 @@ use fmn_core::repo::{AttachError, CategoryError};
 use fmn_core::settings::{Settings, SoundMode};
 use fmn_core::sync::{FetchError, SyncStatus};
 use fmn_core::time::now_ms;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_dialog::DialogExt as _;
 use tauri_plugin_global_shortcut::GlobalShortcutExt as _;
@@ -24,6 +24,7 @@ use crate::platform;
 use crate::ring::RingsView;
 use crate::state::{self, AppState, Snapshot};
 use crate::tray;
+use crate::zoom;
 
 type R<T> = Result<T, String>;
 
@@ -250,6 +251,44 @@ pub async fn open_url(url: String) -> R<()> {
     platform::open(std::ffi::OsStr::new(parsed.as_str()))
 }
 
+// ------------------------------------------------------------ своё окно
+
+/// Своя полоса заголовка главного окна: перетаскивание (и двойной щелчок),
+/// свернуть, развернуть, закрыть. Команды асинхронные: окно меняется не изнутри
+/// обработчика WebView2 (см. main_open).
+#[tauri::command]
+pub async fn window_start_drag(window: WebviewWindow) -> R<()> {
+    window.start_dragging().map_err(err)
+}
+
+#[tauri::command]
+pub async fn window_minimize(window: WebviewWindow) -> R<()> {
+    window.minimize().map_err(err)
+}
+
+#[tauri::command]
+pub async fn window_toggle_maximize(window: WebviewWindow) -> R<bool> {
+    let maximized = window.is_maximized().unwrap_or(false);
+    if maximized { window.unmaximize() } else { window.maximize() }.map_err(err)?;
+    Ok(!maximized)
+}
+
+#[tauri::command]
+pub async fn window_maximized(window: WebviewWindow) -> R<bool> {
+    Ok(window.is_maximized().unwrap_or(false))
+}
+
+/// Крестик: главное окно прячется (программа остаётся в трее), как и по Alt+F4.
+#[tauri::command]
+pub async fn window_close(app: AppHandle, window: WebviewWindow) -> R<()> {
+    if window.label() == main_window::LABEL {
+        main_window::hide(&app, &window);
+    } else {
+        window.hide().map_err(err)?;
+    }
+    Ok(())
+}
+
 /// Главное окно — из меню панели.
 ///
 /// Обязательно `async` и в отдельном потоке. Обычная команда выполняется прямо
@@ -405,8 +444,24 @@ pub fn update_settings(app: AppHandle, state: State<'_, AppState>, settings: Set
         state.core.sync.quiet_changed_locally();
         state.alarms_wake.notify_one();
     }
+    if next.zoom != previous.zoom {
+        // Окна меняются не изнутри обработчика WebView2 (см. main_open).
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move { zoom::apply(&handle) });
+    }
     state.refresh_ui();
     Ok(next)
+}
+
+/// Масштаб программы: Ctrl+колесо, Ctrl+плюс/минус/0 и настройка (проценты).
+#[tauri::command]
+pub async fn set_zoom(app: AppHandle, state: State<'_, AppState>, zoom: u32) -> R<u32> {
+    let (before, next) = state.core.settings.update(|s| s.zoom = zoom);
+    if next.zoom != before.zoom {
+        zoom::apply(&app);
+        state.refresh_ui();
+    }
+    Ok(next.zoom)
 }
 
 /// Свой файл звонка: системное окно выбора файла.
@@ -454,6 +509,52 @@ pub async fn sign_in(
     let result = state.core.sync.sign_in(&server, &login, &password, &name).await;
     state.refresh_ui();
     result.map_err(|problem| serde_json::to_value(problem).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default())
+}
+
+/// Логин для регистрации — те же правила, что у сервера (server/fmn/api/auth.py, LOGIN_RE):
+/// латиница, цифры, точка, дефис, подчёркивание, 3–32 символа, первый — буква или цифра.
+fn valid_new_login(login: &str) -> bool {
+    let mut chars = login.chars();
+    let first_ok = chars.next().is_some_and(|c| c.is_ascii_alphanumeric());
+    first_ok
+        && (3..=32).contains(&login.chars().count())
+        && login.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// Регистрация из приложения: новый пользователь на сервере и сразу вход.
+/// Пароль — от 12 символов (как требует сервер); сбросить его можно только на сервере.
+#[tauri::command]
+pub async fn sign_up(
+    state: State<'_, AppState>,
+    server: String,
+    login: String,
+    password: String,
+    device_name: String,
+) -> R<()> {
+    let Some(server) = normalize_server(&server) else { return Err("badServer".into()) };
+    let login = login.trim().to_string();
+    if login.is_empty() || password.is_empty() {
+        return Err("fillAll".into());
+    }
+    if !valid_new_login(&login) {
+        return Err("badLogin".into());
+    }
+    if password.chars().count() < 12 {
+        return Err("shortPassword".into());
+    }
+    let name: String = device_name.trim().chars().take(100).collect();
+    let name = if name.is_empty() { state::default_device_name() } else { name };
+    let result = state.core.sync.sign_up(&server, &login, &password, &name).await;
+    state.refresh_ui();
+    result.map_err(|problem| serde_json::to_value(problem).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default())
+}
+
+/// «Пока без сервера» на стартовом экране: дальше он не показывается.
+#[tauri::command]
+pub fn welcome_skip(state: State<'_, AppState>) -> R<()> {
+    state.core.account.skip_welcome();
+    state.refresh_ui();
+    Ok(())
 }
 
 #[tauri::command]
@@ -580,4 +681,21 @@ pub fn quit(app: AppHandle) {
 #[tauri::command]
 pub fn hotkey_valid(app: AppHandle, hotkey: String) -> bool {
     hotkey.trim().is_empty() || app.global_shortcut().is_registered(hotkey.as_str()) || hotkey.parse::<tauri_plugin_global_shortcut::Shortcut>().is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_new_login;
+
+    /// Те же случаи, что у сервера (server/tests/integration/test_register.py).
+    #[test]
+    fn new_login_rules_match_server() {
+        for good in ["abc", "ColdPipa", "a.b-c_d", "x1", "1user"].iter().filter(|l| l.len() >= 3) {
+            assert!(valid_new_login(good), "{good}");
+        }
+        for bad in ["ab", "имя-по-русски", "с пробелом", ".точка", &"a".repeat(33), "a/b", "-dash"] {
+            assert!(!valid_new_login(bad), "{bad}");
+        }
+        assert!(valid_new_login(&"a".repeat(32)));
+    }
 }

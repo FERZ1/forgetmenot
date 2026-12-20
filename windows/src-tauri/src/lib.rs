@@ -12,6 +12,7 @@ mod sound;
 mod state;
 mod tokens;
 mod tray;
+mod zoom;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -77,6 +78,12 @@ pub fn run() {
             commands::attach_save,
             commands::open_url,
             commands::main_open,
+            commands::window_start_drag,
+            commands::window_minimize,
+            commands::window_toggle_maximize,
+            commands::window_maximized,
+            commands::window_close,
+            commands::set_zoom,
             commands::main_intent,
             commands::calendar_repeats,
             commands::feed_state,
@@ -96,6 +103,8 @@ pub fn run() {
             commands::update_settings,
             commands::pick_sound,
             commands::sign_in,
+            commands::sign_up,
+            commands::welcome_skip,
             commands::sign_out,
             commands::sync_now,
             commands::devices,
@@ -162,6 +171,11 @@ fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     }
     apply_autostart(app, settings.autostart);
     panel::install_blur_hide(app);
+
+    // Масштаб программы — панели сразу (она создаётся вместе с программой).
+    if let Some(panel) = app.get_webview_window(panel::LABEL) {
+        let _ = panel.set_zoom(settings.zoom_factor());
+    }
 
     spawn_event_pump(app.clone());
     spawn_ui_emitter(app.clone());

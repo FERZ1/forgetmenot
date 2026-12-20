@@ -7,6 +7,7 @@ import { t } from "../../lib/i18n";
 import { dayOf } from "../../lib/time";
 import type { Corner, FeedState, Settings } from "../../lib/types";
 import { CORNERS, RING_CHOICES } from "../../lib/types";
+import { nextZoom } from "../../lib/zoom";
 import { useApp } from "../App";
 import { Chip, Confirm, Switch, TopBar, serverHost, syncStatusText } from "../components";
 import { formatTime, parseTime, TimeField } from "../picker";
@@ -348,6 +349,22 @@ export function SettingsScreen() {
             <Chip key={language} label={t(`language_${language}` as const)} on={s.language === language} onClick={() => update({ language })} />
           ))}
         </div>
+        <div className="label">{t("zoom_title")}</div>
+        <div className="zoom-row">
+          <button className="icon-btn" disabled={s.zoom <= 80} onClick={() => call("set_zoom", { zoom: nextZoom(s.zoom, -1) })} title={t("zoom_out")} aria-label={t("zoom_out")}>
+            −
+          </button>
+          <span className="zoom-value">{s.zoom} %</span>
+          <button className="icon-btn" disabled={s.zoom >= 250} onClick={() => call("set_zoom", { zoom: nextZoom(s.zoom, 1) })} title={t("zoom_in")} aria-label={t("zoom_in")}>
+            +
+          </button>
+          {s.zoom !== 100 && (
+            <button className="btn small" onClick={() => call("set_zoom", { zoom: 100 })}>
+              {t("zoom_reset")}
+            </button>
+          )}
+        </div>
+        <div className="hint">{t("zoom_hint")}</div>
 
         {/* ——— О приложении */}
         <Section title={t("settings_about")} />

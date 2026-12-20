@@ -343,6 +343,28 @@ S = {
  "feed_offline": ("No connection to the server. Try again when it is back.", "Нет связи с сервером. Попробуйте, когда она появится."),
  "feed_failed": ("The server did not answer as expected.", "Сервер ответил не так, как ожидалось."),
 
+ # --------------------------------------------------------------- 0.5.1: стартовый экран и регистрация
+ "welcome_tagline": ("Tasks and notes with deadlines and a reminder you cannot miss.", "Задачи и заметки со сроками и звонком, который невозможно пропустить."),
+ "welcome_intro": ("Sign in to your server to have your tasks on all your devices — or start right away without it.", "Войдите на свой сервер, чтобы задачи были на всех устройствах, — или начните сразу, без него."),
+ "welcome_sign_in": ("Sign in", "Вход"),
+ "welcome_sign_up": ("New account", "Регистрация"),
+ "welcome_offline": ("Continue without a server", "Пока без сервера"),
+ "welcome_offline_hint": ("Tasks will live only on this device. You can connect to a server later in the settings.", "Задачи будут только на этом устройстве. Подключиться к серверу можно позже в настройках."),
+ "account_sign_up": ("Create account", "Зарегистрироваться"),
+ "account_signing_up": ("Creating account…", "Регистрация…"),
+ "account_password_repeat": ("Repeat the password", "Пароль ещё раз"),
+ "account_have_account": ("Already have an account? Sign in", "Уже есть учётная запись? Войти"),
+ "account_no_account": ("No account yet? Create one", "Нет учётной записи? Зарегистрироваться"),
+ "account_login_rules": ("3–32 characters: Latin letters, digits, dot, hyphen, underscore.", "3–32 символа: латинские буквы, цифры, точка, дефис, подчёркивание."),
+ "account_password_rules": ("At least 12 characters. It can be reset only on the server — there are no emails, so keep it safe.", "Не короче 12 символов. Сбросить его можно только на сервере — писем нет, поэтому сохраните его."),
+ "registration_login_taken": ("This login is taken. Choose another one.", "Такой логин уже занят. Выберите другой."),
+ "registration_closed": ("Registration is closed on this server. The server owner creates users.", "Регистрация на этом сервере закрыта. Пользователей заводит владелец сервера."),
+ "registration_bad_input": ("The server did not accept the login or the password. Check the rules under the fields.", "Сервер не принял логин или пароль. Проверьте правила под полями."),
+ "registration_bad_login": ("The login does not fit: 3–32 characters, Latin letters, digits, dot, hyphen, underscore; it starts with a letter or a digit.", "Логин не подходит: 3–32 символа, латинские буквы, цифры, точка, дефис, подчёркивание; начинается с буквы или цифры."),
+ "registration_short_password": ("The password must be at least 12 characters.", "Пароль должен быть не короче 12 символов."),
+ "registration_password_mismatch": ("The passwords do not match.", "Пароли не совпадают."),
+ "registration_too_many": ("Too many registrations from this address. Try again in an hour.", "Слишком много регистраций с этого адреса. Попробуйте через час."),
+
  # --------------------------------------------------------------- этап 5: виджет
  "widget_title": ("Upcoming", "Ближайшее"),
  "widget_empty": ("Nothing coming up.", "Ничего не намечено."),

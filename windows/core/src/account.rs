@@ -58,6 +58,7 @@ const K_SERVER: &str = "last_server";
 const K_LOGIN: &str = "last_login";
 const K_BOUND: &str = "bound_to";
 const K_NEEDS_LOGIN: &str = "needs_login";
+const K_WELCOME_SKIPPED: &str = "welcome_skipped";
 const K_CURSOR: &str = "cursor";
 const K_INSTANCE: &str = "instance_id";
 const K_CATEGORIES_TAG: &str = "categories_tag";
@@ -107,11 +108,13 @@ impl Account {
         Ok(())
     }
 
-    /// Выход: токен забывается, задачи на компьютере остаются.
+    /// Выход: токен забывается, задачи на компьютере остаются. Стартовый экран
+    /// после выхода не возвращается — войти снова можно в «Учётной записи».
     pub fn sign_out(&self) {
         self.tokens.clear();
         let _ = self.store.kv_del(K_STATE);
         self.set_flag(K_NEEDS_LOGIN, false);
+        self.set_flag(K_WELCOME_SKIPPED, true);
         *self.session.write().unwrap_or_else(|p| p.into_inner()) = None;
     }
 
@@ -121,6 +124,16 @@ impl Account {
 
     pub fn last_login(&self) -> String {
         self.get(K_LOGIN).unwrap_or_default()
+    }
+
+    /// Стартовый экран «Вход / Регистрация» (0.5.1): виден, пока компьютер не
+    /// вошёл на сервер и человек не выбрал «Пока без сервера».
+    pub fn show_welcome(&self) -> bool {
+        self.current().is_none() && !self.flag(K_WELCOME_SKIPPED)
+    }
+
+    pub fn skip_welcome(&self) {
+        self.set_flag(K_WELCOME_SKIPPED, true);
     }
 
     /// С какой учётной записью («сервер|логин») сверены ревизии, курсор и базы.

@@ -35,6 +35,16 @@ class LoginRequest(BaseModel):
     platform: Platform = "other"
 
 
+class RegisterRequest(BaseModel):
+    """Регистрация из приложения. Правила логина и пароля проверяет обработчик —
+    чтобы ответить понятной фразой, а не разбором схемы."""
+
+    login: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=1, max_length=500)
+    device_name: str = Field(default="", max_length=100)
+    platform: Platform = "other"
+
+
 class UserOut(BaseModel):
     id: UUID
     login: str

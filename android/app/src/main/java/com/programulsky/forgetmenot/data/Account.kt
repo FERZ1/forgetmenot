@@ -39,6 +39,19 @@ class Account(context: Context) {
     /** Сервер не принимает файлы: "quota" — кончилось место пользователя, "disk" — диск сервера. */
     val storageProblem: StateFlow<String?> = _storageProblem.asStateFlow()
 
+    private val _welcomeSkipped = MutableStateFlow(prefs.getBoolean(KEY_WELCOME_SKIPPED, false))
+
+    /**
+     * На стартовом экране выбрали «Пока без сервера» (0.5.1): дальше он не
+     * показывается. Стартовый экран виден, пока телефон не вошёл и этого не выбрали.
+     */
+    val welcomeSkipped: StateFlow<Boolean> = _welcomeSkipped.asStateFlow()
+
+    fun skipWelcome() {
+        prefs.edit().putBoolean(KEY_WELCOME_SKIPPED, true).apply()
+        _welcomeSkipped.value = true
+    }
+
     val current: AccountState? get() = _state.value
 
     private fun read(): AccountState? {
@@ -65,10 +78,19 @@ class Account(context: Context) {
         _state.value = state
     }
 
-    /** Выход: токен забывается, задачи на телефоне остаются. */
+    /**
+     * Выход: токен забывается, задачи на телефоне остаются. Стартовый экран после
+     * выхода не возвращается — войти снова можно в «Учётной записи».
+     */
     @Synchronized
     fun signOut() {
-        prefs.edit().remove(KEY_TOKEN).remove(KEY_DEVICE_ID).remove(KEY_NEEDS_LOGIN).apply()
+        prefs.edit()
+            .remove(KEY_TOKEN)
+            .remove(KEY_DEVICE_ID)
+            .remove(KEY_NEEDS_LOGIN)
+            .putBoolean(KEY_WELCOME_SKIPPED, true)
+            .apply()
+        _welcomeSkipped.value = true
         _state.value = null
     }
 
@@ -162,5 +184,6 @@ class Account(context: Context) {
         const val KEY_CONTENT_REFRESH = "content_refresh"
         const val KEY_CONTENT_READY = "content_ready"
         const val KEY_CONTENT_VERSION = "content_version"
+        const val KEY_WELCOME_SKIPPED = "welcome_skipped"
     }
 }

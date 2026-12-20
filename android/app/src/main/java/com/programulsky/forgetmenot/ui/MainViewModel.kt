@@ -103,23 +103,42 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     /** Вход на сервер. onResult получает null при успехе или причину неудачи. */
     fun signIn(server: String, login: String, password: String, deviceName: String, onResult: (LoginProblem?) -> Unit) {
         viewModelScope.launch {
-            val problem = try {
-                c.sync.signIn(server, login, password, deviceName)
-                null
-            } catch (e: AuthException) {
-                LoginProblem.WRONG_PASSWORD
-            } catch (e: ServerException) {
-                when (e.code) {
-                    429 -> LoginProblem.TOO_MANY_ATTEMPTS
-                    503 -> LoginProblem.BUSY
-                    else -> LoginProblem.SERVER
-                }
-            } catch (e: Exception) {
-                if (Api.isOffline(e)) LoginProblem.NO_CONNECTION else LoginProblem.SERVER
-            }
-            onResult(problem)
+            onResult(loginProblem { c.sync.signIn(server, login, password, deviceName) })
         }
     }
+
+    /**
+     * Регистрация из приложения (0.5.1): новый пользователь и сразу вход.
+     * Пароль сбросить можно только на сервере — писем нет.
+     */
+    fun signUp(server: String, login: String, password: String, deviceName: String, onResult: (LoginProblem?) -> Unit) {
+        viewModelScope.launch {
+            onResult(loginProblem { c.sync.signUp(server, login, password, deviceName) })
+        }
+    }
+
+    private suspend fun loginProblem(block: suspend () -> Unit): LoginProblem? = try {
+        block()
+        null
+    } catch (e: AuthException) {
+        LoginProblem.WRONG_PASSWORD
+    } catch (e: ServerException) {
+        when (e.code) {
+            429 -> LoginProblem.TOO_MANY_ATTEMPTS
+            503 -> LoginProblem.BUSY
+            409 -> LoginProblem.LOGIN_TAKEN
+            403 -> LoginProblem.REGISTRATION_CLOSED
+            422 -> LoginProblem.BAD_INPUT
+            else -> LoginProblem.SERVER
+        }
+    } catch (e: Exception) {
+        if (Api.isOffline(e)) LoginProblem.NO_CONNECTION else LoginProblem.SERVER
+    }
+
+    /** На стартовом экране выбрали «Пока без сервера» — дальше он не показывается. */
+    val welcomeSkipped: StateFlow<Boolean> = c.account.welcomeSkipped
+
+    fun skipWelcome() = c.account.skipWelcome()
 
     fun signOut() {
         c.appScope.launch { c.sync.signOut() }
@@ -349,7 +368,22 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     }
 }
 
-enum class LoginProblem { WRONG_PASSWORD, TOO_MANY_ATTEMPTS, BUSY, NO_CONNECTION, SERVER }
+enum class LoginProblem {
+    WRONG_PASSWORD,
+    TOO_MANY_ATTEMPTS,
+    BUSY,
+    NO_CONNECTION,
+    SERVER,
+
+    /** Регистрация: логин уже занят. */
+    LOGIN_TAKEN,
+
+    /** Регистрация на сервере выключена. */
+    REGISTRATION_CLOSED,
+
+    /** Сервер не принял логин или пароль по своим правилам. */
+    BAD_INPUT,
+}
 
 enum class FeedProblem { NEEDS_SERVER, OFFLINE, FAILED }
 
