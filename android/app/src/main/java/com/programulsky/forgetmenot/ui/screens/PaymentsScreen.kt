@@ -114,6 +114,10 @@ fun PaymentsScreen(vm: MainViewModel, nav: Navigator) {
     )
     val today = now.atZone(AppTime.ZONE).toLocalDate()
     val month = today.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault()) + " " + today.year
+    // Строки — здесь, а не внутри LazyColumn: её построитель не @Composable.
+    val overdueTitle = stringResource(R.string.payments_overdue)
+    val soonTitle = stringResource(R.string.payments_soon)
+    val laterTitle = stringResource(R.string.payments_later)
 
     Scaffold(
         topBar = {
@@ -155,9 +159,9 @@ fun PaymentsScreen(vm: MainViewModel, nav: Navigator) {
                     )
                 }
             }
-            section(stringResource(R.string.payments_overdue), overview.overdue, overview.overdueTotal, now, actions, overdue = true)
-            section(stringResource(R.string.payments_soon), overview.soon, overview.soonTotal, now, actions)
-            section(stringResource(R.string.payments_later), overview.later, null, now, actions)
+            section(overdueTitle, overview.overdue, overview.overdueTotal, now, actions, overdue = true)
+            section(soonTitle, overview.soon, overview.soonTotal, now, actions)
+            section(laterTitle, overview.later, null, now, actions)
             item {
                 SectionHeader(stringResource(R.string.stats_title, month))
                 Column(
