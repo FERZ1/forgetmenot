@@ -147,7 +147,8 @@ impl From<ApiError> for ServiceError {
             ApiError::Auth => ServiceError::NeedsLogin,
             ApiError::Offline(_) => ServiceError::Offline,
             ApiError::Server { code: 409, .. } => ServiceError::NotConfigured,
-            ApiError::Server { code: 422, detail } => ServiceError::Rejected(detail.unwrap_or_default()),
+            // 403 — например, ИИ на сервере не включён: сервер сам объясняет, что делать.
+            ApiError::Server { code: 403 | 422, detail } => ServiceError::Rejected(detail.unwrap_or_default()),
             _ => ServiceError::Unknown,
         }
     }
@@ -466,6 +467,32 @@ impl SyncEngine {
     pub async fn telegram_settings(&self, settings: &protocol::TelegramSettings) -> Result<protocol::TelegramState, ServiceError> {
         let session = self.feed_session()?;
         Ok(self.api.telegram_settings(&session, settings).await?)
+    }
+
+    // ---------------------------------------------------------------- ИИ (этап 7)
+
+    pub async fn ai_state(&self) -> Result<protocol::AiState, ServiceError> {
+        let session = self.feed_session()?;
+        Ok(self.api.ai_state(&session).await?)
+    }
+
+    pub async fn ai_provider(
+        &self,
+        provider: &str,
+        change: &protocol::AiProviderChange,
+    ) -> Result<protocol::AiState, ServiceError> {
+        let session = self.feed_session()?;
+        Ok(self.api.ai_provider(&session, provider, change).await?)
+    }
+
+    pub async fn ai_default(&self, provider: &str) -> Result<protocol::AiState, ServiceError> {
+        let session = self.feed_session()?;
+        Ok(self.api.ai_default(&session, provider).await?)
+    }
+
+    pub async fn ai_test(&self, provider: &str) -> Result<protocol::AiTestResult, ServiceError> {
+        let session = self.feed_session()?;
+        Ok(self.api.ai_test(&session, provider).await?)
     }
 
     /// Перенос из платёжного бота; новые записи приезжают следующим обменом — он запускается сразу.
@@ -908,6 +935,10 @@ impl SyncEngine {
                     // Здесь с момента отправки ничего не меняли — берём слитую версию.
                     let local = self.repo.get(&item.id)?;
                     self.repo.apply_from_server(&server.to_item(local.as_ref()), rev)?;
+                } else {
+                    // Поменяли ещё раз — правка уйдёт следующим обменом, а ответ ИИ
+                    // (его пишет только сервер) берём уже сейчас.
+                    self.repo.set_ai_result(&item.id, server.content.ai_result.as_ref())?;
                 }
                 self.store.put_base(&item.id, &server.json)?;
             }
@@ -965,7 +996,9 @@ impl SyncEngine {
             return Ok(());
         }
         // Здесь есть неотправленная правка: её сольёт сервер при следующей отправке.
+        // Ответ ИИ (этап 7) пишет только сервер — его берём сразу, он правке не мешает.
         if raw.dirty {
+            self.repo.set_ai_result(&server.id, server.content.ai_result.as_ref())?;
             return Ok(());
         }
         self.repo.apply_from_server(&server.to_item(Some(&raw.item)), server.rev)?;

@@ -26,6 +26,9 @@ class TelegramSettings(BaseModel):
     tasks: bool = True
     summary: bool = True
     summary_at: time = time(9, 0)
+    # Ответы ИИ (этап 7). Приложение 0.6 этого поля не знает и не присылает —
+    # тогда остаётся как было.
+    ai: Optional[bool] = None
 
 
 class TelegramState(BaseModel):
@@ -49,7 +52,7 @@ def _state(conn, caller: Caller) -> TelegramState:
         bot=f"@{username}" if username else None,
         linked=store.link_by_user(conn, caller.user_id) is not None,
         settings=TelegramSettings(payments=value.payments, tasks=value.tasks, summary=value.summary,
-                                  summary_at=value.summary_at),
+                                  summary_at=value.summary_at, ai=value.ai),
     )
 
 
@@ -78,8 +81,9 @@ def delete_link(caller: Caller = Depends(current_caller)) -> None:
 @router.put("/telegram/settings", response_model=TelegramState, summary="Что присылать в Telegram")
 def put_settings(body: TelegramSettings, caller: Caller = Depends(current_caller)) -> TelegramState:
     with connection() as conn:
+        ai = body.ai if body.ai is not None else store.load_settings(conn, caller.user_id).ai
         store.save_settings(conn, caller.user_id, store.Settings(
             payments=body.payments, tasks=body.tasks, summary=body.summary,
-            summary_at=body.summary_at.replace(second=0, microsecond=0, tzinfo=None),
+            summary_at=body.summary_at.replace(second=0, microsecond=0, tzinfo=None), ai=ai,
         ))
         return _state(conn, caller)

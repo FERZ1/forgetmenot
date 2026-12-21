@@ -40,6 +40,8 @@ function task(id: string, deadline: string | null, extra: Partial<Item> = {}): I
     history: [],
     money: null,
     alert: "ring",
+    ai: null,
+    aiResult: null,
     ...extra,
   };
 }

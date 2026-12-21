@@ -1,6 +1,10 @@
 package com.programulsky.forgetmenot.sync
 
 import com.programulsky.forgetmenot.data.AccountState
+import com.programulsky.forgetmenot.domain.AiProviderChange
+import com.programulsky.forgetmenot.domain.AiRules
+import com.programulsky.forgetmenot.domain.AiState
+import com.programulsky.forgetmenot.domain.AiTestResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -114,6 +118,35 @@ class Api {
             call("PUT", "${account.server}/api/v1/telegram/settings", account.token, Protocol.telegramSettingsJson(settings)) as JSONObject,
         )
 
+    // ------------------------------------------------------------- ИИ (этап 7)
+
+    /** Настройки ИИ: включён ли он этой учётной записи, модели, модель по умолчанию. */
+    suspend fun aiState(account: AccountState): AiState =
+        Protocol.parseAiState(call("GET", "${account.server}/api/v1/ai", account.token, body = null) as JSONObject)
+
+    /** Настроить модель. Ключ уходит на сервер один раз и обратно не приходит. */
+    suspend fun aiProvider(account: AccountState, provider: String, change: AiProviderChange): AiState {
+        val url = "${account.server}/api/v1/ai/providers/${known(provider)}"
+        return Protocol.parseAiState(call("PUT", url, account.token, Protocol.aiProviderJson(change)) as JSONObject)
+    }
+
+    suspend fun aiDefault(account: AccountState, provider: String): AiState {
+        val body = JSONObject().put("default_provider", known(provider))
+        return Protocol.parseAiState(call("PUT", "${account.server}/api/v1/ai/settings", account.token, body) as JSONObject)
+    }
+
+    /** «Проверить»: короткий вопрос без данных задач. Модель может думать долго — ждём дольше обычного. */
+    suspend fun aiTest(account: AccountState, provider: String): AiTestResult {
+        val url = "${account.server}/api/v1/ai/providers/${known(provider)}/test"
+        return Protocol.parseAiTest(call("POST", url, account.token, body = null, readTimeout = AI_TEST_TIMEOUT_MS) as JSONObject)
+    }
+
+    /** В адрес идут только известные модели. */
+    private fun known(provider: String): String {
+        require(AiRules.isProvider(provider)) { "неизвестная модель ИИ: $provider" }
+        return provider
+    }
+
     /**
      * Загрузить файл вложения. Описание вложения должно быть уже на сервере
      * (запись синхронизирована), иначе — 404. Файл идёт потоком, не целиком в памяти.
@@ -167,13 +200,19 @@ class Api {
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
 
-    private suspend fun call(method: String, url: String, token: String?, body: JSONObject?): Any? =
+    private suspend fun call(
+        method: String,
+        url: String,
+        token: String?,
+        body: JSONObject?,
+        readTimeout: Int = READ_TIMEOUT_MS,
+    ): Any? =
         withContext(Dispatchers.IO) {
             val connection = URL(url).openConnection() as HttpURLConnection
             try {
                 connection.requestMethod = method
                 connection.connectTimeout = CONNECT_TIMEOUT_MS
-                connection.readTimeout = READ_TIMEOUT_MS
+                connection.readTimeout = readTimeout
                 connection.useCaches = false
                 connection.setRequestProperty("Accept", "application/json")
                 if (token != null) connection.setRequestProperty("Authorization", "Bearer $token")
@@ -214,6 +253,9 @@ class Api {
 
         /** Файл до 25 МБ на медленной связи идёт долго — для передачи файлов ожидание длиннее. */
         private const val TRANSFER_TIMEOUT_MS = 5 * 60_000
+
+        /** «Проверить» модель ИИ: сервер ждёт её до 90 секунд. */
+        private const val AI_TEST_TIMEOUT_MS = 120_000
 
         /**
          * Адрес сервера в каноническом виде: только https, с именем сервера, без

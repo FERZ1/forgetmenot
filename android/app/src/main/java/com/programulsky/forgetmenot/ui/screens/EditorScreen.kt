@@ -56,6 +56,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.programulsky.forgetmenot.R
 import com.programulsky.forgetmenot.data.CategoryProblem
 import com.programulsky.forgetmenot.data.parseReminders
+import com.programulsky.forgetmenot.domain.AiRequest
 import com.programulsky.forgetmenot.domain.Alert
 import com.programulsky.forgetmenot.domain.AppTime
 import com.programulsky.forgetmenot.domain.CalendarDays
@@ -73,6 +74,7 @@ import com.programulsky.forgetmenot.domain.Search
 import com.programulsky.forgetmenot.ui.Format
 import com.programulsky.forgetmenot.ui.MainViewModel
 import com.programulsky.forgetmenot.ui.Navigator
+import com.programulsky.forgetmenot.ui.components.AiEditorFields
 import com.programulsky.forgetmenot.ui.components.CategoryPicker
 import com.programulsky.forgetmenot.ui.components.Chip
 import com.programulsky.forgetmenot.ui.components.TagEditor
@@ -135,7 +137,9 @@ private fun EditorForm(
     val settings by vm.settings.collectAsStateWithLifecycle()
     val categories by vm.categories.collectAsStateWithLifecycle()
     val items by vm.items.collectAsStateWithLifecycle()
+    val ai by vm.ai.collectAsStateWithLifecycle()
     val openedAt = remember { Instant.now() }
+    LaunchedEffect(Unit) { vm.refreshAi() }
 
     var title by rememberSaveable { mutableStateOf(existing?.title.orEmpty()) }
     var body by rememberSaveable { mutableStateOf(existing?.body.orEmpty()) }
@@ -170,6 +174,9 @@ private fun EditorForm(
         mutableStateOf(joined(existing?.categoryIds ?: listOfNotNull(categoryId)))
     }
     var tags by rememberSaveable { mutableStateOf(joined(existing?.tags.orEmpty())) }
+    // Запрос к ИИ (этап 7): текст и модель; пусто — модель по умолчанию.
+    var aiPrompt by rememberSaveable { mutableStateOf(existing?.ai?.prompt.orEmpty()) }
+    var aiProvider by rememberSaveable { mutableStateOf(existing?.ai?.provider.orEmpty()) }
     var newCategory by remember { mutableStateOf(false) }
     var categoryError by remember { mutableStateOf<String?>(null) }
     var showIntro by remember { mutableStateOf(false) }
@@ -220,12 +227,24 @@ private fun EditorForm(
         return Repeat(draft.freq, draft.every, draft.days, due)
     }
 
+    /**
+     * Запрос к ИИ: пустой текст — запроса нет. id и время даёт хранилище: тот же
+     * текст и та же модель — прежний запрос, иначе — новый, и ИИ ответит заново.
+     */
+    fun aiToSave(): AiRequest? {
+        val prompt = aiPrompt.trim()
+        if (prompt.isEmpty()) return null
+        return AiRequest(prompt, aiProvider.ifEmpty { null }, existing?.ai?.id.orEmpty(), existing?.ai?.at ?: openedAt)
+    }
+
     fun save() {
         if (!canSave) return
         if (existing == null) {
             vm.create(
                 title, body, deadlineAt, chosenPriority, offsets, chosenCategories, chosenTags, repeatToSave(),
                 moneyToSave(), chosenAlert,
+                aiPrompt = aiPrompt.trim().ifEmpty { null },
+                aiProvider = aiProvider.ifEmpty { null },
             ) { created ->
                 // При первой задаче со сроком объясняем, что разрешить, чтобы звонок точно прозвучал.
                 if (created.deadlineAt != null && !settings.permissionsIntroShown) {
@@ -248,6 +267,7 @@ private fun EditorForm(
                     repeat = repeatToSave(),
                     money = moneyToSave(),
                     alert = chosenAlert,
+                    ai = aiToSave(),
                     // Новый срок — новый отсчёт: прежний повтор звонка больше не к месту.
                     snoozeAt = if (deadlineAt == existing.deadlineAt) existing.snoozeAt else null,
                     updatedAt = Instant.now(),
@@ -464,6 +484,15 @@ private fun EditorForm(
             )
             Spacer(Modifier.height(6.dp))
             Text(stringResource(R.string.markdown_hint), style = MaterialTheme.typography.bodySmall, color = p.ink2)
+
+            AiEditorFields(
+                state = ai,
+                prompt = aiPrompt,
+                provider = aiProvider,
+                had = existing?.ai != null,
+                onPrompt = { aiPrompt = it },
+                onProvider = { aiProvider = it },
+            )
 
             EditorSection(stringResource(R.string.tags))
             TagEditor(chosenTags, suggestions) { next -> tags = joined(next) }

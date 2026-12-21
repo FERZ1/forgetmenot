@@ -1,5 +1,8 @@
 package com.programulsky.forgetmenot.data
 
+import com.programulsky.forgetmenot.domain.AiAnswer
+import com.programulsky.forgetmenot.domain.AiRequest
+import com.programulsky.forgetmenot.domain.AiResult
 import com.programulsky.forgetmenot.domain.Alert
 import com.programulsky.forgetmenot.domain.Attachment
 import com.programulsky.forgetmenot.domain.ChecklistEntry
@@ -8,6 +11,7 @@ import com.programulsky.forgetmenot.domain.HistoryEntry
 import com.programulsky.forgetmenot.domain.Money
 import com.programulsky.forgetmenot.domain.Repeat
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import java.time.Instant
 
@@ -87,5 +91,37 @@ class ContentCodecTest {
         assertEquals(listOf(true, true), merged.history.map { it.done })
         // Своего повтора нет — остаётся серверный.
         assertEquals(server.repeat, mergeContent(server, ContentParts.EMPTY).repeat)
+    }
+
+    @Test
+    fun aiRequestAndAnswerRoundTrip() {
+        val at = Instant.parse("2026-12-21T09:00:00Z")
+        val request = AiRequest("Составь план «на сегодня»\nи оцени время", "claude", "r1", at)
+        val answer = AiAnswer("r1", request.prompt, "### План\n- раз\n- два", "claude", "claude-opus-5-5", "length", at.plusSeconds(30), 812, null)
+        val parts = ContentParts(ai = request, aiResult = AiResult("r1", "done", null, "claude", at.plusSeconds(31), answer))
+        assertEquals(parts, ContentCodec.decode(ContentCodec.encode(parts)))
+        // Ждём компьютер: объяснение сервера и прежний ответ.
+        val waiting = ContentParts(
+            ai = request.copy(id = "r2", provider = null),
+            aiResult = AiResult("r2", "waiting", "Компьютер выключен", "home", at, answer),
+        )
+        assertEquals(waiting, ContentCodec.decode(ContentCodec.encode(waiting)))
+        // Запись до этапа 7 — без запроса; запрос без id или текста не читается.
+        assertEquals(null, ContentCodec.decode("""{"tags":["x"]}""").ai)
+        assertEquals(null, ContentCodec.decode("""{"ai":{"prompt":"x","id":"","at":1}}""").ai)
+        assertEquals(null, ContentCodec.decode("""{"ai":{"prompt":"  ","id":"r","at":1}}""").ai)
+        assertFalse(parts.isEmpty)
+    }
+
+    @Test
+    fun aiOnUpgradeOwnRequestServerAnswer() {
+        val at = Instant.parse("2026-12-21T09:00:00Z")
+        val server = ContentParts(ai = AiRequest("серверный", null, "s", at), aiResult = AiResult("s", "queued", updatedAt = at))
+        val local = ContentParts(ai = AiRequest("свой", null, "l", at))
+        val merged = mergeContent(server, local)
+        assertEquals("l", merged.ai?.id)
+        // Ответ пишет только сервер.
+        assertEquals("s", merged.aiResult?.requestId)
+        assertEquals(server, mergeContent(server, ContentParts.EMPTY))
     }
 }

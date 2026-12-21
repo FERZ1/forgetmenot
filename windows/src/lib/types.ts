@@ -28,6 +28,84 @@ export interface Item {
   money: Money | null;
   /** Как напоминать: звонком или тихо — окном без звука. */
   alert: Alert;
+  /** Запрос к ИИ (этап 7). Экран задаёт только текст и модель — id и время даёт ядро. */
+  ai: AiRequest | null;
+  /** Что сервер сделал с запросом и последний ответ. Пишет только сервер. */
+  aiResult: AiResult | null;
+}
+
+export type AiProviderId = "home" | "deepseek" | "glm" | "gemini" | "claude";
+export const AI_PROVIDERS: AiProviderId[] = ["home", "deepseek", "glm", "gemini", "claude"];
+export const MAX_AI_PROMPT = 20_000;
+/** Предел описания — как у ядра (model.rs MAX_BODY) и сервера. */
+export const MAX_BODY = 100_000;
+
+export interface AiRequest {
+  prompt: string;
+  /** null — модель по умолчанию из настроек. */
+  provider: AiProviderId | null;
+  id: string;
+  at: number;
+}
+
+export interface AiAnswer {
+  requestId: string;
+  prompt: string;
+  text: string;
+  provider: string;
+  model: string;
+  /** «stop» — целиком, «length» — обрезан пределом модели. */
+  finish: string;
+  at: number;
+  tokensIn: number | null;
+  tokensOut: number | null;
+}
+
+export type AiStatus = "queued" | "running" | "waiting" | "done" | "failed";
+
+export interface AiResult {
+  requestId: string;
+  status: AiStatus;
+  error: string | null;
+  provider: string | null;
+  updatedAt: number;
+  answer: AiAnswer | null;
+}
+
+/** Провайдер в настройках. Ключ сюда не приходит — только «задан». */
+export interface AiProvider {
+  id: AiProviderId;
+  kind: string;
+  title: string;
+  baseUrl: string;
+  model: string;
+  keySet: boolean;
+  ready: boolean;
+  custom: boolean;
+}
+
+export interface AiState {
+  /** Владелец сервера включил ИИ этому пользователю. */
+  enabled: boolean;
+  defaultProvider: AiProviderId;
+  providers: AiProvider[];
+  perHour: number;
+}
+
+/** Правка провайдера: чего нет — не меняется; key "" — убрать ключ. */
+export interface AiProviderChange {
+  title?: string;
+  baseUrl?: string;
+  model?: string;
+  key?: string;
+}
+
+export interface AiTestResult {
+  ok: boolean;
+  text: string | null;
+  model: string | null;
+  ms: number | null;
+  error: string | null;
 }
 
 export type Currency = "RUB" | "USD" | "EUR";
@@ -78,6 +156,8 @@ export interface TelegramSettings {
   summary: boolean;
   /** «09:00». */
   summaryAt: string;
+  /** Ответы ИИ (этап 7). */
+  ai: boolean;
 }
 
 export interface TelegramState {

@@ -2,6 +2,14 @@ package com.programulsky.forgetmenot.sync
 
 import com.programulsky.forgetmenot.data.ContentCodec
 import com.programulsky.forgetmenot.data.ContentParts
+import com.programulsky.forgetmenot.domain.AiAnswer
+import com.programulsky.forgetmenot.domain.AiProvider
+import com.programulsky.forgetmenot.domain.AiProviderChange
+import com.programulsky.forgetmenot.domain.AiRequest
+import com.programulsky.forgetmenot.domain.AiResult
+import com.programulsky.forgetmenot.domain.AiRules
+import com.programulsky.forgetmenot.domain.AiState
+import com.programulsky.forgetmenot.domain.AiTestResult
 import com.programulsky.forgetmenot.domain.Alert
 import com.programulsky.forgetmenot.domain.Attachment
 import com.programulsky.forgetmenot.domain.Category
@@ -53,9 +61,12 @@ data class ServerItem(
     val history: List<HistoryEntry> = emptyList(),
     val money: Money? = null,
     val alert: Alert = Alert.RING,
+    val ai: AiRequest? = null,
+    val aiResult: AiResult? = null,
 ) {
     /** Содержимое записи по версии сервера. */
-    val content: ContentParts get() = ContentParts(categoryIds, tags, checklist, attachments, repeat, history, money, alert)
+    val content: ContentParts
+        get() = ContentParts(categoryIds, tags, checklist, attachments, repeat, history, money, alert, ai, aiResult)
 
     /** Задача на телефоне по версии сервера; повтор звонка — только местный, он сохраняется. */
     fun toItem(local: Item?): Item = Item(
@@ -79,6 +90,8 @@ data class ServerItem(
         history = history,
         money = money,
         alert = alert,
+        ai = ai,
+        aiResult = aiResult,
     )
 }
 
@@ -91,12 +104,13 @@ data class FeedState(
     val fetchCount: Long = 0,
 )
 
-/** Telegram (этап 6): что присылать. [summaryAt] — «09:00». */
+/** Telegram (этап 6): что присылать. [summaryAt] — «09:00». [ai] — ответы ИИ (этап 7). */
 data class TelegramSettings(
     val payments: Boolean = true,
     val tasks: Boolean = true,
     val summary: Boolean = true,
     val summaryAt: String = "09:00",
+    val ai: Boolean = true,
 )
 
 /** Telegram: настроен ли бот на сервере ([bot] — «@имя»), привязан ли чат, что присылать. */
@@ -219,7 +233,15 @@ object Protocol {
             // Этап 6: null — «без суммы».
             .put("money", nullable(clean.money?.let(::moneyJson)))
             .put("alert", clean.alert.wire)
+            // Этап 7: null — «запроса к ИИ нет». Ответ (ai_result) пишет только сервер — его не шлём.
+            .put("ai", nullable(clean.ai?.let(::aiJson)))
     }
+
+    fun aiJson(request: AiRequest): JSONObject = JSONObject()
+        .put("prompt", request.prompt)
+        .put("provider", nullable(request.provider))
+        .put("id", request.id)
+        .put("at", iso(request.at))
 
     fun moneyJson(money: Money): JSONObject = JSONObject()
         .put("amount", money.amount)
@@ -287,6 +309,7 @@ object Protocol {
                 tasks = s.optBoolean("tasks", true),
                 summary = s.optBoolean("summary", true),
                 summaryAt = (s.str("summary_at") ?: "09:00").take(5),
+                ai = s.optBoolean("ai", true),
             ),
         )
     }
@@ -296,6 +319,87 @@ object Protocol {
         .put("tasks", s.tasks)
         .put("summary", s.summary)
         .put("summary_at", s.summaryAt)
+        .put("ai", s.ai)
+
+    // ------------------------------------------------------------- ИИ (этап 7)
+
+    /** Настройки ИИ из ответа сервера (GET /api/v1/ai). Ключей в ответе нет — только «задан». */
+    fun parseAiState(o: JSONObject): AiState {
+        val list = o.optJSONArray("providers")
+        val providers: List<AiProvider> = if (list == null) {
+            emptyList()
+        } else {
+            List(list.length()) { list.optJSONObject(it) }.filterNotNull().mapNotNull { p ->
+                AiProvider(
+                    id = p.str("id")?.takeIf { AiRules.isProvider(it) } ?: return@mapNotNull null,
+                    kind = p.str("kind") ?: "openai",
+                    title = p.str("title").orEmpty(),
+                    baseUrl = p.str("base_url").orEmpty(),
+                    model = p.str("model").orEmpty(),
+                    keySet = p.optBoolean("key_set", false),
+                    ready = p.optBoolean("ready", false),
+                    custom = p.optBoolean("custom", false),
+                )
+            }
+        }
+        return AiState(
+            enabled = o.optBoolean("enabled", false),
+            defaultProvider = o.str("default_provider")?.takeIf { AiRules.isProvider(it) } ?: AiRules.HOME,
+            providers = providers,
+            perHour = o.optInt("per_hour", 0),
+        )
+    }
+
+    /** Правка модели: только то, что меняется. */
+    fun aiProviderJson(change: AiProviderChange): JSONObject {
+        val o = JSONObject()
+        change.title?.let { o.put("title", it) }
+        change.baseUrl?.let { o.put("base_url", it) }
+        change.model?.let { o.put("model", it) }
+        change.key?.let { o.put("key", it) }
+        return o
+    }
+
+    fun parseAiTest(o: JSONObject): AiTestResult = AiTestResult(
+        ok = o.optBoolean("ok", false),
+        text = o.str("text"),
+        model = o.str("model"),
+        ms = if (o.isNull("ms")) null else o.optLong("ms"),
+        error = o.str("error"),
+    )
+
+    private fun aiOf(o: JSONObject?): AiRequest? {
+        if (o == null) return null
+        val at = o.str("at")?.let { runCatching { time(it) }.getOrNull() } ?: return null
+        val prompt = o.str("prompt") ?: return null
+        val id = o.str("id") ?: return null
+        return AiRules.clean(AiRequest(prompt = prompt, provider = o.str("provider"), id = id, at = at))
+    }
+
+    private fun aiResultOf(o: JSONObject?): AiResult? {
+        if (o == null) return null
+        val answer = o.optJSONObject("answer")?.let { a ->
+            AiAnswer(
+                requestId = a.str("request_id") ?: return@let null,
+                prompt = a.str("prompt").orEmpty(),
+                text = a.str("text") ?: return@let null,
+                provider = a.str("provider").orEmpty(),
+                model = a.str("model").orEmpty(),
+                finish = a.str("finish") ?: "stop",
+                at = a.str("at")?.let { runCatching { time(it) }.getOrNull() } ?: return@let null,
+                tokensIn = if (a.isNull("tokens_in")) null else a.optLong("tokens_in"),
+                tokensOut = if (a.isNull("tokens_out")) null else a.optLong("tokens_out"),
+            )
+        }
+        return AiResult(
+            requestId = o.str("request_id") ?: return null,
+            status = o.str("status") ?: return null,
+            error = o.str("error"),
+            provider = o.str("provider"),
+            updatedAt = o.str("updated_at")?.let { runCatching { time(it) }.getOrNull() } ?: return null,
+            answer = answer,
+        )
+    }
 
     fun categoryJson(category: Category): JSONObject = JSONObject()
         .put("id", category.id)
@@ -336,7 +440,7 @@ object Protocol {
         }
     }
 
-    /** Содержимое (этапы 4–6) из записи — серверной или базы, сохранённой телефоном. Нет полей — пусто. */
+    /** Содержимое (этапы 4–7) из записи — серверной или базы, сохранённой телефоном. Нет полей — пусто. */
     fun contentOf(o: JSONObject): ContentParts = ContentParts(
         categoryIds = strings(o.optJSONArray("category_ids")),
         tags = strings(o.optJSONArray("tags")),
@@ -346,6 +450,8 @@ object Protocol {
         history = historyOf(o.optJSONArray("history")),
         money = ContentCodec.moneyOf(o.optJSONObject("money")),
         alert = Alert.fromWire(o.str("alert")),
+        ai = aiOf(o.optJSONObject("ai")),
+        aiResult = aiResultOf(o.optJSONObject("ai_result")),
     )
 
     fun parseCategory(o: JSONObject): Category? {
@@ -387,6 +493,8 @@ object Protocol {
                 history = content.history,
                 money = content.money,
                 alert = content.alert,
+                ai = content.ai,
+                aiResult = content.aiResult,
             )
         }
     }

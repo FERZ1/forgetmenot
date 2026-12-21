@@ -14,8 +14,9 @@ use uuid::Uuid;
 
 use crate::files::{self, FileError, Files};
 use crate::model::{
-    clean_color, clean_line, take_chars, Alert, Attachment, Category, ChecklistEntry, Content, Item, ItemRow, Money,
-    Priority, Status, MAX_ATTACHMENTS, MAX_BODY, MAX_CATEGORY_NAME, MAX_CHECKLIST, MAX_CHECKLIST_TEXT, MAX_TITLE,
+    clean_color, clean_line, take_chars, AiRequest, AiResult, Alert, Attachment, Category, ChecklistEntry, Content,
+    Item, ItemRow, Money, Priority, Status, AI_PROVIDERS, MAX_AI_PROMPT, MAX_ATTACHMENTS, MAX_BODY, MAX_CATEGORY_NAME,
+    MAX_CHECKLIST, MAX_CHECKLIST_TEXT, MAX_TITLE,
 };
 use crate::reminders;
 use crate::repeat;
@@ -116,7 +117,13 @@ impl Repo {
             deleted_at: None,
             snooze_at: None,
             // Вложения добавляются к уже созданной записи: файлу нужна запись, к которой он едет.
-            content: Content { attachments: Vec::new(), ..content.cleaned() },
+            // Запрос к ИИ — новый (свой id и время); ответ пишет только сервер.
+            content: Content {
+                attachments: Vec::new(),
+                ai: new_request(None, content.ai.as_ref(), now),
+                ai_result: None,
+                ..content.cleaned()
+            },
         };
         let item = fit_repeat(item);
         self.save(&item, true)?;
@@ -126,20 +133,53 @@ impl Repo {
 
     /// Записать задачу целиком: правка в редакторе и «Отменить».
     pub fn put(&self, item: &Item) -> Result<()> {
+        let wanted = item.content.ai.clone();
         let mut clean = item.clone();
         clean.title = take_chars(clean.title.trim(), MAX_TITLE);
         clean.body = take_chars(&clean.body, MAX_BODY);
         clean.reminders = if clean.deadline_at.is_none() { Vec::new() } else { reminders::clean(&clean.reminders) };
         clean.content = clean.content.cleaned();
         // Вложения меняются только своими командами: экран не знает, какие файлы лежат здесь.
+        // Ответ ИИ пишет только сервер; запрос — новый, только если поменяли текст или модель.
         if let Some(existing) = self.get(&clean.id)? {
             clean.content.attachments = existing.content.attachments;
+            clean.content.ai = new_request(existing.content.ai.as_ref(), wanted.as_ref(), now_ms());
+            clean.content.ai_result = existing.content.ai_result;
         } else {
             clean.content.attachments.clear();
+            clean.content.ai = new_request(None, wanted.as_ref(), now_ms());
+            clean.content.ai_result = None;
         }
         let clean = fit_repeat(clean);
         self.save(&clean, true)?;
         self.changed(vec![clean.id.clone()], true);
+        Ok(())
+    }
+
+    // --------------------------------------------------------------------- ИИ
+
+    /// «Спросить ещё раз»: тот же запрос с новым id — сервер поставит его в очередь заново.
+    pub fn ai_ask_again(&self, id: &str, now: i64) -> Result<Option<(Item, Item)>> {
+        let Some(item) = self.get(id)? else { return Ok(None) };
+        let Some(current) = item.content.ai.clone() else { return Ok(None) };
+        self.modify(id, |i| {
+            let mut next = i.clone();
+            next.content.ai = Some(AiRequest { id: Uuid::new_v4().to_string(), at: now, ..current });
+            next.updated_at = now.max(i.updated_at + 1);
+            next
+        })
+    }
+
+    /// Ответ ИИ от сервера — без правки самой записи: это поле пишет только сервер,
+    /// и оно не ждёт отправки неотправленных правок.
+    pub fn set_ai_result(&self, id: &str, result: Option<&AiResult>) -> Result<()> {
+        let Some(mut row) = self.store.get(id)? else { return Ok(()) };
+        if row.item.content.ai_result.as_ref() == result {
+            return Ok(());
+        }
+        row.item.content.ai_result = result.cloned();
+        self.store.upsert(&row)?;
+        self.changed(vec![id.to_string()], false);
         Ok(())
     }
 
@@ -619,6 +659,9 @@ impl Repo {
             // Так же сумма и способ напоминания (этап 6).
             money: local.money.clone().or_else(|| server.money.clone()),
             alert: if local.alert == Alert::Quiet { Alert::Quiet } else { server.alert },
+            // Запрос к ИИ (этап 7) — так же; ответ пишет только сервер.
+            ai: local.ai.clone().or_else(|| server.ai.clone()),
+            ai_result: server.ai_result.clone().or_else(|| local.ai_result.clone()),
         }
         .cleaned();
         if merged == local {
@@ -696,6 +739,22 @@ impl Repo {
 
 /// Сдвиг мест своих пунктов чек-листа при объединении с серверными: они встают после.
 const LOCAL_AFTER: i32 = 1_000_000;
+
+/// Запрос к ИИ после правки: прежний, если текст и модель те же; новый (свой id и
+/// время) — если поменяли; никакого — если текст стёрли.
+/// Экран присылает только текст и модель — id и время здесь не важны.
+fn new_request(before: Option<&AiRequest>, wanted: Option<&AiRequest>, now: i64) -> Option<AiRequest> {
+    let wanted = wanted?;
+    let prompt = take_chars(wanted.prompt.trim(), MAX_AI_PROMPT);
+    if prompt.is_empty() {
+        return None;
+    }
+    let provider = wanted.provider.clone().filter(|p| AI_PROVIDERS.contains(&p.as_str()));
+    match before {
+        Some(old) if old.prompt == prompt && old.provider == provider => Some(old.clone()),
+        _ => Some(AiRequest { prompt, provider, id: Uuid::new_v4().to_string(), at: now }),
+    }
+}
 
 /// Итог «Готово»: прежняя и новая версия записи и трата, если это был повторяющийся платёж.
 #[derive(Clone, Debug)]
@@ -862,6 +921,80 @@ mod tests {
         r.undo_complete(&done.before, done.expense.as_deref(), now).unwrap();
         assert_eq!(r.get(&payment.id).unwrap().unwrap().deadline_at, Some(due));
         assert!(r.get(&expense.id).unwrap().is_none());
+    }
+
+    fn asking(prompt: &str) -> Content {
+        Content {
+            ai: Some(AiRequest { prompt: prompt.into(), provider: None, id: "из-экрана".into(), at: 0 }),
+            ..Content::default()
+        }
+    }
+
+    #[test]
+    fn ai_request_gets_its_own_id_and_changes_only_with_the_text() {
+        let (r, _rx) = repo();
+        let item = r.create("Собрать ПК", "", None, Priority::Normal, &[], &asking("  Подбери БП  "), 10).unwrap();
+        let first = item.content.ai.clone().unwrap();
+        assert_eq!(first.prompt, "Подбери БП");
+        assert_ne!(first.id, "из-экрана", "id запроса даёт ядро, а не экран");
+        assert_eq!(first.at, 10);
+
+        // Правка без смены запроса — запрос тот же: сервер не спросит второй раз.
+        r.put(&Item { title: "Собрать ПК Петрову".into(), ..r.get(&item.id).unwrap().unwrap() }).unwrap();
+        assert_eq!(r.get(&item.id).unwrap().unwrap().content.ai.unwrap().id, first.id);
+
+        // Другой текст или другая модель — новый запрос.
+        let mut edited = r.get(&item.id).unwrap().unwrap();
+        edited.content.ai.as_mut().unwrap().prompt = "Подбери видеокарту".into();
+        r.put(&edited).unwrap();
+        let second = r.get(&item.id).unwrap().unwrap().content.ai.unwrap();
+        assert_ne!(second.id, first.id);
+        let mut other_model = r.get(&item.id).unwrap().unwrap();
+        other_model.content.ai.as_mut().unwrap().provider = Some("claude".into());
+        r.put(&other_model).unwrap();
+        assert_ne!(r.get(&item.id).unwrap().unwrap().content.ai.unwrap().id, second.id);
+
+        // «Спросить ещё раз» — тот же текст, новый id.
+        let (_, again) = r.ai_ask_again(&item.id, 99).unwrap().unwrap();
+        let asked = again.content.ai.unwrap();
+        assert_eq!((asked.prompt.as_str(), asked.provider.as_deref(), asked.at), ("Подбери видеокарту", Some("claude"), 99));
+
+        // Стёрли текст — запроса нет.
+        let mut cleared = r.get(&item.id).unwrap().unwrap();
+        cleared.content.ai = Some(AiRequest { prompt: "   ".into(), provider: None, id: "x".into(), at: 1 });
+        r.put(&cleared).unwrap();
+        assert!(r.get(&item.id).unwrap().unwrap().content.ai.is_none());
+        assert!(r.ai_ask_again(&item.id, 100).unwrap().is_none());
+    }
+
+    #[test]
+    fn ai_answer_is_written_only_by_the_server() {
+        let (r, _rx) = repo();
+        let item = r.create("Собрать ПК", "", None, Priority::Normal, &[], &asking("Подбери БП"), 10).unwrap();
+        r.mark_synced(&item.id, 3, item.updated_at).unwrap();
+        let result = AiResult {
+            request_id: item.content.ai.clone().unwrap().id,
+            status: "done".into(),
+            error: None,
+            provider: Some("home".into()),
+            updated_at: 20,
+            answer: None,
+        };
+        r.set_ai_result(&item.id, Some(&result)).unwrap();
+        let row = r.raw(&item.id).unwrap().unwrap();
+        assert!(!row.dirty, "ответ сервера не ждёт отправки");
+        assert_eq!(row.item.content.ai_result.as_ref(), Some(&result));
+
+        // Экран прислал запись без ответа (или с чужим) — ответ остаётся серверным.
+        let mut from_screen = row.item.clone();
+        from_screen.content.ai_result = None;
+        from_screen.title = "Правка".into();
+        r.put(&from_screen).unwrap();
+        assert_eq!(r.get(&item.id).unwrap().unwrap().content.ai_result, Some(result));
+        // Новая запись с экрана не приносит ответа с собой.
+        let forged = Content { ai_result: r.get(&item.id).unwrap().unwrap().content.ai_result, ..asking("x") };
+        let fresh = r.create("Другая", "", None, Priority::Normal, &[], &forged, 11).unwrap();
+        assert!(fresh.content.ai_result.is_none());
     }
 
     #[test]

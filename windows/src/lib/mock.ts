@@ -3,7 +3,22 @@
 
 import { postponeByDay } from "./domain";
 import { DAY, HOUR, MINUTE, atLocal, dayOf } from "./time";
-import type { Category, ChecklistEntry, FeedState, Item, Ring, Settings, Snapshot, TelegramState } from "./types";
+import type {
+  AiAnswer,
+  AiProviderChange,
+  AiProviderId,
+  AiRequest,
+  AiResult,
+  AiState,
+  Category,
+  ChecklistEntry,
+  FeedState,
+  Item,
+  Ring,
+  Settings,
+  Snapshot,
+  TelegramState,
+} from "./types";
 
 type Handler = (payload: unknown) => void;
 const handlers = new Map<string, Set<Handler>>();
@@ -38,6 +53,8 @@ function item(title: string, partial: Partial<Item> = {}): Item {
     history: [],
     money: null,
     alert: "ring",
+    ai: null,
+    aiResult: null,
     ...partial,
   };
 }
@@ -54,6 +71,87 @@ const categories: Category[] =
 
 function checks(...texts: [string, boolean][]): ChecklistEntry[] {
   return texts.map(([text, done], position) => ({ id: `chk-${seq}-${position}`, text, done, position }));
+}
+
+// ——— ИИ (этап 7)
+
+const ANSWER = `### План на сегодня
+1. **Память** — сверить со списком совместимости платы; если модуля там нет, предложить замену.
+2. **Блок питания** — прогнать тест под нагрузкой 20 минут, записать температуру.
+3. **Корпус** — подобрать под длину видеокарты с запасом и хороший вдув.
+
+### Что сказать клиенту
+- сборка будет готова к 15:00;
+- уточнить бюджет на корпус;
+- предложить забрать вместе со сметой.
+
+- [ ] позвонить клиенту после теста блока питания`;
+
+const uid = () => `req-${Math.random().toString(16).slice(2, 10)}`;
+
+function answered(prompt: string, text: string, at: number): Pick<Item, "ai" | "aiResult"> {
+  const id = uid();
+  const answer: AiAnswer = { requestId: id, prompt, text, provider: "home", model: "qwen4-notes", finish: "stop", at: at + 40_000, tokensIn: 812, tokensOut: 356 };
+  return {
+    ai: { prompt, provider: null, id, at },
+    aiResult: { requestId: id, status: "done", error: null, provider: "home", updatedAt: at + 40_000, answer },
+  };
+}
+
+function waiting(prompt: string, at: number): Pick<Item, "ai" | "aiResult"> {
+  const id = uid();
+  return {
+    ai: { prompt, provider: null, id, at },
+    aiResult: {
+      requestId: id,
+      status: "waiting",
+      error: "Qwen дома недоступен — компьютер выключен или загружен в другую систему. Повторю сам, когда он появится.",
+      provider: "home",
+      updatedAt: at + 5_000,
+      answer: null,
+    },
+  };
+}
+
+let aiState: AiState = {
+  enabled: scenario !== "noai",
+  defaultProvider: "home",
+  perHour: 30,
+  providers: [
+    { id: "home", kind: "openai", title: "Qwen дома", baseUrl: "https://ai.example.com/v1", model: "qwen4-notes", keySet: true, ready: true, custom: true },
+    { id: "deepseek", kind: "openai", title: "DeepSeek", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-pro", keySet: false, ready: false, custom: false },
+    { id: "glm", kind: "openai", title: "GLM (Z.ai)", baseUrl: "https://api.z.ai/api/paas/v4", model: "glm-5.3", keySet: false, ready: false, custom: false },
+    { id: "gemini", kind: "openai", title: "Gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-3.8-flash", keySet: false, ready: false, custom: false },
+    { id: "claude", kind: "anthropic", title: "Claude", baseUrl: "https://api.anthropic.com", model: "claude-opus-5-5", keySet: true, ready: true, custom: false },
+  ],
+};
+
+/** Как ядро (repo::new_request): тот же текст и модель — прежний запрос, иначе новый. */
+function nextRequest(before: AiRequest | null, wanted: Partial<AiRequest> | null | undefined): AiRequest | null {
+  const prompt = (wanted?.prompt ?? "").trim();
+  if (!prompt) return null;
+  const provider = (wanted?.provider ?? null) as AiProviderId | null;
+  if (before && before.prompt === prompt && before.provider === provider) return before;
+  return { prompt, provider, id: uid(), at: Date.now() };
+}
+
+/** Макет ответа сервера: очередь, работа, готово. */
+function simulateAnswer(id: string) {
+  const step = (delay: number, result: (it: Item) => AiResult) =>
+    setTimeout(() => {
+      const it = items.find((i) => i.id === id);
+      if (!it?.ai) return;
+      it.aiResult = result(it);
+      changed();
+    }, delay);
+  const base = (it: Item) => ({ requestId: it.ai!.id, error: null, provider: it.ai!.provider ?? aiState.defaultProvider, updatedAt: Date.now() });
+  step(1_000, (it) => ({ ...base(it), status: "queued", answer: it.aiResult?.answer ?? null }));
+  step(2_500, (it) => ({ ...base(it), status: "running", answer: it.aiResult?.answer ?? null }));
+  step(6_000, (it) => ({
+    ...base(it),
+    status: "done",
+    answer: { requestId: it.ai!.id, prompt: it.ai!.prompt, text: ANSWER, provider: "home", model: "qwen4-notes", finish: "stop", at: Date.now(), tokensIn: 700, tokensOut: 300 },
+  }));
 }
 
 function sample(): Item[] {
@@ -77,8 +175,16 @@ function sample(): Item[] {
         { id: "att-1", name: "Смета Иванов.pdf", mime: "application/pdf", size: 184_320, sha256: "a".repeat(64), createdAt: now - 5 * HOUR, uploaded: true },
         { id: "att-2", name: "фото корпуса.jpg", mime: "image/jpeg", size: 2_621_440, sha256: "b".repeat(64), createdAt: now - 4 * HOUR, uploaded: false },
       ],
+      ...answered("Составь план на сегодня и что сказать клиенту", ANSWER, now - 50 * MINUTE),
     }),
-    item("Сдать отчёт по заявкам за неделю", { deadlineAt: now + 3 * HOUR, priority: "critical", createdAt: now - DAY, categoryIds: ["cat-work"], tags: ["заявки"] }),
+    item("Сдать отчёт по заявкам за неделю", {
+      deadlineAt: now + 3 * HOUR,
+      priority: "critical",
+      createdAt: now - DAY,
+      categoryIds: ["cat-work"],
+      tags: ["заявки"],
+      ...waiting("Собери из описания черновик отчёта: что сделано, что в работе, что мешает", now - 20 * MINUTE),
+    }),
     item("Обновить прайс в группе", { deadlineAt: atLocal(today, 21, 0) > now ? atLocal(today, 21, 0) : now + 5 * HOUR, status: "active", categoryIds: ["cat-shop", "cat-work"] }),
     item("Забрать комплектующие с почты", { deadlineAt: atLocal(today + 1, 10, 0) }),
     item("Продлить домен programulsky.com", { deadlineAt: atLocal(today + 3, 12, 0), priority: "low" }),
@@ -162,7 +268,7 @@ let telegram: TelegramState = {
   available: true,
   bot: "@forgetmenot_bot",
   linked: scenario === "full",
-  settings: { payments: true, tasks: true, summary: true, summaryAt: "09:00" },
+  settings: { payments: true, tasks: true, summary: true, summaryAt: "09:00", ai: true },
 };
 
 function snapshot(): Snapshot {
@@ -234,15 +340,25 @@ export async function call<T>(cmd: string, args: Record<string, unknown> = {}): 
           createdAt: Date.now(),
           categoryIds: content.categoryIds ?? [],
           tags: content.tags ?? [],
+          money: content.money ?? null,
+          alert: content.alert ?? "ring",
+          ai: nextRequest(null, content.ai),
         });
         items.push(created);
+        if (created.ai && signedIn) simulateAnswer(created.id);
         changed();
         return created;
       }
       case "put_item": {
         const next = args.item as Item;
         const index = items.findIndex((i) => i.id === next.id);
-        if (index >= 0) items[index] = { ...next };
+        if (index >= 0) {
+          const before = items[index];
+          const ai = nextRequest(before.ai, next.ai);
+          // Ответ пишет только сервер — тот, что прислал экран, не берём.
+          items[index] = { ...next, ai, aiResult: ai ? before.aiResult : null };
+          if (ai && ai.id !== before.ai?.id && signedIn) simulateAnswer(next.id);
+        }
         changed();
         return null;
       }
@@ -285,6 +401,45 @@ export async function call<T>(cmd: string, args: Record<string, unknown> = {}): 
         items.push(created);
         changed();
         return created;
+      }
+      case "ai_state":
+        if (!signedIn) throw "notSignedIn";
+        return aiState;
+      case "ai_provider": {
+        const change = args.change as AiProviderChange;
+        aiState = {
+          ...aiState,
+          providers: aiState.providers.map((p) => {
+            if (p.id !== args.provider) return p;
+            const q = {
+              ...p,
+              title: p.custom && change.title !== undefined ? change.title || "Свой сервер" : p.title,
+              baseUrl: p.custom && change.baseUrl !== undefined ? change.baseUrl : p.baseUrl,
+              model: change.model ?? p.model,
+              keySet: change.key === undefined ? p.keySet : change.key !== "",
+            };
+            return { ...q, ready: Boolean(q.baseUrl && q.model && (q.custom || q.keySet)) };
+          }),
+        };
+        return aiState;
+      }
+      case "ai_default":
+        aiState = { ...aiState, defaultProvider: args.provider as AiProviderId };
+        return aiState;
+      case "ai_test": {
+        const p = aiState.providers.find((x) => x.id === args.provider);
+        const answer = p?.ready
+          ? { ok: true, text: "Работает", model: p.model, ms: 1400, error: null }
+          : { ok: false, text: null, model: null, ms: null, error: `${p?.title ?? "Модель"} не настроен: нужен адрес, модель и ключ.` };
+        // Проверка идёт заметное время — как настоящая.
+        return new Promise((resolve) => setTimeout(() => resolve(answer), 900));
+      }
+      case "ai_ask_again": {
+        if (!it?.ai) return false;
+        it.ai = { ...it.ai, id: uid(), at: Date.now() };
+        if (signedIn) simulateAnswer(it.id);
+        changed();
+        return true;
       }
       case "telegram_state":
         return telegram;

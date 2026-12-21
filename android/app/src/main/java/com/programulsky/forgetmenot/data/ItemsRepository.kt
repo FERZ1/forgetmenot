@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import com.programulsky.forgetmenot.alarm.AlarmScheduler
 import com.programulsky.forgetmenot.alarm.ReminderActions
+import com.programulsky.forgetmenot.domain.AiResult
+import com.programulsky.forgetmenot.domain.AiRules
 import com.programulsky.forgetmenot.domain.Alert
 import com.programulsky.forgetmenot.domain.AppTime
 import com.programulsky.forgetmenot.domain.Attachment
@@ -108,6 +110,8 @@ class ItemsRepository(
         repeat: Repeat? = null,
         money: Money? = null,
         alert: Alert = Alert.RING,
+        aiPrompt: String? = null,
+        aiProvider: String? = null,
         now: Instant = Instant.now(),
     ): Item {
         val item = ContentRules.clean(
@@ -127,6 +131,8 @@ class ItemsRepository(
                     repeat = repeat,
                     money = money,
                     alert = alert,
+                    // Запрос к ИИ (этап 7): id и время даёт телефон, отвечает сервер.
+                    ai = AiRules.next(null, aiPrompt, aiProvider, now),
                 ),
             ),
         )
@@ -141,6 +147,7 @@ class ItemsRepository(
     /**
      * Записать задачу целиком: правка в редакторе и «Отменить» после смахивания.
      * Вложения меняются только своими действиями: файл должен лежать там, куда указывает запись.
+     * Запрос к ИИ: тот же текст и модель — прежний запрос, иначе новый; ответ пишет только сервер.
      */
     suspend fun put(item: Item) {
         withContext(Dispatchers.IO) {
@@ -150,6 +157,8 @@ class ItemsRepository(
                     item.copy(
                         reminders = if (item.deadlineAt == null) emptyList() else Reminders.clean(item.reminders),
                         attachments = stored?.attachments.orEmpty(),
+                        ai = AiRules.next(stored?.ai, item.ai?.prompt, item.ai?.provider, Instant.now()),
+                        aiResult = stored?.aiResult,
                     ),
                 ),
             )
@@ -345,6 +354,28 @@ class ItemsRepository(
         val next = item.copy(snoozeAt = null)
         saveRow(next, markDirty = false)
         next
+    }
+
+    // ---------------------------------------------------------------- ИИ (этап 7)
+
+    /** «Спросить ещё раз»: тот же запрос с новым id — сервер ответит заново. false — запроса нет. */
+    suspend fun aiAskAgain(id: String, now: Instant = Instant.now()): Boolean {
+        if (get(id)?.ai == null) return false
+        val changed = modify(id, silence = false) { item ->
+            item.copy(ai = item.ai?.let { AiRules.askAgain(it, now) }, updatedAt = later(item.updatedAt))
+        }
+        return changed != null
+    }
+
+    /**
+     * Ответ ИИ с сервера, пока здесь лежит неотправленная правка задачи: его пишет
+     * только сервер, правке он не мешает. Запись не помечается изменённой.
+     */
+    suspend fun setAiResult(id: String, result: AiResult?) = withContext(Dispatchers.IO) {
+        if (dao.get(id) == null) return@withContext
+        val parts = ContentCodec.decode(contentDao.get(id)?.json)
+        if (parts.aiResult == result) return@withContext
+        contentDao.put(ContentEntity(id, ContentCodec.encode(parts.copy(aiResult = result))))
     }
 
     // ---------------------------------------------------------------- чек-лист

@@ -101,6 +101,7 @@ object ContentRules {
             repeat = if (item.deadlineAt == null) null else item.repeat?.let { RepeatRules.clean(it) },
             history = RepeatRules.cleanHistory(item.history),
             money = MoneyRules.clean(item.money),
+            ai = AiRules.clean(item.ai),
         )
     }
 

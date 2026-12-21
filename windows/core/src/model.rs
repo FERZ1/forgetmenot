@@ -22,6 +22,9 @@ pub const MAX_AMOUNT: i64 = 10_000_000_000;
 /// Валюты и статьи расходов (этап 6) — те же, что у сервера и платёжного бота.
 pub const CURRENCIES: [&str; 3] = ["RUB", "USD", "EUR"];
 pub const SPEND_CATEGORIES: [&str; 7] = ["sub", "server", "domain", "telecom", "service", "home", "other"];
+/// Провайдеры ИИ (этап 7): свой сервер и четыре облака — как на сервере.
+pub const AI_PROVIDERS: [&str; 5] = ["home", "deepseek", "glm", "gemini", "claude"];
+pub const MAX_AI_PROMPT: usize = 20_000;
 
 /// Значения совпадают с полем status на сервере.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -213,8 +216,75 @@ impl Alert {
     }
 }
 
+/// Запрос к ИИ из задачи (этап 7). Новый id — новый запрос: поменяли текст или
+/// модель, нажали «Спросить ещё раз». `provider` пустой — модель по умолчанию.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiRequest {
+    pub prompt: String,
+    #[serde(default)]
+    pub provider: Option<String>,
+    /// id и время даёт ядро, а не экран (repo::new_request), поэтому экран может их не слать.
+    #[serde(default)]
+    pub id: String,
+    /// Когда задан, мс.
+    #[serde(default)]
+    pub at: i64,
+}
+
+impl AiRequest {
+    /// Пустой запрос — запроса нет; неизвестный провайдер — модель по умолчанию.
+    pub fn cleaned(&self) -> Option<AiRequest> {
+        let prompt = take_chars(self.prompt.trim(), MAX_AI_PROMPT);
+        if prompt.is_empty() || self.id.is_empty() {
+            return None;
+        }
+        Some(AiRequest {
+            prompt,
+            provider: self.provider.clone().filter(|p| AI_PROVIDERS.contains(&p.as_str())),
+            id: self.id.clone(),
+            at: self.at,
+        })
+    }
+}
+
+/// Последний полученный ответ — вместе с запросом, на который он отвечал.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiAnswer {
+    pub request_id: String,
+    pub prompt: String,
+    pub text: String,
+    pub provider: String,
+    pub model: String,
+    /// «stop» — ответ целиком, «length» — обрезан пределом модели.
+    pub finish: String,
+    pub at: i64,
+    #[serde(default)]
+    pub tokens_in: Option<i64>,
+    #[serde(default)]
+    pub tokens_out: Option<i64>,
+}
+
+/// Что сервер сделал с запросом: queued, running, waiting, done, failed. Пишет
+/// только сервер; устройство хранит и показывает, но не отправляет.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiResult {
+    pub request_id: String,
+    pub status: String,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub provider: Option<String>,
+    pub updated_at: i64,
+    #[serde(default)]
+    pub answer: Option<AiAnswer>,
+}
+
 /// Содержимое записи: категории, теги, чек-лист и вложения (этап 4), повтор и
-/// история его разов (этап 5), сумма и способ напоминания (этап 6).
+/// история его разов (этап 5), сумма и способ напоминания (этап 6), запрос к ИИ
+/// и ответ на него (этап 7).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Content {
@@ -234,6 +304,10 @@ pub struct Content {
     pub money: Option<Money>,
     #[serde(default)]
     pub alert: Alert,
+    #[serde(default)]
+    pub ai: Option<AiRequest>,
+    #[serde(default)]
+    pub ai_result: Option<AiResult>,
 }
 
 /// Строка без управляющих символов и лишних пробелов.
@@ -292,6 +366,8 @@ impl Content {
             history: repeat::clean_history(&self.history),
             money: self.money.as_ref().and_then(Money::cleaned),
             alert: self.alert,
+            ai: self.ai.as_ref().and_then(AiRequest::cleaned),
+            ai_result: self.ai_result.clone(),
         }
     }
 

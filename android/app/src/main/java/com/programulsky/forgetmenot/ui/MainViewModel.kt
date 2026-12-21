@@ -22,6 +22,10 @@ import com.programulsky.forgetmenot.sync.ServerException
 import com.programulsky.forgetmenot.sync.SyncStatus
 import com.programulsky.forgetmenot.sync.TelegramSettings
 import com.programulsky.forgetmenot.sync.TelegramState
+import com.programulsky.forgetmenot.domain.AiProviderChange
+import com.programulsky.forgetmenot.domain.AiRules
+import com.programulsky.forgetmenot.domain.AiState
+import com.programulsky.forgetmenot.domain.AiTestResult
 import com.programulsky.forgetmenot.domain.Alert
 import com.programulsky.forgetmenot.domain.Attachment
 import com.programulsky.forgetmenot.domain.Category
@@ -36,6 +40,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -184,6 +189,59 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     suspend fun telegramSettings(settings: TelegramSettings): FeedResult<TelegramState> =
         feedCall { c.api.telegramSettings(it, settings) }
 
+    // ---------------------------------------------------------------- ИИ (этап 7)
+
+    /** Настройки ИИ с сервера вместе с учётной записью, для которой они получены. */
+    private val aiCache = MutableStateFlow<Pair<String, AiState>?>(null)
+    private var aiFetchedAt = 0L
+
+    private fun accountKey(account: AccountState): String = "${account.server}|${account.login}"
+
+    /** Настройки ИИ этой учётной записи; null — нет сервера или ещё не знаем. */
+    val ai: StateFlow<AiState?> = combine(aiCache, c.account.state) { cached, account ->
+        if (account != null && cached != null && cached.first == accountKey(account)) cached.second else null
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Освежить настройки ИИ — для редактора и карточки; не чаще раза в пять минут. */
+    fun refreshAi() {
+        val account = c.account.current ?: return
+        val fresh = aiCache.value?.first == accountKey(account) && System.currentTimeMillis() - aiFetchedAt < AI_FRESH_MS
+        if (!fresh) viewModelScope.launch { aiState() }
+    }
+
+    suspend fun aiState(): FeedResult<AiState> = aiCall { c.api.aiState(it) }
+
+    /** Настроить модель. Ключ уходит на сервер и обратно не приходит. */
+    suspend fun aiProvider(provider: String, change: AiProviderChange): FeedResult<AiState> =
+        aiCall { c.api.aiProvider(it, provider, change) }
+
+    suspend fun aiDefault(provider: String): FeedResult<AiState> = aiCall { c.api.aiDefault(it, provider) }
+
+    /** «Проверить»: короткий вопрос без данных задач. */
+    suspend fun aiTest(provider: String): FeedResult<AiTestResult> = feedCall { c.api.aiTest(it, provider) }
+
+    private suspend fun aiCall(block: suspend (AccountState) -> AiState): FeedResult<AiState> {
+        val account = c.account.current
+        val result = feedCall(block)
+        val state = result.value
+        if (account != null && state != null) {
+            aiCache.value = accountKey(account) to state
+            aiFetchedAt = System.currentTimeMillis()
+        }
+        return result
+    }
+
+    /** «Спросить ещё раз»: сервер ответит заново. onDone(true) — запрос уйдёт при обмене. */
+    fun aiAskAgain(id: String, onDone: (Boolean) -> Unit = {}) {
+        viewModelScope.launch { onDone(c.repository.aiAskAgain(id)) }
+    }
+
+    /** Ответ ИИ — в конец описания задачи; «Отменить» — put(item) с прежней версией. */
+    fun aiInsertAnswer(item: Item, heading: String) {
+        val answer = item.aiResult?.answer ?: return
+        put(item.copy(body = AiRules.appendAnswer(item.body, heading, answer.text, Item.MAX_BODY), updatedAt = Instant.now()))
+    }
+
     private suspend fun <T> feedCall(block: suspend (AccountState) -> T): FeedResult<T> {
         val account = c.account.current
         if (account == null || c.account.needsLogin) return FeedResult(problem = FeedProblem.NEEDS_SERVER)
@@ -191,6 +249,10 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
             FeedResult(value = block(account))
         } catch (e: AuthException) {
             FeedResult(problem = FeedProblem.NEEDS_SERVER)
+        } catch (e: ServerException) {
+            // 403 и 422 — сервер сам объясняет, что не так (ИИ не включён, адрес не подходит…).
+            val detail = e.detail?.takeIf { (e.code == 403 || e.code == 422) && it.isNotBlank() && it.first() !in "[{" }
+            FeedResult(problem = FeedProblem.FAILED, detail = detail)
         } catch (e: Exception) {
             FeedResult(problem = if (Api.isOffline(e)) FeedProblem.OFFLINE else FeedProblem.FAILED)
         }
@@ -225,10 +287,16 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
         repeat: Repeat? = null,
         money: Money? = null,
         alert: Alert = Alert.RING,
+        aiPrompt: String? = null,
+        aiProvider: String? = null,
         onCreated: (Item) -> Unit = {},
     ) {
         viewModelScope.launch {
-            val item = c.repository.create(title, body, deadlineAt, priority, reminders, categoryIds, tags, repeat, money, alert)
+            val item = c.repository.create(
+                title, body, deadlineAt, priority, reminders, categoryIds, tags, repeat, money, alert,
+                aiPrompt = aiPrompt,
+                aiProvider = aiProvider,
+            )
             onCreated(item)
         }
     }
@@ -425,5 +493,11 @@ enum class LoginProblem {
 
 enum class FeedProblem { NEEDS_SERVER, OFFLINE, FAILED }
 
-/** Итог обращения к ленте календаря: значение или причина неудачи. */
-data class FeedResult<T>(val value: T? = null, val problem: FeedProblem? = null)
+/**
+ * Итог обращения к серверу (лента календаря, Telegram, ИИ): значение или причина
+ * неудачи. [detail] — объяснение сервера, если он его дал (ИИ не включён, адрес не подходит).
+ */
+data class FeedResult<T>(val value: T? = null, val problem: FeedProblem? = null, val detail: String? = null)
+
+/** Настройки ИИ считаются свежими пять минут. */
+private const val AI_FRESH_MS = 5 * 60_000L

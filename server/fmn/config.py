@@ -89,6 +89,24 @@ class Settings:
     # Часовой пояс, по которому считаются сутки и тихие часы.
     default_timezone: str = field(default_factory=lambda: _env("DEFAULT_TIMEZONE", "Europe/Moscow"))
 
+    # ИИ (этап 7). Запросов к ИИ на пользователя в час — и деньги на облака, и
+    # нагрузка на свой сервер с нейросетью.
+    ai_requests_per_hour: int = field(default_factory=lambda: _env_int("AI_REQUESTS_PER_HOUR", 30))
+    # Потолок задачи вместе с запросом, в знаках. Больше — понятная ошибка, а не
+    # молчаливая обрезка.
+    ai_max_input_chars: int = field(default_factory=lambda: _env_int("AI_MAX_INPUT_CHARS", 60_000))
+    # Сколько ждать ответа: свой сервер — 5 минут (так советует его документация),
+    # облака — 10.
+    ai_home_timeout: int = field(default_factory=lambda: _env_int("AI_HOME_TIMEOUT_SECONDS", 300))
+    ai_cloud_timeout: int = field(default_factory=lambda: _env_int("AI_CLOUD_TIMEOUT_SECONDS", 600))
+    # Сколько дней пробовать достучаться до своего сервера (выключенный компьютер).
+    ai_wait_days: int = field(default_factory=lambda: _env_int("AI_WAIT_DAYS", 7))
+    # Имена, которым разрешено вести во внутреннюю сеть (например, ИИ через Tailscale).
+    # По умолчанию — никаким: адрес своего сервера должен быть публичным.
+    ai_private_hosts: frozenset[str] = field(default_factory=lambda: frozenset(
+        h.strip().lower() for h in _env("AI_PRIVATE_HOSTS", "").split(",") if h.strip()
+    ))
+
     pool_min: int = field(default_factory=lambda: _env_int("DB_POOL_MIN", 1))
     pool_max: int = field(default_factory=lambda: _env_int("DB_POOL_MAX", 8))
 

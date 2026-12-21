@@ -7,7 +7,9 @@ use std::sync::atomic::Ordering;
 use fmn_core::api::normalize_server;
 use fmn_core::files::{self, FileError};
 use fmn_core::model::{Category, ChecklistEntry, Content, Item, Money, Priority, Status};
-use fmn_core::protocol::{FeedState, ImportResult, RemoteDevice, TelegramSettings, TelegramState};
+use fmn_core::protocol::{
+    AiProviderChange, AiState, AiTestResult, FeedState, ImportResult, RemoteDevice, TelegramSettings, TelegramState,
+};
 use fmn_core::reminders;
 use fmn_core::repo::{AttachError, CategoryError};
 use fmn_core::settings::{Settings, SoundMode};
@@ -367,6 +369,37 @@ pub async fn telegram_settings(state: State<'_, AppState>, settings: TelegramSet
         return Err("badTime".into());
     }
     state.core.sync.telegram_settings(&settings).await.map_err(|e| e.to_string())
+}
+
+// ------------------------------------------------------------------ ИИ (этап 7)
+
+/// Включён ли ИИ на сервере для этого пользователя и какие провайдеры настроены.
+#[tauri::command]
+pub async fn ai_state(state: State<'_, AppState>) -> R<AiState> {
+    state.core.sync.ai_state().await.map_err(|e| e.to_string())
+}
+
+/// Настроить провайдера: адрес и модель, ключ — один раз (назад он не приходит).
+#[tauri::command]
+pub async fn ai_provider(state: State<'_, AppState>, provider: String, change: AiProviderChange) -> R<AiState> {
+    state.core.sync.ai_provider(&provider, &change).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn ai_default(state: State<'_, AppState>, provider: String) -> R<AiState> {
+    state.core.sync.ai_default(&provider).await.map_err(|e| e.to_string())
+}
+
+/// «Проверить»: сервер спрашивает модель одним словом — без данных пользователя.
+#[tauri::command]
+pub async fn ai_test(state: State<'_, AppState>, provider: String) -> R<AiTestResult> {
+    state.core.sync.ai_test(&provider).await.map_err(|e| e.to_string())
+}
+
+/// «Спросить ещё раз» — тот же запрос заново; уходит на сервер с обычным обменом.
+#[tauri::command]
+pub fn ai_ask_again(state: State<'_, AppState>, id: String) -> R<bool> {
+    Ok(state.core.repo.ai_ask_again(&id, now_ms()).map_err(err)?.is_some())
 }
 
 /// «ЧЧ:ММ» — время сводки.

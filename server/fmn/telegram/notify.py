@@ -7,6 +7,8 @@
 * **Просроченный платёж** — раз в день, в то же время суток, что его срок,
   пока не нажмут «Оплачено» (как в платёжном боте), но не дольше двух месяцев.
   У платежа без напоминаний — молча.
+* **Ответ ИИ** (этап 7) — когда ответ готов или не получился; начало ответа
+  простым текстом, полностью — в карточке задачи.
 * **Утренняя сводка** — в выбранное время: задачи на сегодня, просроченное,
   платежи на неделю. Опоздала больше чем на три часа (сервис лежал) — не
   приходит: утренняя сводка вечером только мешает.
@@ -249,6 +251,53 @@ def summaries_due(conn, now: datetime) -> list[Outgoing]:
     return out
 
 
+# --------------------------------------------------------------------- ответы ИИ
+
+def ai_due(conn, now: datetime) -> list[Outgoing]:
+    """Ответ ИИ готов (или не получился) — сообщение, если в Telegram это не выключено."""
+    rows = conn.execute(
+        """
+        select j.item_id as id, j.user_id, j.request_id, j.status, j.finished_at, i.payload,
+               l.chat_id, u.timezone, u.quiet_enabled, u.quiet_from, u.quiet_to
+          from ai_jobs j
+          join telegram_links l on l.user_id = j.user_id
+          join users u on u.id = j.user_id and u.disabled_at is null
+          left join telegram_settings s on s.user_id = j.user_id
+          join items i on i.id = j.item_id and i.user_id = j.user_id and i.deleted_at is null
+         where j.status in ('done', 'failed')
+           and coalesce(s.ai, true)
+           and j.finished_at <= %s and j.finished_at > %s
+           and not exists (
+                 select 1 from telegram_sent t
+                  where t.user_id = j.user_id and t.item_id = j.item_id and t.kind = 'ai'
+                    and t.fire_at = j.finished_at)
+         order by j.finished_at
+         limit 50
+        """,
+        (now, now - WINDOW),
+    ).fetchall()
+    keys = _Keys(conn)
+    out: list[Outgoing] = []
+    for row in rows:
+        content = _content(keys, row)
+        result = content.get("ai_result") or {}
+        request_id = str(row["request_id"])
+        if row["status"] == "done":
+            answer = result.get("answer") or {}
+            if answer.get("request_id") != request_id:
+                continue  # ответ уже сменился новым
+            text = texts.ai_ready(content["title"], answer)
+        else:
+            if result.get("request_id") != request_id or result.get("status") != "failed":
+                continue
+            text = texts.ai_failed(content["title"], result.get("error") or "")
+        out.append(Outgoing(
+            user_id=row["user_id"], chat_id=row["chat_id"], kind="ai", fire_at=row["finished_at"], text=text,
+            item_id=row["id"], silent=_silent(row, now),
+        ))
+    return out
+
+
 # --------------------------------------------------------------------- отправка
 
 def keyboard(label: str, data: str) -> dict[str, Any]:
@@ -276,6 +325,12 @@ def deliver(api: BotApi, message: Outgoing) -> bool:
         log.warning("чат отвязан: Telegram больше не принимает сообщения для пользователя %s", message.user_id)
         return False
     except TelegramError as exc:
+        if exc.code == 400:
+            # Telegram отверг само сообщение: повтор не поможет, а крутиться каждые полминуты незачем.
+            with connection() as conn:
+                store.sent_ok(conn, sent_id, 0)
+            log.warning("Telegram отверг сообщение (%s), больше не пробую: %s", message.kind, exc)
+            return False
         with connection() as conn:
             store.unclaim(conn, sent_id)
         if exc.retry_after:
@@ -291,7 +346,7 @@ def tick(api: BotApi, now: Optional[datetime] = None) -> int:
     """Один круг: всё, что пора прислать. Возвращает, сколько ушло."""
     now = now or datetime.now(timezone.utc)
     with connection() as conn:
-        queue = reminders_due(conn, now) + overdue_due(conn, now) + summaries_due(conn, now)
+        queue = reminders_due(conn, now) + overdue_due(conn, now) + summaries_due(conn, now) + ai_due(conn, now)
     sent = sum(1 for message in queue if deliver(api, message))
     if sent:
         log.info("отправлено в Telegram: %s", sent)

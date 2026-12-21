@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -43,6 +44,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -64,6 +66,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -76,6 +80,10 @@ import com.programulsky.forgetmenot.data.AccountState
 import com.programulsky.forgetmenot.data.SettingsState
 import com.programulsky.forgetmenot.data.SoundMode
 import com.programulsky.forgetmenot.data.ThemeMode
+import com.programulsky.forgetmenot.domain.AiProvider
+import com.programulsky.forgetmenot.domain.AiProviderChange
+import com.programulsky.forgetmenot.domain.AiRules
+import com.programulsky.forgetmenot.domain.AiState
 import com.programulsky.forgetmenot.domain.FireKind
 import com.programulsky.forgetmenot.domain.Lists
 import com.programulsky.forgetmenot.domain.Priority
@@ -86,6 +94,7 @@ import com.programulsky.forgetmenot.sync.TelegramState
 import com.programulsky.forgetmenot.ui.Check
 import com.programulsky.forgetmenot.ui.CheckState
 import com.programulsky.forgetmenot.ui.FeedProblem
+import com.programulsky.forgetmenot.ui.FeedResult
 import com.programulsky.forgetmenot.ui.Format
 import com.programulsky.forgetmenot.ui.MainViewModel
 import com.programulsky.forgetmenot.ui.Navigator
@@ -143,8 +152,10 @@ fun SettingsScreen(vm: MainViewModel, nav: Navigator) {
             SettingsSection(stringResource(R.string.settings_sync))
             SyncRow(account, syncStatus, now, onClick = { nav.account() })
 
-            // ——— Telegram и ссылка для календаря (.ics) — только с сервером: их обслуживает он.
+            // ——— ИИ, Telegram и ссылка для календаря (.ics) — только с сервером: их обслуживает он.
             if (account != null) {
+                SettingsSection(stringResource(R.string.ai_settings))
+                AiSection(vm)
                 SettingsSection(stringResource(R.string.tg_title))
                 TelegramSection(vm)
                 SettingsSection(stringResource(R.string.feed_title))
@@ -272,6 +283,256 @@ private fun feedProblemText(context: Context, problem: FeedProblem): String = co
     },
 )
 
+/** Объяснение сервера, если он его дал, иначе — общая причина. */
+private fun aiProblemText(context: Context, result: FeedResult<*>): String? =
+    result.detail ?: result.problem?.let {
+        if (it == FeedProblem.NEEDS_SERVER) context.getString(R.string.ai_needs_server) else feedProblemText(context, it)
+    }
+
+/**
+ * ИИ (этап 7): модель по умолчанию и модели — свой сервер и облачные. Ключ
+ * уходит на сервер один раз и обратно не приходит.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AiSection(vm: MainViewModel) {
+    val context = LocalContext.current
+    val p = LocalPalette.current
+    val scope = rememberCoroutineScope()
+    var state by remember { mutableStateOf<AiState?>(null) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var open by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        val result = vm.aiState()
+        if (result.value != null) state = result.value
+        problem = aiProblemText(context, result)
+    }
+
+    val current = state
+    when {
+        current == null -> problem?.let {
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = p.burning)
+        }
+        !current.enabled ->
+            Text(stringResource(R.string.ai_disabled), style = MaterialTheme.typography.bodyMedium, color = p.ink2)
+        else -> {
+            Text(stringResource(R.string.ai_intro), style = MaterialTheme.typography.bodyMedium, color = p.ink2)
+            Spacer(Modifier.height(12.dp))
+            Text(stringResource(R.string.ai_default_model), style = MaterialTheme.typography.bodyLarge, color = p.ink)
+            Spacer(Modifier.height(8.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (id in AiRules.choosable(current, current.defaultProvider)) {
+                    Chip(AiRules.title(current, id), selected = current.defaultProvider == id, onClick = {
+                        if (current.defaultProvider != id) {
+                            scope.launch {
+                                val result = vm.aiDefault(id)
+                                if (result.value != null) state = result.value
+                                problem = aiProblemText(context, result)
+                            }
+                        }
+                    })
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(stringResource(R.string.ai_per_hour, current.perHour), style = MaterialTheme.typography.bodySmall, color = p.ink2)
+            for (provider in current.providers) {
+                Spacer(Modifier.height(8.dp))
+                AiProviderRow(
+                    vm = vm,
+                    provider = provider,
+                    open = open == provider.id,
+                    onToggle = { open = if (open == provider.id) null else provider.id },
+                    onState = { state = it },
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(stringResource(R.string.ai_cloud_privacy), style = MaterialTheme.typography.bodySmall, color = p.ink2)
+            problem?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = p.burning)
+            }
+        }
+    }
+}
+
+/** Модель в настройках: название и адрес (у своего сервера), модель, ключ; «Сохранить», «Проверить». */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AiProviderRow(
+    vm: MainViewModel,
+    provider: AiProvider,
+    open: Boolean,
+    onToggle: () -> Unit,
+    onState: (AiState) -> Unit,
+) {
+    val context = LocalContext.current
+    val p = LocalPalette.current
+    val scope = rememberCoroutineScope()
+    // Сохранили — поля берут то, что принял сервер.
+    var title by remember(provider.title) { mutableStateOf(provider.title) }
+    var baseUrl by remember(provider.baseUrl) { mutableStateOf(provider.baseUrl) }
+    var model by remember(provider.model) { mutableStateOf(provider.model) }
+    // Ключ — только в памяти экрана, не в сохраняемом состоянии; свернули строку — забыли.
+    var key by remember(open) { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    val change = AiProviderChange(
+        title = title.trim().takeIf { provider.custom && it != provider.title },
+        baseUrl = baseUrl.trim().takeIf { provider.custom && it != provider.baseUrl },
+        model = model.trim().takeIf { it != provider.model },
+        key = key.trim().ifEmpty { null },
+    )
+
+    suspend fun save(what: AiProviderChange): Boolean {
+        busy = true
+        note = null
+        val result = vm.aiProvider(provider.id, what)
+        busy = false
+        val next = result.value
+        if (next == null) {
+            note = false to (aiProblemText(context, result) ?: context.getString(R.string.ai_save_bad))
+            return false
+        }
+        onState(next)
+        key = ""
+        note = true to context.getString(R.string.ai_saved)
+        return true
+    }
+
+    fun check() {
+        scope.launch {
+            if (!change.isEmpty && !save(change)) return@launch
+            busy = true
+            note = true to context.getString(R.string.ai_checking)
+            val result = vm.aiTest(provider.id)
+            busy = false
+            val test = result.value
+            note = when {
+                test == null -> false to (aiProblemText(context, result) ?: context.getString(R.string.feed_failed))
+                test.ok -> true to context.getString(
+                    R.string.ai_check_ok,
+                    test.model ?: provider.model,
+                    AiRules.seconds(test.ms ?: 0L, context.resources.configuration.locales[0].language == "ru"),
+                )
+                else -> false to context.getString(R.string.ai_check_fail, test.error ?: context.getString(R.string.ai_status_failed))
+            }
+        }
+    }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(p.surface),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggle)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(provider.title, style = MaterialTheme.typography.bodyLarge, color = p.ink, modifier = Modifier.weight(1f))
+            Text(
+                stringResource(
+                    when {
+                        provider.ready -> R.string.ai_ready
+                        provider.custom -> R.string.ai_not_set
+                        else -> R.string.ai_no_key
+                    },
+                ),
+                style = MaterialTheme.typography.labelMedium,
+                color = if (provider.ready) p.ok else p.ink2,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (provider.ready) p.ok.copy(alpha = 0.14f) else p.surface2)
+                    .padding(horizontal = 9.dp, vertical = 2.dp),
+            )
+            Text(if (open) "▴" else "▾", color = p.ink3, modifier = Modifier.padding(start = 10.dp))
+        }
+        if (open) {
+            Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp)) {
+                if (provider.custom) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it.take(40) },
+                        label = { Text(stringResource(R.string.ai_name)) },
+                        singleLine = true,
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = baseUrl,
+                        onValueChange = { baseUrl = it.take(300) },
+                        label = { Text(stringResource(R.string.ai_address)) },
+                        placeholder = { Text("https://ai.example.com/v1") },
+                        supportingText = { Text(stringResource(R.string.ai_address_hint)) },
+                        singleLine = true,
+                        enabled = !busy,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                }
+                OutlinedTextField(
+                    value = model,
+                    onValueChange = { model = it.take(100) },
+                    label = { Text(stringResource(R.string.ai_model)) },
+                    supportingText = {
+                        Text(stringResource(if (provider.custom) R.string.ai_model_hint else R.string.ai_model_cloud_hint))
+                    },
+                    singleLine = true,
+                    enabled = !busy,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(4.dp))
+                OutlinedTextField(
+                    value = key,
+                    onValueChange = { key = it.take(500) },
+                    label = { Text(stringResource(R.string.ai_key)) },
+                    placeholder = { Text(if (provider.keySet) "••••••••••••" else stringResource(R.string.ai_key_placeholder)) },
+                    supportingText = if (provider.keySet) {
+                        { Text(stringResource(R.string.ai_key_set)) }
+                    } else if (provider.custom) {
+                        { Text(stringResource(R.string.ai_key_optional)) }
+                    } else {
+                        null
+                    },
+                    singleLine = true,
+                    enabled = !busy,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (provider.id == "glm") {
+                    Spacer(Modifier.height(4.dp))
+                    Text(stringResource(R.string.ai_glm_note), style = MaterialTheme.typography.bodySmall, color = p.ink2)
+                }
+                Spacer(Modifier.height(10.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Button(onClick = { scope.launch { save(change) } }, enabled = !busy && !change.isEmpty) {
+                        Text(stringResource(R.string.action_save))
+                    }
+                    OutlinedButton(onClick = { check() }, enabled = !busy) { Text(stringResource(R.string.ai_check)) }
+                    if (provider.keySet) {
+                        TextButton(onClick = { scope.launch { save(AiProviderChange(key = "")) } }, enabled = !busy) {
+                            Text(stringResource(R.string.ai_remove_key), color = p.burning)
+                        }
+                    }
+                }
+                note?.let { (ok, text) ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(text, style = MaterialTheme.typography.bodySmall, color = if (ok) p.ok else p.burning)
+                }
+            }
+        }
+    }
+}
+
 /**
  * Telegram (этап 6): привязка одноразовой ссылкой и что присылать. Ссылку
  * открывает Telegram — там «Запустить»; пока ждём, экран заглядывает на сервер.
@@ -281,6 +542,8 @@ private fun TelegramSection(vm: MainViewModel) {
     val context = LocalContext.current
     val p = LocalPalette.current
     val scope = rememberCoroutineScope()
+    val ai by vm.ai.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.refreshAi() }
     var state by remember { mutableStateOf<TelegramState?>(null) }
     var problem by remember { mutableStateOf<FeedProblem?>(null) }
     var waiting by remember { mutableStateOf(false) }
@@ -375,6 +638,10 @@ private fun TelegramSection(vm: MainViewModel) {
                             pickTime(context, at) { picked -> save(s.copy(summaryAt = "%02d:%02d".format(java.util.Locale.ROOT, picked.hour, picked.minute))) }
                         })
                     }
+                }
+                // Ответы ИИ (этап 7) — если ИИ включён; выключенное видно всегда, чтобы его можно было вернуть.
+                if (ai?.enabled == true || !s.ai) {
+                    SwitchRow(stringResource(R.string.tg_ai), checked = s.ai) { save(s.copy(ai = it)) }
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(stringResource(R.string.tg_privacy), style = MaterialTheme.typography.bodySmall, color = p.ink2)

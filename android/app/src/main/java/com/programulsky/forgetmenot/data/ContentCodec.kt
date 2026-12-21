@@ -1,5 +1,9 @@
 package com.programulsky.forgetmenot.data
 
+import com.programulsky.forgetmenot.domain.AiAnswer
+import com.programulsky.forgetmenot.domain.AiRequest
+import com.programulsky.forgetmenot.domain.AiResult
+import com.programulsky.forgetmenot.domain.AiRules
 import com.programulsky.forgetmenot.domain.Alert
 import com.programulsky.forgetmenot.domain.Attachment
 import com.programulsky.forgetmenot.domain.ChecklistEntry
@@ -19,7 +23,7 @@ import java.time.Instant
 /**
  * Содержимое одной записи — как оно лежит в базе (data/ContentDatabase.kt):
  * категории, теги, чек-лист, вложения (этап 4), повтор и история (этап 5),
- * сумма и способ напоминания (этап 6).
+ * сумма и способ напоминания (этап 6), запрос к ИИ и ответ на него (этап 7).
  */
 data class ContentParts(
     val categoryIds: List<String> = emptyList(),
@@ -30,17 +34,20 @@ data class ContentParts(
     val history: List<HistoryEntry> = emptyList(),
     val money: Money? = null,
     val alert: Alert = Alert.RING,
+    val ai: AiRequest? = null,
+    val aiResult: AiResult? = null,
 ) {
     val isEmpty: Boolean
         get() = categoryIds.isEmpty() && tags.isEmpty() && checklist.isEmpty() && attachments.isEmpty() &&
-            repeat == null && history.isEmpty() && money == null && alert == Alert.RING
+            repeat == null && history.isEmpty() && money == null && alert == Alert.RING && ai == null && aiResult == null
 
     companion object {
         val EMPTY = ContentParts()
     }
 }
 
-fun Item.contentParts(): ContentParts = ContentParts(categoryIds, tags, checklist, attachments, repeat, history, money, alert)
+fun Item.contentParts(): ContentParts =
+    ContentParts(categoryIds, tags, checklist, attachments, repeat, history, money, alert, ai, aiResult)
 
 fun Item.withContent(parts: ContentParts): Item =
     copy(
@@ -52,6 +59,8 @@ fun Item.withContent(parts: ContentParts): Item =
         history = parts.history,
         money = parts.money,
         alert = parts.alert,
+        ai = parts.ai,
+        aiResult = parts.aiResult,
     )
 
 /** Сдвиг мест своих пунктов при объединении: они встают после серверных. */
@@ -76,6 +85,9 @@ fun mergeContent(server: ContentParts, local: ContentParts): ContentParts {
         // Так же сумма и способ напоминания (этап 6).
         money = local.money ?: server.money,
         alert = if (local.alert == Alert.QUIET) Alert.QUIET else server.alert,
+        // Запрос к ИИ (этап 7) — так же; ответ пишет только сервер — серверный.
+        ai = local.ai ?: server.ai,
+        aiResult = server.aiResult ?: local.aiResult,
     )
 }
 
@@ -121,6 +133,8 @@ object ContentCodec {
             )
         }
         if (parts.alert != Alert.RING) o.put("alert", parts.alert.wire)
+        parts.ai?.let { o.put("ai", aiJson(it)) }
+        parts.aiResult?.let { o.put("ai_result", aiResultJson(it)) }
         val rule = parts.repeat
         if (rule != null) {
             o.put(
@@ -180,10 +194,87 @@ object ContentCodec {
                 },
                 money = moneyOf(o.optJSONObject("money")),
                 alert = Alert.fromWire(o.optString("alert", "ring")),
+                ai = aiOf(o.optJSONObject("ai")),
+                aiResult = aiResultOf(o.optJSONObject("ai_result")),
             )
         } catch (e: JSONException) {
             ContentParts.EMPTY
         }
+    }
+
+    // ------------------------------------------------ ИИ (этап 7): время — в миллисекундах
+
+    private fun aiJson(r: AiRequest): JSONObject = JSONObject()
+        .put("prompt", r.prompt)
+        .put("provider", r.provider ?: JSONObject.NULL)
+        .put("id", r.id)
+        .put("at", r.at.toEpochMilli())
+
+    private fun aiResultJson(r: AiResult): JSONObject {
+        val o = JSONObject()
+            .put("request_id", r.requestId)
+            .put("status", r.status)
+            .put("error", r.error ?: JSONObject.NULL)
+            .put("provider", r.provider ?: JSONObject.NULL)
+            .put("updated_at", r.updatedAt.toEpochMilli())
+        val a = r.answer
+        if (a != null) {
+            o.put(
+                "answer",
+                JSONObject()
+                    .put("request_id", a.requestId)
+                    .put("prompt", a.prompt)
+                    .put("text", a.text)
+                    .put("provider", a.provider)
+                    .put("model", a.model)
+                    .put("finish", a.finish)
+                    .put("at", a.at.toEpochMilli())
+                    .put("tokens_in", a.tokensIn ?: JSONObject.NULL)
+                    .put("tokens_out", a.tokensOut ?: JSONObject.NULL),
+            )
+        }
+        return o
+    }
+
+    private fun JSONObject.text(key: String): String? = if (isNull(key)) null else optString(key, "").ifEmpty { null }
+
+    private fun JSONObject.long(key: String): Long? = if (isNull(key) || !has(key)) null else optLong(key)
+
+    private fun aiOf(o: JSONObject?): AiRequest? {
+        if (o == null) return null
+        return AiRules.clean(
+            AiRequest(
+                prompt = o.text("prompt") ?: return null,
+                provider = o.text("provider"),
+                id = o.text("id") ?: return null,
+                at = Instant.ofEpochMilli(o.optLong("at", 0L)),
+            ),
+        )
+    }
+
+    private fun aiResultOf(o: JSONObject?): AiResult? {
+        if (o == null) return null
+        val answer = o.optJSONObject("answer")?.let { a ->
+            AiAnswer(
+                requestId = a.text("request_id") ?: return@let null,
+                prompt = a.optString("prompt", ""),
+                text = a.text("text") ?: return@let null,
+                provider = a.optString("provider", ""),
+                model = a.optString("model", ""),
+                finish = a.optString("finish", "stop"),
+                at = Instant.ofEpochMilli(a.optLong("at", 0L)),
+                tokensIn = a.long("tokens_in"),
+                tokensOut = a.long("tokens_out"),
+            )
+        }
+        return AiResult(
+            requestId = o.text("request_id") ?: return null,
+            status = o.text("status") ?: return null,
+            error = o.text("error"),
+            provider = o.text("provider"),
+            updatedAt = Instant.ofEpochMilli(o.optLong("updated_at", 0L)),
+            answer = answer,
+        )
     }
 
     /** Сумма из содержимого — в базе телефона и в записи с сервера одинаково. */

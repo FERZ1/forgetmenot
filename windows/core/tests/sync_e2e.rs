@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use chrono::NaiveTime;
 use fmn_core::account::MemoryTokens;
-use fmn_core::model::{Alert, Content, Item, Money, Priority, Status};
+use fmn_core::model::{AiRequest, Alert, Content, Item, Money, Priority, Status};
+use fmn_core::protocol::AiProviderChange;
 use fmn_core::reminders::QuietHours;
 use fmn_core::repeat::{Freq, Repeat};
 use fmn_core::store::Store;
@@ -351,6 +352,58 @@ async fn two_devices_against_real_server() {
     ok!(back.content.money == Some(vps) && back.content.alert == Alert::Quiet, "сумма и способ напоминания вернулись на телефон");
     ok!(phone.account.content_version() == fmn_core::account::CONTENT_VERSION && phone.account.content_ready(),
         "перекачка после перехода на этап 6 закончена");
+
+    // 10н. Запрос к ИИ (этап 7): владелец включил ИИ, свой сервер настроен в программе
+    // (ключ назад не приходит); запрос с телефона встал в очередь, и запрос вместе с
+    // его состоянием доехал до компьютера. Правка без смены текста — тот же запрос.
+    cli(&["ai-disable", "arseny"]);
+    let off = pc.sync.ai_state().await.unwrap();
+    ok!(!off.enabled && off.providers.is_empty(), "ИИ выключен, пока владелец не включит");
+    cli(&["ai-enable", "arseny"]);
+    let home = AiProviderChange {
+        base_url: Some("https://ai.example.com/v1".into()),
+        model: Some("qwen4-notes".into()),
+        key: Some("e2e-key-0123456789".into()),
+        ..Default::default()
+    };
+    let state = pc.sync.ai_provider("home", &home).await.unwrap();
+    ok!(state.enabled && state.providers.iter().any(|p| p.id == "home" && p.key_set && p.ready),
+        "свой сервер ИИ настроен");
+    let asking = Content {
+        ai: Some(AiRequest { prompt: "Подбери блок питания".into(), provider: None, id: String::new(), at: 0 }),
+        ..none()
+    };
+    let question = phone.repo.create("Собрать ПК Петрову", "", None, Priority::Normal, &[], &asking, now_ms()).unwrap();
+    let asked = question.content.ai.clone().unwrap();
+    phone.sync.sync_now().await;
+    let mine = get(&phone, &question.id).unwrap();
+    ok!(mine.content.ai_result.as_ref().is_some_and(|r| r.status == "queued" && r.request_id == asked.id),
+        "запрос в очереди — телефон знает об этом сразу");
+    pc.sync.sync_now().await;
+    let on_pc = get(&pc, &question.id).unwrap();
+    ok!(on_pc.content.ai.as_ref().map(|a| a.prompt.as_str()) == Some("Подбери блок питания")
+        && on_pc.content.ai_result.as_ref().is_some_and(|r| r.status == "queued"),
+        "запрос и его состояние доехали до компьютера");
+    edit(&pc, &question.id, |i| i.body = "бюджет 150 тысяч".into());
+    pc.sync.sync_now().await;
+    ok!(get(&pc, &question.id).unwrap().content.ai.map(|a| a.id) == Some(asked.id.clone()),
+        "правка без смены текста — тот же запрос");
+
+    // 10о. Переход с версии без ИИ: правка сразу после обновления не стирает запрос.
+    let mut old = phone.repo.raw(&question.id).unwrap().unwrap();
+    old.item.content.ai = None;
+    old.item.content.ai_result = None;
+    phone.store.upsert(&old).unwrap();
+    phone.store.kv_set("content_version", "6").unwrap();
+    edit(&phone, &question.id, |i| i.title = "Собрать ПК Петрову к пятнице".into());
+    phone.sync.sync_now().await;
+    pc.sync.sync_now().await;
+    let on_pc = get(&pc, &question.id).unwrap();
+    ok!(on_pc.title == "Собрать ПК Петрову к пятнице" && on_pc.content.ai.as_ref().map(|a| &a.id) == Some(&asked.id),
+        "правка после перехода не стёрла запрос к ИИ");
+    let back = get(&phone, &question.id).unwrap();
+    ok!(back.content.ai.map(|a| a.id) == Some(asked.id) && back.content.ai_result.is_some(),
+        "запрос и его состояние вернулись на телефон");
 
     // 11. Компьютер отключили: «нужен вход», после входа всё на месте.
     let pc_device = pc.account.current().unwrap().state.device_id;

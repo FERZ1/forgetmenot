@@ -15,6 +15,9 @@
     docker compose exec api python -m fmn.cli housekeeping
     docker compose exec api python -m fmn.cli telegram-token      # токен бота, ввод скрытый
     docker compose exec api python -m fmn.cli telegram-status
+    docker compose exec api python -m fmn.cli ai-enable ColdPipa   # ИИ из задач (этап 7)
+    docker compose exec api python -m fmn.cli ai-disable незнакомец
+    docker compose exec api python -m fmn.cli ai-status
 
 Смена мастер-ключа описана в docs/security.md: она делается отдельным
 одноразовым контейнером, которому видны и старый, и новый ключ.
@@ -333,6 +336,10 @@ def housekeeping(_: argparse.Namespace) -> None:
         from .telegram import store as telegram_store
 
         telegram_store.housekeeping(conn)
+        # ИИ: служебные строки очереди старше месяца (текстов там нет).
+        from .ai import store as ai_store
+
+        ai_store.housekeeping(conn)
 
         stale = conn.execute(
             """
@@ -388,6 +395,79 @@ def telegram_status(_: argparse.Namespace) -> None:
     print(f"Подключено пользователей: {len(linked)}")
     for row in linked:
         print(f"  {row['login']:<20} с {row['linked_at']:%d.%m.%Y}")
+
+
+def ai_enable(args: argparse.Namespace) -> None:
+    """Включить ИИ пользователю. Регистрация открыта, поэтому по умолчанию ИИ
+    выключен у всех: иначе любой зарегистрировавшийся гонял бы запросы через сервер."""
+    with db.connection() as conn:
+        row = conn.execute(
+            "update users set ai_enabled = true where lower(login) = lower(%s) returning login",
+            (args.login,),
+        ).fetchone()
+    if row is None:
+        sys.exit(f"Пользователь {args.login} не найден.")
+    print(f"ИИ включён для {row['login']}. Дальше — в приложении: Настройки → ИИ (адрес, модель, ключ).")
+
+
+def ai_disable(args: argparse.Namespace) -> None:
+    with db.connection() as conn:
+        row = conn.execute(
+            "update users set ai_enabled = false where lower(login) = lower(%s) returning id, login",
+            (args.login,),
+        ).fetchone()
+        if row is None:
+            sys.exit(f"Пользователь {args.login} не найден.")
+        dropped = conn.execute(
+            """
+            update ai_jobs set status = 'cancelled', finished_at = now(), error_code = 'disabled'
+             where user_id = %s and status in ('queued', 'waiting')
+            """,
+            (row["id"],),
+        ).rowcount
+    print(f"ИИ выключен для {row['login']}. Снято запросов из очереди: {dropped}. Ключи провайдеров сохранены.")
+
+
+def ai_status(_: argparse.Namespace) -> None:
+    """Кому включён ИИ и что в очереди — без текстов и ключей."""
+    with db.connection() as conn:
+        users = conn.execute(
+            """
+            select u.login, array_remove(array_agg(p.provider order by p.provider)
+                                         filter (where p.key_enc is not null), null) as keys
+              from users u left join ai_providers p on p.user_id = u.id
+             where u.ai_enabled
+             group by u.login order by u.login
+            """
+        ).fetchall()
+        queue = conn.execute(
+            """
+            select provider, status, count(*) as n, max(coalesce(finished_at, created_at)) as last
+              from ai_jobs where created_at > now() - interval '7 days'
+             group by provider, status order by provider, status
+            """
+        ).fetchall()
+        errors = conn.execute(
+            """
+            select provider, error_code, count(*) as n from ai_jobs
+             where status in ('failed', 'waiting') and error_code is not null
+               and created_at > now() - interval '7 days'
+             group by provider, error_code order by n desc limit 10
+            """
+        ).fetchall()
+    if not users:
+        print("ИИ не включён ни одному пользователю: ai-enable <логин>.")
+    for row in users:
+        keys = ", ".join(row["keys"] or []) or "ключей нет"
+        print(f"  {row['login']:<20} ключи: {keys}")
+    if queue:
+        print("Очередь за неделю:")
+        for row in queue:
+            print(f"  {row['provider']:<9} {row['status']:<10} {row['n']:>4}   последний {row['last']:%d.%m %H:%M}")
+    if errors:
+        print("Причины неудач и ожиданий за неделю:")
+        for row in errors:
+            print(f"  {row['provider']:<9} {row['error_code']:<16} {row['n']:>4}")
 
 
 def reset_sync(_: argparse.Namespace) -> None:
@@ -453,6 +533,17 @@ def main(argv: list[str] | None = None) -> None:
 
     p = sub.add_parser("telegram-status", help="Бот Telegram и подключённые пользователи")
     p.set_defaults(func=telegram_status)
+
+    p = sub.add_parser("ai-enable", help="Включить пользователю запросы к ИИ из задач")
+    p.add_argument("login")
+    p.set_defaults(func=ai_enable)
+
+    p = sub.add_parser("ai-disable", help="Выключить пользователю ИИ (ключи сохраняются)")
+    p.add_argument("login")
+    p.set_defaults(func=ai_disable)
+
+    p = sub.add_parser("ai-status", help="Кому включён ИИ и что в очереди — без текстов")
+    p.set_defaults(func=ai_status)
 
     p = sub.add_parser("reset-sync", help="После восстановления базы: устройства выгрузят свои данные заново")
     p.set_defaults(func=reset_sync)

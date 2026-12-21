@@ -3,7 +3,9 @@
 
 use serde_json::{json, Value};
 
-use crate::model::{Alert, Attachment, Category, ChecklistEntry, Content, Item, Money, Priority, Status};
+use crate::model::{
+    AiAnswer, AiRequest, AiResult, Alert, Attachment, Category, ChecklistEntry, Content, Item, Money, Priority, Status,
+};
 use crate::reminders::{self, QuietHours};
 use crate::repeat::{Freq, HistoryEntry, Repeat};
 use crate::time;
@@ -141,11 +143,18 @@ pub struct TelegramSettings {
     pub summary: bool,
     /// «09:00».
     pub summary_at: String,
+    /// Ответы ИИ (этап 7).
+    #[serde(default = "yes")]
+    pub ai: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for TelegramSettings {
     fn default() -> Self {
-        TelegramSettings { payments: true, tasks: true, summary: true, summary_at: "09:00".into() }
+        TelegramSettings { payments: true, tasks: true, summary: true, summary_at: "09:00".into(), ai: true }
     }
 }
 
@@ -171,12 +180,122 @@ pub fn parse_telegram_state(o: &Value) -> TelegramState {
             summary: flag("summary"),
             // Сервер присылает «09:00:00» — секунды не нужны.
             summary_at: str_of(&s, "summary_at").map(|t| t.chars().take(5).collect()).unwrap_or_else(|| "09:00".into()),
+            ai: flag("ai"),
         },
     }
 }
 
 pub fn telegram_settings_json(s: &TelegramSettings) -> Value {
-    json!({"payments": s.payments, "tasks": s.tasks, "summary": s.summary, "summary_at": s.summary_at})
+    json!({"payments": s.payments, "tasks": s.tasks, "summary": s.summary, "summary_at": s.summary_at, "ai": s.ai})
+}
+
+/// ИИ (этап 7): провайдер в настройках. Ключ сюда не приходит никогда — только «задан».
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiProvider {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub base_url: String,
+    pub model: String,
+    pub key_set: bool,
+    /// Готов к работе: есть адрес, модель и (у облака) ключ.
+    pub ready: bool,
+    /// Свой сервер: адрес и название задаёт пользователь.
+    pub custom: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiState {
+    /// Владелец сервера включил ИИ этому пользователю (fmn ai-enable).
+    pub enabled: bool,
+    pub default_provider: String,
+    pub providers: Vec<AiProvider>,
+    pub per_hour: i64,
+}
+
+pub fn parse_ai_state(o: &Value) -> AiState {
+    let providers = o
+        .get("providers")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|p| {
+                    let flag = |key: &str| p.get(key).and_then(Value::as_bool).unwrap_or(false);
+                    Some(AiProvider {
+                        id: str_of(p, "id")?,
+                        kind: str_of(p, "kind").unwrap_or_else(|| "openai".into()),
+                        title: str_of(p, "title").unwrap_or_default(),
+                        base_url: str_of(p, "base_url").unwrap_or_default(),
+                        model: str_of(p, "model").unwrap_or_default(),
+                        key_set: flag("key_set"),
+                        ready: flag("ready"),
+                        custom: flag("custom"),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    AiState {
+        enabled: o.get("enabled").and_then(Value::as_bool).unwrap_or(false),
+        default_provider: str_of(o, "default_provider").unwrap_or_else(|| "home".into()),
+        providers,
+        per_hour: o.get("per_hour").and_then(Value::as_i64).unwrap_or(0),
+    }
+}
+
+/// Правка провайдера: что не передано — не меняется. Ключ: None — не трогать,
+/// Some("") — убрать, иначе — новый.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiProviderChange {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub key: Option<String>,
+}
+
+pub fn ai_provider_json(change: &AiProviderChange) -> Value {
+    let mut o = serde_json::Map::new();
+    if let Some(v) = &change.title {
+        o.insert("title".into(), json!(v));
+    }
+    if let Some(v) = &change.base_url {
+        o.insert("base_url".into(), json!(v));
+    }
+    if let Some(v) = &change.model {
+        o.insert("model".into(), json!(v));
+    }
+    if let Some(v) = &change.key {
+        o.insert("key".into(), json!(v));
+    }
+    Value::Object(o)
+}
+
+/// Итог кнопки «Проверить».
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiTestResult {
+    pub ok: bool,
+    pub text: Option<String>,
+    pub model: Option<String>,
+    pub ms: Option<i64>,
+    pub error: Option<String>,
+}
+
+pub fn parse_ai_test(o: &Value) -> AiTestResult {
+    AiTestResult {
+        ok: o.get("ok").and_then(Value::as_bool).unwrap_or(false),
+        text: str_of(o, "text"),
+        model: str_of(o, "model"),
+        ms: o.get("ms").and_then(Value::as_i64),
+        error: str_of(o, "error"),
+    }
 }
 
 /// Итог переноса из платёжного бота.
@@ -267,6 +386,46 @@ pub fn item_json(item: &Item) -> Value {
             "amount": m.amount, "currency": m.currency, "category": m.category, "of": m.of,
         })),
         "alert": c.alert.wire(),
+        // Этап 7: null — «запроса к ИИ нет». Ответ (ai_result) пишет только сервер — его не шлём.
+        "ai": c.ai.as_ref().map(|a| json!({
+            "prompt": a.prompt, "provider": a.provider, "id": a.id, "at": time::iso(a.at),
+        })),
+    })
+}
+
+fn parse_ai(o: &Value) -> Option<AiRequest> {
+    let a = o.get("ai").filter(|a| a.is_object())?;
+    AiRequest {
+        prompt: str_of(a, "prompt")?,
+        provider: str_of(a, "provider"),
+        id: str_of(a, "id")?,
+        at: moment(a, "at").ok().flatten()?,
+    }
+    .cleaned()
+}
+
+fn parse_ai_result(o: &Value) -> Option<AiResult> {
+    let r = o.get("ai_result").filter(|r| r.is_object())?;
+    let answer = r.get("answer").filter(|a| a.is_object()).and_then(|a| {
+        Some(AiAnswer {
+            request_id: str_of(a, "request_id")?,
+            prompt: str_of(a, "prompt").unwrap_or_default(),
+            text: str_of(a, "text")?,
+            provider: str_of(a, "provider").unwrap_or_default(),
+            model: str_of(a, "model").unwrap_or_default(),
+            finish: str_of(a, "finish").unwrap_or_else(|| "stop".into()),
+            at: moment(a, "at").ok().flatten()?,
+            tokens_in: a.get("tokens_in").and_then(Value::as_i64),
+            tokens_out: a.get("tokens_out").and_then(Value::as_i64),
+        })
+    });
+    Some(AiResult {
+        request_id: str_of(r, "request_id")?,
+        status: str_of(r, "status")?,
+        error: str_of(r, "error"),
+        provider: str_of(r, "provider"),
+        updated_at: moment(r, "updated_at").ok().flatten()?,
+        answer,
     })
 }
 
@@ -330,7 +489,7 @@ fn strings(o: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Поля этапов 4–6. У записи от сервера до этапа (и у баз, сохранённых тогда) их нет — пусто.
+/// Поля этапов 4–7. У записи от сервера до этапа (и у баз, сохранённых тогда) их нет — пусто.
 /// Годится и для баз в виде устройства (без ревизии и времени правки).
 pub fn parse_content(o: &Value) -> Content {
     let checklist = o
@@ -377,6 +536,8 @@ pub fn parse_content(o: &Value) -> Content {
         history: crate::repeat::clean_history(&parse_history(o)),
         money: parse_money(o),
         alert: o.get("alert").and_then(Value::as_str).map(Alert::from_wire).unwrap_or_default(),
+        ai: parse_ai(o),
+        ai_result: parse_ai_result(o),
     }
 }
 
@@ -635,6 +796,64 @@ mod tests {
         let odd = parse_content(&json!({"money": {"amount": 100, "currency": "GBP", "category": "casino"}}));
         assert_eq!(odd.money.map(|m| (m.currency, m.category)), Some(("RUB".into(), "other".into())));
         assert!(parse_content(&json!({"money": {"amount": 0}})).money.is_none());
+    }
+
+    #[test]
+    fn ai_request_goes_out_and_answer_comes_back() {
+        let request = AiRequest { prompt: "Подбери БП".into(), provider: Some("home".into()), id: "r1".into(),
+                                  at: time::parse_iso("2026-12-21T09:30:00Z").unwrap() };
+        let mut item = Item { content: Content { ai: Some(request.clone()), ..Content::default() }, ..sample_item() };
+        item.content.ai_result = Some(AiResult {
+            request_id: "r1".into(), status: "done".into(), error: None, provider: None, updated_at: 0, answer: None,
+        });
+        let v = item_json(&item);
+        assert_eq!(v["ai"], json!({"prompt": "Подбери БП", "provider": "home", "id": "r1",
+                                   "at": "2026-12-21T09:30:00.000Z"}));
+        assert!(v.get("ai_result").is_none(), "ответ пишет только сервер — его не шлём");
+        assert_eq!(parse_content(&v).ai, Some(request));
+        assert!(item_json(&sample_item())["ai"].is_null());
+
+        let server = json!({
+            "ai": {"prompt": "Подбери БП", "provider": null, "id": "r1", "at": "2026-12-21T09:30:00Z"},
+            "ai_result": {"request_id": "r1", "status": "done", "error": null, "provider": "home",
+                          "updated_at": "2026-12-21T09:31:00Z",
+                          "answer": {"request_id": "r1", "prompt": "Подбери БП", "text": "## План", "provider": "home",
+                                     "model": "qwen4-notes", "finish": "length", "at": "2026-12-21T09:31:00Z",
+                                     "tokens_in": 120, "tokens_out": null}}
+        });
+        let content = parse_content(&server);
+        assert_eq!(content.ai.unwrap().provider, None);
+        let result = content.ai_result.unwrap();
+        assert_eq!((result.status.as_str(), result.provider.as_deref()), ("done", Some("home")));
+        let answer = result.answer.unwrap();
+        assert_eq!((answer.text.as_str(), answer.finish.as_str(), answer.tokens_in, answer.tokens_out),
+                   ("## План", "length", Some(120), None));
+        // Пустой запрос и неизвестная модель: запроса нет и модель по умолчанию.
+        assert!(parse_content(&json!({"ai": {"prompt": "  ", "id": "x", "at": "2026-12-21T09:30:00Z"}})).ai.is_none());
+        let odd = parse_content(&json!({"ai": {"prompt": "а", "provider": "gpt-x", "id": "x", "at": "2026-12-21T09:30:00Z"}}));
+        assert_eq!(odd.ai.unwrap().provider, None);
+    }
+
+    #[test]
+    fn ai_settings_from_the_server() {
+        let state = parse_ai_state(&json!({
+            "enabled": true, "default_provider": "claude", "per_hour": 30,
+            "providers": [{"id": "home", "kind": "openai", "title": "Домашний Qwen", "base_url": "https://ai.example.com/v1",
+                           "model": "qwen4-notes", "key_set": true, "ready": true, "custom": true}],
+        }));
+        assert!(state.enabled);
+        assert_eq!(state.default_provider, "claude");
+        assert_eq!(state.providers[0].title, "Домашний Qwen");
+        assert!(state.providers[0].key_set && state.providers[0].custom);
+        assert!(!parse_ai_state(&json!({"enabled": false})).enabled);
+        // Чего не меняли — того нет в запросе; пустой ключ — «убрать».
+        let change = AiProviderChange { model: Some("deepseek-flash".into()), key: Some(String::new()), ..Default::default() };
+        assert_eq!(ai_provider_json(&change), json!({"model": "deepseek-flash", "key": ""}));
+        let test = parse_ai_test(&json!({"ok": false, "error": "ключ не подошёл"}));
+        assert!(!test.ok && test.error.as_deref() == Some("ключ не подошёл"));
+        let tg = parse_telegram_state(&json!({"settings": {"ai": false}}));
+        assert!(!tg.settings.ai && tg.settings.payments);
+        assert_eq!(telegram_settings_json(&tg.settings)["ai"], false);
     }
 
     #[test]

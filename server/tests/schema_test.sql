@@ -307,5 +307,45 @@ begin
         raise exception 'ПРОВАЛ: токен бота лежит открытым текстом';
     end if;
 
-    raise notice '=== все 18 проверок схемы пройдены ===';
+    -- 19 ---------------------------------------------------------------------
+    raise notice '19. ИИ: один запрос записи — одна строка очереди; удалили запись — ушла и очередь';
+    insert into items (id, user_id, payload, reminders) values (gen_random_uuid(), u_id, blob, '{}')
+      returning id into d_id;
+    insert into ai_jobs (user_id, item_id, request_id, provider)
+         values (u_id, d_id, '00000000-0000-4000-8000-000000000019', 'home');
+    insert into ai_jobs (user_id, item_id, request_id, provider)
+         values (u_id, d_id, '00000000-0000-4000-8000-000000000019', 'home')
+    on conflict do nothing;
+    select count(*) into n from ai_jobs where item_id = d_id;
+    if n <> 1 then
+        raise exception 'ПРОВАЛ: один запрос попал в очередь дважды (%)', n;
+    end if;
+    raised := false;
+    begin
+        insert into ai_jobs (user_id, item_id, request_id, provider)
+             values (u_id, d_id, gen_random_uuid(), 'openai-proxy');
+    exception when check_violation then
+        raised := true;
+    end;
+    if not raised then
+        raise exception 'ПРОВАЛ: неизвестный провайдер ИИ прошёл в базу';
+    end if;
+    insert into telegram_sent (user_id, item_id, kind, fire_at, chat_id) values (u_id, d_id, 'ai', now(), 42);
+    delete from items where id = d_id;
+    select count(*) into n from ai_jobs where item_id = d_id;
+    if n <> 0 then
+        raise exception 'ПРОВАЛ: очередь ИИ пережила удалённую запись';
+    end if;
+    select count(*) into n from information_schema.columns
+     where table_name = 'ai_providers' and column_name in ('key', 'api_key', 'base_url', 'model');
+    if n <> 0 then
+        raise exception 'ПРОВАЛ: ключ или адрес провайдера ИИ лежит открытым текстом';
+    end if;
+    select count(*) into n from information_schema.columns
+     where table_name = 'ai_jobs' and column_name in ('prompt', 'answer', 'text');
+    if n <> 0 then
+        raise exception 'ПРОВАЛ: в очереди ИИ есть тексты';
+    end if;
+
+    raise notice '=== все 19 проверок схемы пройдены ===';
 end $$;

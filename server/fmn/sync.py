@@ -40,6 +40,10 @@
 Сумма и способ напоминания (этап 6) сливаются по общему правилу: сумму
 поменяли по-разному на двух устройствах — конфликт.
 
+Запрос к ИИ (этап 7) не конфликтует: если на двух устройствах спросили
+по-разному, остаётся запрос, заданный позже, — каждый новый вопрос получает
+свой id и время. Ответ ИИ пишет только сервер, и в слиянии он не участвует.
+
 Модуль держится на одной стандартной библиотеке: логику проверяют обычные
 юнит-тесты, без базы и сети.
 """
@@ -48,7 +52,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 from .recurrence import MAX_HISTORY, Rule
@@ -56,7 +60,7 @@ from .recurrence import MAX_HISTORY, Rule
 # Поля, которые сливаются по общему правилу. Статус и момент выполнения —
 # отдельно, у них своё правило.
 FIELDS: tuple[str, ...] = (
-    "title", "body", "deadline_at", "priority", "reminders", "deleted_at", "repeat", "money", "alert",
+    "title", "body", "deadline_at", "priority", "reminders", "deleted_at", "repeat", "money", "alert", "ai",
 )
 
 # Как напоминать, если устройство не сказало: звонком — так было до этапа 6.
@@ -70,6 +74,9 @@ AUTO_FIELDS: tuple[str, ...] = ("categories", "tags", "checklist", "attachments"
 # Пространство имён для id второго текста пункта чек-листа: id выводится из
 # исходного пункта и текста, поэтому повторно присланная правка не плодит копий.
 CHECKLIST_COPY = uuid.UUID("5b0f3b5e-4d1b-4d7e-9a43-0d3a7c1f9e21")
+
+# Самое раннее время: у снятого запроса к ИИ его нет, и при споре побеждает заданный.
+NEVER = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 # Чем решительнее статус, тем он сильнее, когда оба устройства поменяли его по-разному.
 STATUS_STRENGTH = {"planned": 0, "active": 1, "cancelled": 2, "done": 3}
@@ -156,6 +163,23 @@ def _money(value: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _ai(value: dict[str, Any]) -> dict[str, Any]:
+    """Запрос к ИИ в одном виде. Пустой словарь — «запроса нет»."""
+    if not value:
+        return {}
+    return {
+        "prompt": str(value["prompt"]),
+        "provider": value.get("provider") or None,
+        "id": str(value["id"]),
+        "at": _ms(value["at"]),
+    }
+
+
+def _later_ai(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
+    """Из двух запросов — заданный позже; снятый (пустой) проигрывает любому."""
+    return a if (a.get("at") or NEVER) > (b.get("at") or NEVER) else b
+
+
 def _history_entry(entry: dict[str, Any]) -> dict[str, Any]:
     return {"at": _ms(entry["at"]), "done": bool(entry["done"]), "when": _ms(entry["when"])}
 
@@ -204,6 +228,8 @@ def normalize(item: dict[str, Any]) -> dict[str, Any]:
         out["repeat"] = _repeat(out["repeat"]) if out.get("deadline_at") is not None else {}
     if out.get("money") is not None:
         out["money"] = _money(out["money"])
+    if out.get("ai") is not None:
+        out["ai"] = _ai(out["ai"])
     return out
 
 
@@ -224,6 +250,8 @@ def fill_missing(item: dict[str, Any], source: Optional[dict[str, Any]]) -> dict
         out["money"] = dict(source.get("money") or {}) if source is not None else {}
     if out.get("alert") is None:
         out["alert"] = (source.get("alert") if source is not None else None) or DEFAULT_ALERT
+    if out.get("ai") is None:
+        out["ai"] = dict(source.get("ai") or {}) if source is not None else {}
     return out
 
 
@@ -333,6 +361,13 @@ def _merge_auto(base: Optional[dict[str, Any]], mine: dict[str, Any], theirs: di
     }
 
 
+def _settle_ai(conflicts: list[str], merged: dict[str, Any], mine: dict[str, Any], theirs: dict[str, Any]) -> None:
+    """Запрос к ИИ, заданный на двух устройствах по-разному, — не конфликт: остаётся поздний."""
+    if "ai" in conflicts:
+        conflicts.remove("ai")
+        merged["ai"] = _later_ai(mine.get("ai") or {}, theirs.get("ai") or {})
+
+
 def merge(base: Optional[dict[str, Any]], mine: dict[str, Any], theirs: dict[str, Any]) -> MergeResult:
     """Слить правку устройства (mine) с текущей версией сервера (theirs).
 
@@ -348,6 +383,7 @@ def merge(base: Optional[dict[str, Any]], mine: dict[str, Any], theirs: dict[str
     if base is None:
         conflicts = [k for k in FIELDS + ("status",) if mine.get(k) != theirs.get(k)]
         merged.update(_merge_auto(None, mine, theirs))
+        _settle_ai(conflicts, merged, mine, theirs)
         return MergeResult(merged=normalize(merged), conflicts=conflicts)
 
     base = normalize(fill_missing(base, None))
@@ -372,6 +408,8 @@ def merge(base: Optional[dict[str, Any]], mine: dict[str, Any], theirs: dict[str
         # Оба поменяли статус по-разному — побеждает более решительный.
         source = mine if STATUS_STRENGTH.get(m, 0) > STATUS_STRENGTH.get(t, 0) else theirs
     merged["status"], merged["completed_at"] = source.get("status"), source.get("completed_at")
+
+    _settle_ai(conflicts, merged, mine, theirs)
 
     # Сняли срок — напоминания пропадают вместе с ним, и спорить о них незачем.
     if "reminders" in conflicts and "deadline_at" not in conflicts and merged.get("deadline_at") is None:

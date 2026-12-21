@@ -14,6 +14,10 @@
 только что заведённую категорию. Содержимое вложений передаётся отдельными
 запросами — fmn/api/attachments.py.
 
+Запрос к ИИ (этап 7) едет в записи как обычное поле. Новый id запроса — сигнал
+поставить его в очередь (fmn/ai/store.py, plan_change); ответ и состояние
+запроса (ai_result) пишет только сервер, устройство их не присылает.
+
 Курсор приёма — момент изменения записи и её id, с перекрытием в пару минут
 на последней странице. Перекрытие нужно из-за транзакций: запись, изменённая
 чуть раньше чтения, но подтверждённая чуть позже, иначе проскочила бы мимо.
@@ -31,12 +35,15 @@ from uuid import UUID
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from ..ai import store as ai_store
 from ..config import settings
 from ..crypto import DataKey
 from ..db import connection
 from ..keys import data_key
 from ..schemas import (
     AckBatch,
+    AiRequest,
+    AiResult,
     AckIn,
     AckOut,
     AckState,
@@ -133,6 +140,31 @@ def _money_to_payload(money: Optional[dict[str, Any]]) -> Optional[dict[str, Any
             "of": money.get("of")}
 
 
+def _ai_to_payload(ai: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """Запрос к ИИ для зашифрованного содержимого записи; без запроса — null."""
+    if not ai:
+        return None
+    return {"prompt": ai["prompt"], "provider": ai.get("provider"), "id": str(ai["id"]),
+            "at": ai["at"].isoformat()}
+
+
+def _ai_from_payload(value: Optional[dict[str, Any]]) -> dict[str, Any]:
+    if not value:
+        return {}
+    return {"prompt": value["prompt"], "provider": value.get("provider"), "id": str(value["id"]),
+            "at": _when(value["at"])}
+
+
+def _ai_result_out(value: Optional[dict[str, Any]]) -> Optional[AiResult]:
+    if not value:
+        return None
+    try:
+        return AiResult(**value)
+    except ValueError:
+        log.warning("состояние запроса к ИИ в записи не разобрано — не показываю")
+        return None
+
+
 def _from_in(item: SyncItemIn) -> dict[str, Any]:
     if "repeat" in item.model_fields_set:
         repeat: Optional[dict[str, Any]] = {} if item.repeat is None else {
@@ -148,9 +180,16 @@ def _from_in(item: SyncItemIn) -> dict[str, Any]:
         }
     else:
         money = None  # устройство о суммах не знает (приложение до этапа 6)
+    if "ai" in item.model_fields_set:
+        ai: Optional[dict[str, Any]] = {} if item.ai is None else {
+            "prompt": item.ai.prompt, "provider": item.ai.provider, "id": str(item.ai.id), "at": item.ai.at,
+        }
+    else:
+        ai = None  # устройство о запросах к ИИ не знает (приложение до этапа 7)
     return {
         "repeat": repeat,
         "money": money,
+        "ai": ai,
         "alert": item.alert,
         "history": None if item.history is None else [
             {"at": h.at, "done": h.done, "when": h.when} for h in item.history
@@ -185,6 +224,7 @@ def _from_row(dk: DataKey, row: dict[str, Any], children: dict[str, list]) -> di
         "history": _history_from_payload(content.get("history")),
         "money": dict(content.get("money") or {}),
         "alert": content.get("alert") or "ring",
+        "ai": _ai_from_payload(content.get("ai")),
         "title": content["title"],
         "body": content.get("body", ""),
         "deadline_at": row["deadline_at"],
@@ -364,6 +404,8 @@ def _out(dk: DataKey, row: dict[str, Any], device: Optional[str], children: dict
         history=content.get("history") or [],
         money=Money(**content["money"]) if content.get("money") else None,
         alert=content.get("alert") or "ring",
+        ai=AiRequest(**content["ai"]) if content.get("ai") else None,
+        ai_result=_ai_result_out(content.get("ai_result")),
     )
 
 
@@ -380,11 +422,14 @@ def _deleted_forever(conn, user_id: UUID, item_id: UUID) -> bool:
 def _insert(conn, dk: DataKey, caller: Caller, item_id: UUID, data: dict[str, Any]) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     completed = data["completed_at"] or (now if data["status"] == "done" else None)
-    payload = _seal(dk, item_id, {
+    content = {
         "title": data["title"], "body": data["body"], "recurrence": None,
         "repeat": _repeat_to_payload(data["repeat"]), "history": _history_to_payload(data["history"]),
-        "money": _money_to_payload(data["money"]), "alert": data["alert"],
-    })
+        "money": _money_to_payload(data["money"]), "alert": data["alert"], "ai": _ai_to_payload(data.get("ai") or {}),
+    }
+    if data.get("ai_result") is not None:
+        content["ai_result"] = data["ai_result"]
+    payload = _seal(dk, item_id, content)
     return conn.execute(
         """
         insert into items (id, user_id, payload, deadline_at, status, priority, reminders,
@@ -405,6 +450,14 @@ def _update(conn, dk: DataKey, caller: Caller, row: dict[str, Any], data: dict[s
     content["history"] = _history_to_payload(data["history"])
     content["money"] = _money_to_payload(data["money"])
     content["alert"] = data["alert"]
+    if "ai" in data:
+        content["ai"] = _ai_to_payload(data["ai"])
+    if "ai_result" in data:
+        # Состояние запроса к ИИ меняет только сервер; без ключа — остаётся как было.
+        if data["ai_result"] is None:
+            content.pop("ai_result", None)
+        else:
+            content["ai_result"] = data["ai_result"]
     completed = data["completed_at"] or (datetime.now(timezone.utc) if data["status"] == "done" else None)
     return conn.execute(
         """
@@ -448,9 +501,15 @@ def apply_change(conn, dk: DataKey, caller: Caller, change: SyncChange, doomed: 
             return SyncResult(id=item_id, result="conflict", detail="удалена навсегда на другом устройстве")
         data = normalize(fill_missing(mine, None))
         data["categories"] = _existing_categories(conn, caller.user_id, data["categories"])
+        plan = ai_store.plan_change(conn, dk, caller.user_id, {}, data["ai"], False, data["deleted_at"] is not None,
+                                    None, datetime.now(timezone.utc))
+        if plan.result is not ai_store.UNCHANGED:
+            data["ai_result"] = plan.result
         row = _insert(conn, dk, caller, item_id, data)
         _write_children(conn, dk, caller, item_id, data, EMPTY_CHILDREN, doomed)
-        if same(data, fill_missing(sent, None)):
+        ai_store.apply_plan(conn, caller.user_id, item_id, plan)
+        # Запрос к ИИ поставлен в очередь — устройство получает запись назад вместе с его состоянием.
+        if plan.result is ai_store.UNCHANGED and same(data, fill_missing(sent, None)):
             return SyncResult(id=item_id, result="ok", rev=row["rev"])
         return SyncResult(id=item_id, result="merged", rev=row["rev"], item=_result_item(conn, dk, row))
 
@@ -481,12 +540,23 @@ def apply_change(conn, dk: DataKey, caller: Caller, change: SyncChange, doomed: 
         )
 
     merged["categories"] = _existing_categories(conn, caller.user_id, merged["categories"])
-    if not same(merged, theirs):
-        row = _update(conn, dk, caller, row, merged)
+    ai_result = _content(dk, row).get("ai_result")
+    plan = ai_store.plan_change(
+        conn, dk, caller.user_id, theirs.get("ai") or {}, merged.get("ai") or {},
+        theirs["deleted_at"] is not None, merged["deleted_at"] is not None, ai_result, datetime.now(timezone.utc),
+    )
+    if not same(merged, theirs) or plan.result is not ai_store.UNCHANGED:
+        data = dict(merged)
+        if plan.result is not ai_store.UNCHANGED:
+            data["ai_result"] = plan.result
+        row = _update(conn, dk, caller, row, data)
         _write_children(conn, dk, caller, item_id, merged, theirs, doomed)
+    ai_store.apply_plan(conn, caller.user_id, item_id, plan)
 
     # «Принято как есть» — только если на сервере теперь ровно то, что устройство прислало.
-    if same(merged, sent):
+    # Ответ ИИ устройство не присылает, а сервер мог записать его, пока правка была в
+    # пути, — поэтому у записи с ответом устройство всегда получает её назад целиком.
+    if plan.result is ai_store.UNCHANGED and not ai_result and same(merged, sent):
         return SyncResult(id=item_id, result="ok", rev=row["rev"])
     return SyncResult(id=item_id, result="merged", rev=row["rev"], item=_result_item(conn, dk, row))
 

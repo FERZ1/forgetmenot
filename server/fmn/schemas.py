@@ -296,6 +296,55 @@ class Money(BaseModel):
     of: Optional[UUID] = None
 
 
+# Провайдеры ИИ (этап 7): свой сервер с OpenAI-совместимым входом и четыре облака.
+AiProvider = Literal["home", "deepseek", "glm", "gemini", "claude"]
+AI_PROVIDERS: tuple[str, ...] = ("home", "deepseek", "glm", "gemini", "claude")
+MAX_AI_PROMPT = 20_000
+
+
+class AiRequest(BaseModel):
+    """Запрос к ИИ из задачи (этап 7). Пишет его устройство; новый id — новый
+    запрос: поменяли текст, выбрали другую модель или нажали «Спросить ещё раз».
+    provider пустой — модель по умолчанию из настроек пользователя."""
+
+    prompt: str = Field(min_length=1, max_length=MAX_AI_PROMPT)
+    provider: Optional[AiProvider] = None
+    id: UUID
+    at: AwareDatetime
+
+    @field_validator("prompt")
+    @classmethod
+    def not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("пустой запрос к ИИ")
+        return value
+
+
+class AiAnswer(BaseModel):
+    """Последний полученный ответ — с запросом, на который он отвечал."""
+
+    request_id: UUID
+    prompt: str
+    text: str
+    provider: AiProvider
+    model: str
+    finish: Literal["stop", "length"]
+    at: AwareDatetime
+    tokens_in: Optional[int] = None
+    tokens_out: Optional[int] = None
+
+
+class AiResult(BaseModel):
+    """Что сервер сделал с запросом. Пишет только сервер, устройство его не присылает."""
+
+    request_id: UUID
+    status: Literal["queued", "running", "waiting", "done", "failed"]
+    error: Optional[str] = None
+    provider: Optional[AiProvider] = None
+    updated_at: AwareDatetime
+    answer: Optional[AiAnswer] = None
+
+
 def _clean_reminders(value: list[int]) -> list[int]:
     cleaned = sorted({int(v) for v in value if 0 <= int(v) <= 60 * 24 * 30}, reverse=True)
     if len(cleaned) > 10:
@@ -331,6 +380,8 @@ class SyncItemIn(BaseModel):
     # оставляет как есть), null — «без суммы». Как напоминать: нет поля — не знает.
     money: Optional[Money] = None
     alert: Optional[Alert] = None
+    # Поле этапа 7. Запрос к ИИ: поля нет — устройство о нём не знает, null — запроса нет.
+    ai: Optional[AiRequest] = None
 
     @field_validator("reminders")
     @classmethod
@@ -506,6 +557,8 @@ class SyncItemOut(BaseModel):
     history: list[HistoryEntry] = Field(default_factory=list)
     money: Optional[Money] = None
     alert: Alert = "ring"
+    ai: Optional[AiRequest] = None
+    ai_result: Optional[AiResult] = None
 
 
 SyncOutcome = Literal["ok", "merged", "conflict", "gone", "rejected"]

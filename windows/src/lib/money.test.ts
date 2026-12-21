@@ -35,6 +35,8 @@ function rec(id: string, extra: Partial<Item>): Item {
     history: [],
     money: null,
     alert: "ring",
+    ai: null,
+    aiResult: null,
     ...extra,
   };
 }

@@ -8,6 +8,7 @@ import { CATEGORY_EMOJI, formatMoney, paidFor } from "../../lib/money";
 import type { Item } from "../../lib/types";
 import { inTrash, isOpen } from "../../lib/types";
 import { useApp } from "../App";
+import { AiBlock } from "../ai";
 import { ConflictBlock, Confirm, markDone, Menu, PriorityLabel, TopBar, urgencyColor } from "../components";
 import { IconEdit, IconMore } from "../icons";
 import { AttachmentsBlock, ChecklistBlock, ContentPills, MarkdownView, RepeatBlock } from "../content";
@@ -178,6 +179,7 @@ export function ItemCard({ id }: { id: string }) {
         <ChecklistBlock item={item} />
         <ContentPills item={item} />
         <AttachmentsBlock item={item} />
+        <AiBlock item={item} />
 
         {deadline !== null && item.reminders.length > 0 && (
           <>

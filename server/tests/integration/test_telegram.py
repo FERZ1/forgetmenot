@@ -122,7 +122,8 @@ def test_linking_by_the_one_time_link(client, bot, user):
     link(client, bot, headers, 5551, summary=True)
     state = client.get("/api/v1/telegram", headers=headers).json()
     assert state == {"available": True, "bot": "@fmn_test_bot", "linked": True,
-                     "settings": {"payments": True, "tasks": True, "summary": True, "summary_at": "09:00:00"}}
+                     "settings": {"payments": True, "tasks": True, "summary": True, "summary_at": "09:00:00",
+                                  "ai": True}}
     assert login in bot.sent()[-1]["text"]
 
 

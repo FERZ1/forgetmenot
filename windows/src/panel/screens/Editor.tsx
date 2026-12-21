@@ -8,16 +8,16 @@ import { t } from "../../lib/i18n";
 import { defaultOnDay } from "../../lib/calendar";
 import { dayAsDate, dayOf } from "../../lib/time";
 import * as M from "../../lib/money";
-import type { Alert, Currency, Freq, Item, Money, Priority, Repeat, SpendCategory } from "../../lib/types";
-import { CURRENCIES, PRIORITIES, SPEND_CATEGORIES } from "../../lib/types";
+import type { AiProviderId, AiRequest, Alert, Currency, Freq, Item, Money, Priority, Repeat, SpendCategory } from "../../lib/types";
+import { CURRENCIES, MAX_BODY, PRIORITIES, SPEND_CATEGORIES } from "../../lib/types";
 import { knownTags } from "../../lib/search";
 import { useApp } from "../App";
+import { AiFields } from "../ai";
 import { Chip, TopBar } from "../components";
 import { CategoryPicker, TagInput } from "../content";
 import { PickDateTime } from "./ItemCard";
 
 const MAX_TITLE = 500;
-const MAX_BODY = 100_000;
 const WEEKDAYS = [1, 2, 3, 4, 5];
 const SIGN: Record<Currency, string> = { RUB: "₽", USD: "$", EUR: "€" };
 
@@ -187,13 +187,30 @@ export function Editor({
   const amountBad = amountText.trim() !== "" && amount === null;
   const [categoryIds, setCategoryIds] = useState<string[]>(existing?.categoryIds ?? (categoryId ? [categoryId] : []));
   const [tags, setTags] = useState<string[]>(existing?.tags ?? []);
+  const [aiPrompt, setAiPrompt] = useState(existing?.ai?.prompt ?? "");
+  const [aiProvider, setAiProvider] = useState<AiProviderId | null>(existing?.ai?.provider ?? null);
   const suggestions = useMemo(() => knownTags(snap.items), [snap.items]);
   const [picking, setPicking] = useState(false);
   const [silentHint, setSilentHint] = useState(false);
   const titleRef = useRef<HTMLTextAreaElement>(null);
 
   // Есть ли несохранённое: главное окно спросит, прежде чем открыть другую запись.
-  const signature = JSON.stringify([title, body, deadline, priority, offsets, categoryIds, tags, rule, amountText, currency, spendCategory, alert]);
+  const signature = JSON.stringify([
+    title,
+    body,
+    deadline,
+    priority,
+    offsets,
+    categoryIds,
+    tags,
+    rule,
+    amountText,
+    currency,
+    spendCategory,
+    alert,
+    aiPrompt.trim(),
+    aiPrompt.trim() ? aiProvider : null,
+  ]);
   const initial = useRef(signature);
   const dirty = signature !== initial.current;
   useEffect(() => {
@@ -243,6 +260,14 @@ export function Editor({
     return { ...rule, anchor: deadline };
   };
 
+  /** Запрос к ИИ: пустой текст — запроса нет. id и время даёт ядро: тот же текст и
+   *  та же модель — прежний запрос, иначе — новый, и ИИ ответит заново. */
+  const aiToSave = (): AiRequest | null => {
+    const prompt = aiPrompt.trim();
+    if (!prompt) return null;
+    return { prompt, provider: aiProvider, id: existing?.ai?.id ?? "", at: existing?.ai?.at ?? 0 };
+  };
+
   const save = async () => {
     if (!canSave) return;
     const reminders = deadline === null ? [] : D.cleanOffsets(offsets);
@@ -254,7 +279,7 @@ export function Editor({
         deadlineAt: deadline,
         priority,
         reminders,
-        content: { categoryIds, tags, checklist: [], attachments: [], repeat, history: [], money: moneyToSave(), alert },
+        content: { categoryIds, tags, checklist: [], attachments: [], repeat, history: [], money: moneyToSave(), alert, ai: aiToSave() },
       });
       if (created) {
         if (afterCreate) afterCreate(created.id);
@@ -274,6 +299,7 @@ export function Editor({
       repeat,
       money: moneyToSave(),
       alert,
+      ai: aiToSave(),
       // Новый срок — новый отсчёт: прежний повтор звонка больше не к месту.
       snoozeAt: deadline === existing.deadlineAt ? existing.snoozeAt : null,
       updatedAt: Date.now(),
@@ -406,6 +432,14 @@ export function Editor({
           onChange={(e) => setBody(e.target.value)}
         />
         <div className="hint">{t("markdown_hint")}</div>
+
+        <AiFields
+          prompt={aiPrompt}
+          provider={aiProvider}
+          had={Boolean(existing?.ai)}
+          onPrompt={setAiPrompt}
+          onProvider={setAiProvider}
+        />
 
         <div className="label">{t("tags")}</div>
         <TagInput tags={tags} onChange={setTags} suggestions={suggestions} />

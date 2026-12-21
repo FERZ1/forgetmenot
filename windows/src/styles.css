@@ -2574,3 +2574,140 @@ body.dragging * {
   font-size: 13px;
   color: var(--ink2);
 }
+
+/* ——— Этап 7: запрос к ИИ */
+.ai-block .ai-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ai-block .ai-name {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.ai-block .ai-prompt {
+  display: -webkit-box;
+  margin-top: 4px;
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--ink2);
+  white-space: pre-wrap;
+  word-break: break-word;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  user-select: text;
+}
+
+.ai-block .ai-status {
+  margin-top: 10px;
+  font-size: 13.5px;
+  color: var(--ink2);
+}
+
+.ai-block .ai-status.queued::before,
+.ai-block .ai-status.running::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+.ai-block .ai-status.failed {
+  color: var(--burning);
+}
+
+.ai-block .note-body {
+  margin-top: 10px;
+}
+
+.ai-meta {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--ink3);
+}
+
+.ai-block .ai-head .ai-meta {
+  margin-top: 0;
+}
+
+.ai-buttons {
+  margin-top: 12px;
+}
+
+.ai-models {
+  margin-top: 8px;
+}
+
+.ai-providers {
+  margin-top: 14px;
+}
+
+.ai-provider {
+  margin-top: 8px;
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.ai-provider-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 14px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  text-align: left;
+}
+
+.ai-provider-head:hover {
+  background: var(--surface2);
+}
+
+.ai-provider-head .grow {
+  flex: 1;
+  font-weight: 500;
+}
+
+.ai-badge {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--surface2);
+  font-size: 12px;
+  color: var(--ink2);
+}
+
+.ai-badge.ready {
+  background: color-mix(in srgb, var(--ok) 16%, transparent);
+  color: var(--ok);
+}
+
+.ai-chevron {
+  width: 12px;
+  color: var(--ink3);
+  text-align: center;
+}
+
+.ai-provider-body {
+  padding: 0 14px 14px;
+}
+
+.ai-provider-body .field-label:first-child {
+  margin-top: 2px;
+}
+
+.field.mono {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 12.5px;
+}
+
+.hint.ok {
+  color: var(--ok);
+}

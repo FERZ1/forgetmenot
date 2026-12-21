@@ -47,6 +47,11 @@ services:
       # Место под вложения на одного пользователя, мегабайт; один файл — до 25 МБ.
       ATTACHMENTS_QUOTA_MB: ${ATTACHMENTS_QUOTA_MB:-4096}
       EXPOSE_API_DOCS: ${EXPOSE_API_DOCS:-0}
+      # ИИ (этап 7): потолок запросов в час и имена, которым можно вести во
+      # внутреннюю сеть (по умолчанию — никаким). Здесь — для проверки адреса и
+      # кнопки «Проверить» в настройках; сами запросы шлёт контейнер ai.
+      AI_REQUESTS_PER_HOUR: ${AI_REQUESTS_PER_HOUR:-30}
+      AI_PRIVATE_HOSTS: ${AI_PRIVATE_HOSTS:-}
       # Одновременных проверок пароля: каждая берёт 128 МиБ памяти.
       HASH_CONCURRENCY: "2"
       # Заголовку X-Forwarded-For верим только от Caddy: его адрес закреплён ниже.
@@ -123,6 +128,41 @@ services:
     secrets: [master_key]
     command: ["python", "-m", "fmn.telegram"]
     # Это не веб-сервер: проверка /health из образа к нему не относится.
+    healthcheck:
+      disable: true
+    networks: [fmn]
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.5
+    ulimits:
+      core: 0
+
+  # Запросы к ИИ из задач (этап 7). Берёт их из очереди и ходит к нейросетям:
+  # к своему серверу и облакам, которые пользователь настроил в приложении.
+  # Входящих портов нет — только исходящие HTTPS-запросы.
+  ai:
+    build: ./server
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-fmn}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-fmn}
+      MASTER_KEY_FILE: /run/secrets/master_key
+      DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-Europe/Moscow}
+      DB_POOL_MAX: "8"
+      AI_MAX_INPUT_CHARS: ${AI_MAX_INPUT_CHARS:-60000}
+      AI_HOME_TIMEOUT_SECONDS: ${AI_HOME_TIMEOUT_SECONDS:-300}
+      AI_CLOUD_TIMEOUT_SECONDS: ${AI_CLOUD_TIMEOUT_SECONDS:-600}
+      AI_WAIT_DAYS: ${AI_WAIT_DAYS:-7}
+      AI_PRIVATE_HOSTS: ${AI_PRIVATE_HOSTS:-}
+      TZ: ${DEFAULT_TIMEZONE:-Europe/Moscow}
+    # Ключ нужен, чтобы расшифровать задачу и ключ провайдера. Поэтому, как и
+    # api, — без подкачки и без дампов памяти при падении.
+    secrets: [master_key]
+    command: ["python", "-m", "fmn.ai"]
     healthcheck:
       disable: true
     networks: [fmn]

@@ -173,11 +173,12 @@ class Settings:
     tasks: bool = True
     summary: bool = True
     summary_at: time = time(9, 0)
+    ai: bool = True
 
 
 def load_settings(conn, user_id: UUID) -> Settings:
     row = conn.execute(
-        "select payments, tasks, summary, summary_at from telegram_settings where user_id = %s", (user_id,)
+        "select payments, tasks, summary, summary_at, ai from telegram_settings where user_id = %s", (user_id,)
     ).fetchone()
     return Settings(**row) if row else Settings()
 
@@ -185,13 +186,13 @@ def load_settings(conn, user_id: UUID) -> Settings:
 def save_settings(conn, user_id: UUID, value: Settings) -> None:
     conn.execute(
         """
-        insert into telegram_settings (user_id, payments, tasks, summary, summary_at, updated_at)
-             values (%s, %s, %s, %s, %s, now())
+        insert into telegram_settings (user_id, payments, tasks, summary, summary_at, ai, updated_at)
+             values (%s, %s, %s, %s, %s, %s, now())
         on conflict (user_id) do update
               set payments = excluded.payments, tasks = excluded.tasks, summary = excluded.summary,
-                  summary_at = excluded.summary_at, updated_at = now()
+                  summary_at = excluded.summary_at, ai = excluded.ai, updated_at = now()
         """,
-        (user_id, value.payments, value.tasks, value.summary, value.summary_at),
+        (user_id, value.payments, value.tasks, value.summary, value.summary_at, value.ai),
     )
 
 

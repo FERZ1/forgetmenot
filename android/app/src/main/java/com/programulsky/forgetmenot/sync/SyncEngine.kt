@@ -641,6 +641,10 @@ class SyncEngine(private val app: Context, private val c: AppContainer) : ItemsL
                 if (repo.markSynced(item.id, rev, entity.updatedAt)) {
                     // Здесь с момента отправки ничего не меняли — берём слитую версию.
                     repo.applyFromServer(server.toItem(repo.get(item.id)), rev)
+                } else {
+                    // Поменяли ещё раз — правка уйдёт следующим обменом, а ответ ИИ
+                    // (его пишет только сервер) берём уже сейчас.
+                    repo.setAiResult(item.id, server.aiResult)
                 }
                 dao.putBase(BaseEntity(item.id, server.json))
             }
@@ -696,7 +700,11 @@ class SyncEngine(private val app: Context, private val c: AppContainer) : ItemsL
             return
         }
         // Здесь есть неотправленная правка: её сольёт сервер при следующей отправке.
-        if (raw.dirty) return
+        // Ответ ИИ (этап 7) пишет только сервер — его берём сразу, он правке не мешает.
+        if (raw.dirty) {
+            repo.setAiResult(server.id, server.aiResult)
+            return
+        }
         repo.applyFromServer(server.toItem(repo.get(server.id)), server.rev)
         dao.putBase(BaseEntity(server.id, server.json))
     }

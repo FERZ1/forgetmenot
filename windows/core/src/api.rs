@@ -175,6 +175,40 @@ impl Api {
         Ok(protocol::parse_telegram_state(&reply.unwrap_or(Value::Null)))
     }
 
+    // --------------------------------------------------------------- ИИ (этап 7)
+
+    pub async fn ai_state(&self, s: &Session) -> Result<protocol::AiState, ApiError> {
+        let reply = self.call(Method::GET, &format!("{}/api/v1/ai", s.state.server), Some(&s.token), None).await?;
+        Ok(protocol::parse_ai_state(&reply.unwrap_or(Value::Null)))
+    }
+
+    /// Настроить провайдера. Ключ уходит один раз и назад не приходит.
+    pub async fn ai_provider(
+        &self,
+        s: &Session,
+        provider: &str,
+        change: &protocol::AiProviderChange,
+    ) -> Result<protocol::AiState, ApiError> {
+        let url = format!("{}/api/v1/ai/providers/{}", s.state.server, known_provider(provider)?);
+        let reply = self.call(Method::PUT, &url, Some(&s.token), Some(&protocol::ai_provider_json(change))).await?;
+        Ok(protocol::parse_ai_state(&reply.unwrap_or(Value::Null)))
+    }
+
+    pub async fn ai_default(&self, s: &Session, provider: &str) -> Result<protocol::AiState, ApiError> {
+        let body = json!({"default_provider": known_provider(provider)?});
+        let reply =
+            self.call(Method::PUT, &format!("{}/api/v1/ai/settings", s.state.server), Some(&s.token), Some(&body)).await?;
+        Ok(protocol::parse_ai_state(&reply.unwrap_or(Value::Null)))
+    }
+
+    /// «Проверить»: сервер сам спросит модель коротким вопросом — до полутора минут.
+    pub async fn ai_test(&self, s: &Session, provider: &str) -> Result<protocol::AiTestResult, ApiError> {
+        let url = Url::parse(&format!("{}/api/v1/ai/providers/{}/test", s.state.server, known_provider(provider)?))
+            .map_err(|e| ApiError::Protocol(e.to_string()))?;
+        let reply = self.call_timed(Method::POST, url, Some(&s.token), None, Some(AI_TEST_TIMEOUT)).await?;
+        Ok(protocol::parse_ai_test(&reply.unwrap_or(Value::Null)))
+    }
+
     /// Перенос из платёжного бота: оба CSV из его /export — записи заводит сервер.
     pub async fn import_payments_bot(
         &self,
@@ -252,7 +286,21 @@ impl Api {
     }
 
     async fn call_url(&self, method: Method, url: Url, token: Option<&str>, body: Option<&Value>) -> Result<Option<Value>, ApiError> {
+        self.call_timed(method, url, token, body, None).await
+    }
+
+    async fn call_timed(
+        &self,
+        method: Method,
+        url: Url,
+        token: Option<&str>,
+        body: Option<&Value>,
+        timeout: Option<Duration>,
+    ) -> Result<Option<Value>, ApiError> {
         let mut request = self.http.request(method, url).header("Accept", "application/json");
+        if let Some(timeout) = timeout {
+            request = request.timeout(timeout);
+        }
         if let Some(token) = token {
             request = request.bearer_auth(token);
         }
@@ -276,6 +324,18 @@ impl Api {
 
     pub fn is_offline(error: &ApiError) -> bool {
         matches!(error, ApiError::Offline(_))
+    }
+}
+
+/// Сервер ждёт ответа модели до 90 секунд — и ещё немного на дорогу.
+const AI_TEST_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// В адрес запроса идут только известные провайдеры.
+fn known_provider(provider: &str) -> Result<&str, ApiError> {
+    if crate::model::AI_PROVIDERS.contains(&provider) {
+        Ok(provider)
+    } else {
+        Err(ApiError::Protocol(format!("неизвестный провайдер ИИ: {provider}")))
     }
 }
 

@@ -5,8 +5,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** Набор полей записи этой версии приложения: 5 — повтор и история (этап 5), 6 — сумма и способ напоминания. */
-const val CONTENT_VERSION = 6
+/**
+ * Набор полей записи этой версии приложения: 5 — повтор и история (этап 5),
+ * 6 — сумма и способ напоминания, 7 — запрос к ИИ и ответ на него.
+ */
+const val CONTENT_VERSION = 7
 
 /** Вход на сервер с этого устройства. */
 data class AccountState(

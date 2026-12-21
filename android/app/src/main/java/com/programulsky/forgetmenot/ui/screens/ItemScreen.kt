@@ -3,8 +3,11 @@ package com.programulsky.forgetmenot.ui.screens
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -45,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,6 +75,7 @@ import com.programulsky.forgetmenot.sync.FetchException
 import com.programulsky.forgetmenot.ui.Format
 import com.programulsky.forgetmenot.ui.MainViewModel
 import com.programulsky.forgetmenot.ui.Navigator
+import com.programulsky.forgetmenot.ui.components.AiBlock
 import com.programulsky.forgetmenot.ui.components.AttachmentsBlock
 import com.programulsky.forgetmenot.ui.components.ChecklistBlock
 import com.programulsky.forgetmenot.ui.components.ConflictBlock
@@ -79,6 +84,7 @@ import com.programulsky.forgetmenot.ui.components.MarkdownText
 import com.programulsky.forgetmenot.ui.components.PriorityLabel
 import com.programulsky.forgetmenot.ui.components.ProgressLine
 import com.programulsky.forgetmenot.ui.components.RepeatBlock
+import com.programulsky.forgetmenot.ui.components.aiInsertHeading
 import com.programulsky.forgetmenot.ui.components.attachProblemText
 import com.programulsky.forgetmenot.ui.components.fetchProblemText
 import com.programulsky.forgetmenot.ui.components.showUndo
@@ -98,6 +104,8 @@ fun ItemScreen(vm: MainViewModel, id: String, nav: Navigator) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val conflicts by vm.conflicts.collectAsStateWithLifecycle()
     val files by vm.files.collectAsStateWithLifecycle()
+    val ai by vm.ai.collectAsStateWithLifecycle()
+    val account by vm.account.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val p = LocalPalette.current
     val item = items?.firstOrNull { it.id == id }
@@ -109,6 +117,8 @@ fun ItemScreen(vm: MainViewModel, id: String, nav: Navigator) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf<Attachment?>(null) }
+    // Названия моделей ИИ — из настроек сервера.
+    LaunchedEffect(item?.ai != null) { if (item?.ai != null) vm.refreshAi() }
 
     // Файлы выбираются системным окном: приложение видит только то, что человек выбрал сам.
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -296,6 +306,33 @@ fun ItemScreen(vm: MainViewModel, id: String, nav: Navigator) {
                         saver.launch(attachment.name)
                     },
                     onRemove = { attachment -> vm.detach(item.id, attachment.id) },
+                )
+                AiBlock(
+                    item = item,
+                    state = ai,
+                    signedIn = account != null,
+                    now = now,
+                    onAskAgain = {
+                        vm.aiAskAgain(item.id) { asked ->
+                            if (asked) scope.launch { snackbar.showSnackbar(context.getString(R.string.ai_asked_again)) }
+                        }
+                    },
+                    onCopy = { text ->
+                        copyAnswer(context, text)
+                        // Android 13+ сам показывает, что скопировано.
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                            scope.launch { snackbar.showSnackbar(context.getString(R.string.ai_copied)) }
+                        }
+                    },
+                    onInsert = {
+                        val heading = aiInsertHeading(context, item, ai)
+                        if (heading != null) {
+                            vm.aiInsertAnswer(item, heading)
+                            scope.launch {
+                                snackbar.showUndo(context.getString(R.string.ai_inserted), context.getString(R.string.undo)) { vm.put(item) }
+                            }
+                        }
+                    },
                 )
 
                 if (deadline != null && item.reminders.isNotEmpty()) {
@@ -499,6 +536,12 @@ private fun MoneyBlock(item: Item, items: List<Item>, now: Instant, onOpen: (Str
             }
         }
     }
+}
+
+/** Ответ ИИ — в буфер обмена. */
+private fun copyAnswer(context: Context, text: String) {
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+    clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.ai_answer_title), text))
 }
 
 /** Выбор даты и времени системными окнами. Время — московское, как все сроки. */

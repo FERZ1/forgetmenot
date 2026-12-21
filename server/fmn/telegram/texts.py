@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import html
+import re
 from datetime import date, datetime, timedelta
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
@@ -224,6 +225,61 @@ def summary(today: date, tasks: list[dict[str, Any]], overdue: list[dict[str, An
             for t in upcoming[:3]:
                 lines.append(f"• {day_label(t['deadline'].astimezone(tz).date())} — {esc(t['title'])}")
     return "\n".join(lines)
+
+
+# ------------------------------------------------------------------- ответы ИИ
+
+AI_EXCERPT = 1500
+_FENCE = re.compile(r"^\s*```")
+_HEADING = re.compile(r"^\s{0,3}#{1,6}\s+")
+_TASK = re.compile(r"^(\s*)[-*+]\s+\[([ xX])\]\s+")
+_BULLET = re.compile(r"^(\s*)[-*+]\s+")
+_LINK = re.compile(r"\[([^\]]+)\]\((\S+?)\)")
+_MARKS = re.compile(r"(\*\*|__|~~|`)")
+
+
+def plain(markdown: str) -> str:
+    """Ответ ИИ — простым текстом: в Telegram он уходит без разметки, чтобы
+    случайный символ в ответе не сломал сообщение."""
+    out: list[str] = []
+    for line in markdown.replace("\r", "").split("\n"):
+        if _FENCE.match(line):
+            continue
+        line = _HEADING.sub("", line)
+        task = _TASK.match(line)
+        if task:
+            line = task.group(1) + ("☑ " if task.group(2) in "xX" else "☐ ") + line[task.end():]
+        else:
+            line = _BULLET.sub(lambda m: m.group(1) + "• ", line)
+        line = _LINK.sub(lambda m: f"{m.group(1)} ({m.group(2)})", line)
+        out.append(_MARKS.sub("", line))
+    return "\n".join(out).strip()
+
+
+def excerpt(text: str, limit: int = AI_EXCERPT) -> tuple[str, bool]:
+    """Начало ответа не длиннее limit знаков — по границе абзаца или строки."""
+    if len(text) <= limit:
+        return text, False
+    cut = text[:limit]
+    for mark in ("\n\n", "\n", " "):
+        at = cut.rfind(mark)
+        if at > limit // 2:
+            return cut[:at].rstrip(), True
+    return cut.rstrip(), True
+
+
+def ai_ready(title: str, answer: dict[str, Any]) -> str:
+    body, cut = excerpt(plain(answer.get("text") or ""))
+    lines = ["🤖 <b>Ответ ИИ готов</b>", f"<b>{esc(title)}</b>", "", esc(body) + ("\n…" if cut else "")]
+    if answer.get("finish") == "length":
+        lines += ["", "⚠️ Ответ обрезан: модель упёрлась в предел длины."]
+    model = answer.get("model") or ""
+    lines += ["", f"<i>{esc(model)} · {'полностью — ' if cut else ''}в карточке задачи</i>"]
+    return "\n".join(lines)
+
+
+def ai_failed(title: str, error: str) -> str:
+    return f"⚠️ <b>ИИ не ответил</b>\n<b>{esc(title)}</b>\n\n{esc(error)}"
 
 
 HELP = (

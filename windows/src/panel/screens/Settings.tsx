@@ -9,6 +9,7 @@ import type { Corner, FeedState, ImportResult, Settings, TelegramSettings, Teleg
 import { CORNERS, RING_CHOICES } from "../../lib/types";
 import { nextZoom } from "../../lib/zoom";
 import { useApp } from "../App";
+import { AiSettingsSection, useAiState } from "../ai";
 import { Chip, Confirm, Switch, TopBar, serverHost, syncStatusText } from "../components";
 import { formatTime, parseTime, TimeField } from "../picker";
 
@@ -200,6 +201,7 @@ function serviceError(e: unknown): string {
 
 /** Telegram (этап 6): привязка одноразовой ссылкой и что присылать. */
 function TelegramSection() {
+  const ai = useAiState();
   const [state, setState] = useState<TelegramState | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [link, setLink] = useState<string | null>(null);
@@ -278,6 +280,12 @@ function TelegramSection() {
                 value={parseTime(state.settings.summaryAt) ?? 9 * 60}
                 onChange={(m) => save({ summaryAt: formatTime(m) })}
               />
+            </div>
+          )}
+          {(ai?.enabled || !state.settings.ai) && (
+            <div className="settings-row">
+              <span className="grow">{t("tg_ai")}</span>
+              <Switch label={t("tg_ai")} on={state.settings.ai} onChange={(v) => save({ ai: v })} />
             </div>
           )}
           <div className="hint">{t("tg_privacy")}</div>
@@ -426,6 +434,8 @@ export function SettingsScreen() {
 
         {snap.account && (
           <>
+            <Section title={t("ai_settings")} />
+            <AiSettingsSection />
             <Section title={t("tg_title")} />
             <TelegramSection />
             <Section title={t("feed_title")} />

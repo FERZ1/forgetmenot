@@ -1,5 +1,8 @@
 package com.programulsky.forgetmenot.sync
 
+import com.programulsky.forgetmenot.domain.AiProviderChange
+import com.programulsky.forgetmenot.domain.AiRequest
+import com.programulsky.forgetmenot.domain.AiResult
 import com.programulsky.forgetmenot.domain.Alert
 import com.programulsky.forgetmenot.domain.Attachment
 import com.programulsky.forgetmenot.domain.ChecklistEntry
@@ -331,6 +334,93 @@ class ProtocolTest {
         assertNull(r.categoryResults[1].category)
         assertEquals(listOf("k0"), r.categories?.map { it.id })
         assertEquals("v7", r.categoriesTag)
+    }
+
+    /** Образец полей этапа 7 снят с сервера (server/fmn/schemas.py: AiRequest, AiResult). */
+    private val aiFields = """
+        "ai": {"prompt":"Составь план «на сегодня»","provider":null,"id":"6f1c2d3e-4b5a-4c6d-8e7f-901234567890","at":"2026-12-21T09:00:00.123456Z"},
+        "ai_result": {"request_id":"6f1c2d3e-4b5a-4c6d-8e7f-901234567890","status":"done","error":null,"provider":"home",
+          "updated_at":"2026-12-21T09:00:41.123456Z","answer":{"request_id":"6f1c2d3e-4b5a-4c6d-8e7f-901234567890",
+          "prompt":"Составь план «на сегодня»","text":"### План\n- раз","provider":"home","model":"qwen4-notes","finish":"stop",
+          "at":"2026-12-21T09:00:40.123456Z","tokens_in":812,"tokens_out":356}}
+    """.trimIndent()
+
+    @Test
+    fun aiRequestGoesOutAndAnswerComesBack() {
+        val at = Instant.parse("2026-12-21T09:00:00.123Z")
+        val item = Item(id = "x", title = "Сборка", createdAt = Instant.EPOCH, ai = AiRequest("  Составь план  ", "claude", "r1", at))
+        val json = Protocol.itemJson(item)
+        val ai = json.getJSONObject("ai")
+        assertEquals("Составь план", ai.getString("prompt"))
+        assertEquals("claude", ai.getString("provider"))
+        assertEquals("r1", ai.getString("id"))
+        assertEquals("2026-12-21T09:00:00.123Z", ai.getString("at"))
+        // Ответ пишет только сервер — его не шлём; без запроса — null («запроса нет»).
+        val answered = item.copy(aiResult = AiResult("r1", "done", updatedAt = at))
+        assertFalse(Protocol.itemJson(answered).has("ai_result"))
+        assertTrue(Protocol.itemJson(item.copy(ai = null)).isNull("ai"))
+        assertTrue(Protocol.itemJson(item.copy(ai = AiRequest(" ", null, "r1", at))).isNull("ai"))
+
+        val server = Protocol.parseItem(
+            JSONObject(
+                """{"id": "x", "title": "Сборка", "body": "", "deadline_at": null, "status": "planned", "priority": "normal",
+                   "reminders": [], "created_at": "2026-12-17T10:00:00Z", "updated_at": "2026-12-21T09:00:41Z",
+                   "completed_at": null, "deleted_at": null, "rev": 3, "updated_by": null, $aiFields}""",
+            ),
+        )
+        assertEquals("6f1c2d3e-4b5a-4c6d-8e7f-901234567890", server.ai?.id)
+        assertNull(server.ai?.provider)
+        assertEquals(Instant.parse("2026-12-21T09:00:00.123456Z"), server.ai?.at)
+        val result = server.aiResult!!
+        assertEquals("done", result.status)
+        assertEquals("### План\n- раз", result.answer?.text)
+        assertEquals("qwen4-notes", result.answer?.model)
+        assertEquals(812L, result.answer?.tokensIn)
+        assertEquals(Instant.parse("2026-12-21T09:00:41.123456Z"), result.updatedAt)
+        // В запись телефона и в содержимое — вместе с ответом.
+        assertEquals(result, server.toItem(null).aiResult)
+        assertEquals(server.ai, server.content.ai)
+        // Сервер до этапа 7 и запись без запроса — пусто.
+        assertNull(Protocol.contentOf(JSONObject("""{"title":"x"}""")).ai)
+        assertNull(Protocol.contentOf(JSONObject("""{"title":"x","ai":null,"ai_result":null}""")).aiResult)
+    }
+
+    @Test
+    fun aiSettingsFromTheServer() {
+        val state = Protocol.parseAiState(
+            JSONObject(
+                """{"enabled": true, "default_provider": "claude", "per_hour": 30, "providers": [
+                     {"id": "home", "kind": "openai", "title": "Qwen дома", "base_url": "https://ai.example.com/v1",
+                      "model": "qwen4-notes", "key_set": true, "ready": true, "custom": true, "updated_at": "2026-12-21T09:00:00Z"},
+                     {"id": "deepseek", "kind": "openai", "title": "DeepSeek", "base_url": "https://api.deepseek.com",
+                      "model": "deepseek-v4-pro", "key_set": false, "ready": false, "custom": false, "updated_at": null},
+                     {"id": "что-то", "kind": "openai", "title": "?", "base_url": "", "model": "", "key_set": false,
+                      "ready": false, "custom": false}]}""",
+            ),
+        )
+        assertTrue(state.enabled)
+        assertEquals("claude", state.defaultProvider)
+        assertEquals(30, state.perHour)
+        // Неизвестные модели не показываются.
+        assertEquals(listOf("home", "deepseek"), state.providers.map { it.id })
+        assertTrue(state.providers[0].custom && state.providers[0].keySet && state.providers[0].ready)
+        assertEquals("https://ai.example.com/v1", state.providers[0].baseUrl)
+        // ИИ не включён — пусто.
+        val off = Protocol.parseAiState(JSONObject("""{"enabled": false, "default_provider": "home", "providers": [], "per_hour": 0}"""))
+        assertFalse(off.enabled)
+        assertTrue(off.providers.isEmpty())
+        // Правка — только то, что меняется; ключ "" — убрать.
+        assertEquals("""{"model":"glm-5.3"}""", Protocol.aiProviderJson(AiProviderChange(model = "glm-5.3")).toString())
+        assertEquals("", Protocol.aiProviderJson(AiProviderChange(key = "")).getString("key"))
+        assertFalse(Protocol.aiProviderJson(AiProviderChange(title = "x")).has("key"))
+        val test = Protocol.parseAiTest(JSONObject("""{"ok": true, "text": "Работает", "model": "qwen4-notes", "ms": 1400, "error": null}"""))
+        assertTrue(test.ok)
+        assertEquals(1400L, test.ms)
+        assertNull(test.error)
+        // Telegram: ответы ИИ включены по умолчанию и уходят в настройках.
+        assertTrue(Protocol.parseTelegramState(JSONObject("""{"available": true, "settings": {}}""")).settings.ai)
+        assertFalse(Protocol.parseTelegramState(JSONObject("""{"available": true, "settings": {"ai": false}}""")).settings.ai)
+        assertFalse(Protocol.telegramSettingsJson(TelegramSettings(ai = false)).getBoolean("ai"))
     }
 
     @Test
