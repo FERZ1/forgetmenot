@@ -13,10 +13,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -28,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,6 +48,7 @@ import java.time.Instant
 /**
  * Запрос к ИИ в редакторе (этап 7): текст и модель. Поле видно, если владелец
  * сервера включил ИИ или у задачи запрос уже есть; иначе редактор такой же, как раньше.
+ * Галочка «Глубокий анализ» (0.8.1) — только когда запрос уйдёт своей нейросети.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -54,8 +59,11 @@ fun AiEditorFields(
     provider: String,
     /** У записи уже был запрос. */
     had: Boolean,
+    /** Галочка «Глубокий анализ»; учитывается, только если модель своя. */
+    deep: Boolean,
     onPrompt: (String) -> Unit,
     onProvider: (String) -> Unit,
+    onDeep: (Boolean) -> Unit,
 ) {
     val p = LocalPalette.current
     if (state?.enabled != true && !had && prompt.isEmpty()) return
@@ -90,6 +98,26 @@ fun AiEditorFields(
         if (state?.enabled == true && options.isEmpty()) {
             Spacer(Modifier.height(6.dp))
             Text(stringResource(R.string.ai_none_ready), style = MaterialTheme.typography.bodySmall, color = p.ink2)
+        }
+        if (AiRules.deepAvailable(selected, state)) {
+            Spacer(Modifier.height(4.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .toggleable(value = deep, role = Role.Checkbox, onValueChange = onDeep)
+                    .padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(
+                    checked = deep,
+                    onCheckedChange = null,
+                    colors = CheckboxDefaults.colors(checkedColor = p.accent, uncheckedColor = p.ink3),
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(stringResource(R.string.ai_deep), style = MaterialTheme.typography.bodyLarge, color = p.ink)
+            }
+            Text(stringResource(R.string.ai_deep_hint), style = MaterialTheme.typography.bodySmall, color = p.ink2)
         }
         if (AiRules.isCloud(target)) {
             Spacer(Modifier.height(6.dp))
@@ -166,6 +194,18 @@ fun AiBlock(
             if (answer != null) {
                 Text(Format.deadline(context, answer.at, now), style = MaterialTheme.typography.bodySmall, color = p.ink3)
             }
+        }
+        if (request.mode == AiRules.DEEP) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                stringResource(R.string.ai_deep_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = p.accent,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(p.accentSoft)
+                    .padding(horizontal = 9.dp, vertical = 2.dp),
+            )
         }
         Spacer(Modifier.height(4.dp))
         Text(

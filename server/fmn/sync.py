@@ -184,7 +184,21 @@ def _ai(value: dict[str, Any]) -> dict[str, Any]:
         "provider": value.get("provider") or None,
         "id": str(value["id"]),
         "at": _ms(value["at"]),
+        # None — режима устройство не прислало (приложение до 0.8.1), см. fill_missing.
+        "mode": None if value.get("mode") is None else ("deep" if value["mode"] == "deep" else "standard"),
     }
+
+
+def _ai_mode_from(ai: dict[str, Any], source: Optional[dict[str, Any]]) -> dict[str, Any]:
+    """Запрос от приложения до 0.8.1 приходит без режима: у того же запроса (тот же
+    id) режим остаётся, каким его знает сервер, — иначе старое приложение молча
+    выключало бы глубокий анализ, заданный на другом устройстве. Новый запрос
+    без режима — обычный."""
+    if not ai or ai.get("mode") is not None:
+        return ai
+    known = (source or {}).get("ai") or {}
+    same_request = bool(known) and str(known.get("id")) == str(ai.get("id"))
+    return {**ai, "mode": (known.get("mode") if same_request else None) or "standard"}
 
 
 def _later_ai(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
@@ -266,6 +280,8 @@ def fill_missing(item: dict[str, Any], source: Optional[dict[str, Any]]) -> dict
         out["alert"] = (source.get("alert") if source is not None else None) or DEFAULT_ALERT
     if out.get("ai") is None:
         out["ai"] = dict(source.get("ai") or {}) if source is not None else {}
+    else:
+        out["ai"] = _ai_mode_from(out["ai"], source)
     if out.get("server") is None:
         out["server"] = dict(source.get("server") or {}) if source is not None else {}
     return out

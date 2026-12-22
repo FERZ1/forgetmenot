@@ -14,13 +14,23 @@
 Ключ не подошёл, денег нет, модель не найдена — сразу «не получилось» без
 повторов: повтор тут ничего не исправит. В Telegram уходит «ответ готов» или
 «не получилось» (fmn/telegram/notify.py).
+
+Свой сервер (0.8.1): обычный режим — без рассуждений, предел 4096; глубокий
+анализ (выбирают в задаче) — с рассуждениями. Если модель всё равно потратила
+весь предел на рассуждения (finish_reason = length, текста нет), делается одна
+повторная попытка без рассуждений и с бóльшим пределом — если он помещается в
+окно контекста (AI_HOME_CONTEXT_TOKENS). Второй раз не повторяется. В журнал
+каждой попытки — только показатели: токены, finish_reason, длины рассуждений и
+ответа; ни текстов, ни ключа.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from uuid import UUID
@@ -38,6 +48,59 @@ log = logging.getLogger("fmn.ai")
 POLL = 5.0
 BACKOFF = (60, 120, 300, 600)
 CLOUD_WAIT = timedelta(hours=2)
+# Повторная попытка своего сервера: запас окна под оформление чата и самый
+# маленький предел ответа, с которым есть смысл пробовать.
+CONTEXT_RESERVE = 256
+MIN_RETRY_TOKENS = 512
+
+
+@dataclass(frozen=True)
+class Plan:
+    """Как спрашивать: режим, предел ответа (None — по умолчанию провайдера),
+    рассуждения своего сервера и сколько ждать ответа."""
+
+    mode: str  # "standard" | "deep"
+    max_tokens: Optional[int]
+    thinking: bool
+    timeout: int
+
+
+def plan_for(config: providers.Config, deep: bool, cfg: Any = None) -> Plan:
+    """Режимы — только у своего сервера; облака спрашиваются как раньше."""
+    cfg = cfg or settings()
+    if not config.preset.local:
+        return Plan("standard", None, False, cfg.ai_cloud_timeout)
+    if deep:
+        return Plan("deep", cfg.ai_home_deep_max_tokens, True, cfg.ai_home_deep_timeout)
+    return Plan("standard", providers.HOME_STANDARD_MAX_TOKENS, False, cfg.ai_home_timeout)
+
+
+def estimate_tokens(system: str, user: str) -> int:
+    """Сколько токенов займёт запрос, если сервер не сказал: с запасом — два знака на токен."""
+    return math.ceil((len(system) + len(user)) / 2) + CONTEXT_RESERVE
+
+
+def retry_plan(config: providers.Config, plan: Plan, error: ProviderError, system: str, user: str,
+               cfg: Any = None) -> Optional[Plan]:
+    """Одна повторная попытка своего сервера, если весь предел ушёл на рассуждения.
+
+    Без рассуждений и с вдвое бóльшим пределом (не больше AI_HOME_RETRY_MAX_TOKENS),
+    если он помещается в окно контекста. В обычном режиме рассуждения и так
+    выключены — повтор имеет смысл, только если предел действительно вырос.
+    None — повторять не нужно или некуда.
+    """
+    if not config.preset.local or error.code != "length_empty" or plan.max_tokens is None:
+        return None
+    cfg = cfg or settings()
+    used = error.diag.prompt_tokens if error.diag is not None and error.diag.prompt_tokens else None
+    prompt_tokens = used if used is not None else estimate_tokens(system, user)
+    room = cfg.ai_home_context_tokens - prompt_tokens - CONTEXT_RESERVE
+    limit = min(plan.max_tokens * 2, cfg.ai_home_retry_max_tokens, room)
+    if limit < MIN_RETRY_TOKENS:
+        return None
+    if not plan.thinking and limit <= plan.max_tokens:
+        return None
+    return replace(plan, max_tokens=limit, thinking=False)
 
 
 def _iso(moment: datetime) -> str:
@@ -88,7 +151,16 @@ def _cancel(job: dict[str, Any], code: str) -> None:
         store.finish(conn, job["id"], "cancelled", code)
 
 
-def prepare(job: dict[str, Any]) -> Optional[tuple[providers.Config, providers.Call, str]]:
+@dataclass(frozen=True)
+class Prepared:
+    config: providers.Config
+    system: str
+    user: str
+    asked: str
+    deep: bool
+
+
+def prepare(job: dict[str, Any]) -> Optional[Prepared]:
     """Собрать запрос. None — запрос отменён или уже провален (записано)."""
     now = _now()
     with connection() as conn:
@@ -128,17 +200,14 @@ def prepare(job: dict[str, Any]) -> Optional[tuple[providers.Config, providers.C
         _fail(job, *failure)
         return None
     assert config is not None
-    return config, providers.build_call(config, system, user), request["prompt"]
+    return Prepared(config, system, user, request["prompt"], request.get("mode") == "deep")
 
 
-def process(job: dict[str, Any]) -> None:
-    prepared = prepare(job)
-    if prepared is None:
-        return
-    config, call, asked = prepared
-    preset = config.preset
+def _attempt(job: dict[str, Any], prepared: Prepared, plan: Plan, attempt: int) -> providers.Answer:
+    """Один запрос к модели; показатели — в журнал, текста — нет."""
+    config = prepared.config
+    call = providers.build_call(config, prepared.system, prepared.user, plan.max_tokens, plan.thinking)
     cfg = settings()
-    timeout = cfg.ai_home_timeout if preset.local else cfg.ai_cloud_timeout
 
     def connected() -> None:
         # Достучались — теперь «думает». Пока не достучались, запись не трогаем.
@@ -146,17 +215,62 @@ def process(job: dict[str, Any]) -> None:
 
     started = time.monotonic()
     try:
-        status, headers, body = net.post_json(call.url, call.headers, call.encoded(), timeout=timeout,
+        status, headers, body = net.post_json(call.url, call.headers, call.encoded(), timeout=plan.timeout,
                                               private_ok=cfg.ai_private_hosts, on_connected=connected)
         answer = providers.parse(config, status, headers, body)
+    except ProviderError as exc:
+        _log_attempt(job, config, plan, attempt, exc.code, exc.diag, time.monotonic() - started)
+        raise
     except net.NetError as exc:
+        _log_attempt(job, config, plan, attempt, exc.code, None, time.monotonic() - started)
+        raise
+    _log_attempt(job, config, plan, attempt, "ok", answer.diag, time.monotonic() - started)
+    return answer
+
+
+def _log_attempt(job: dict[str, Any], config: providers.Config, plan: Plan, attempt: int, outcome: str,
+                 diag: Optional[providers.Diagnostics], seconds: float) -> None:
+    # Рассуждениями управляем только у своего сервера; у облака — как решит модель.
+    thinking = ("вкл" if plan.thinking else "выкл") if config.preset.local else "как у модели"
+    log.info("ИИ %s: режим %s, попытка %d, max_tokens=%s, рассуждения %s — %s; %s; %.1f с",
+             job["provider"], plan.mode, attempt, plan.max_tokens or "по умолчанию",
+             thinking, outcome, diag.line() if diag else "ответа нет", seconds)
+
+
+def process(job: dict[str, Any]) -> None:
+    prepared = prepare(job)
+    if prepared is None:
+        return
+    config = prepared.config
+    first = plan = plan_for(config, prepared.deep)
+    try:
+        try:
+            answer = _attempt(job, prepared, plan, 1)
+        except ProviderError as exc:
+            again = retry_plan(config, plan, exc, prepared.system, prepared.user)
+            if again is None:
+                raise
+            log.info("ИИ %s: весь предел ушёл на рассуждения — повторяю без них, max_tokens=%d",
+                     job["provider"], again.max_tokens)
+            plan = again
+            answer = _attempt(job, prepared, plan, 2)
+    except net.NetError as exc:
+        # Сервер выключен или связь оборвалась — ждём его, как всегда.
         _retry_or_fail(job, config, exc.code, _network_message(config, exc), exc.retry, None)
         return
     except ProviderError as exc:
-        _retry_or_fail(job, config, exc.code, exc.message, exc.retry, exc.retry_after)
+        if plan is not first:
+            # Повторная попытка была одна и не помогла — без новых повторов.
+            _fail(job, exc.code, exc.message)
+        elif exc.code == "http_504" and config.preset.local and plan.thinking:
+            # Шлюз своего сервера не дождался глубокого анализа: тот же запрос
+            # снова не уложится — не повторяем.
+            _fail(job, exc.code, f"{config.title} не успел ответить — шлюз прервал ожидание (HTTP 504). "
+                                 f"Выключите глубокий анализ или сократите задачу.")
+        else:
+            _retry_or_fail(job, config, exc.code, exc.message, exc.retry, exc.retry_after)
         return
-    _done(job, config, answer, asked)
-    log.info("ответ ИИ получен: %s, %.1f с", job["provider"], time.monotonic() - started)
+    _done(job, config, answer, prepared.asked)
 
 
 def _network_message(config: providers.Config, exc: net.NetError) -> str:

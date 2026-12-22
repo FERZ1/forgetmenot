@@ -2900,3 +2900,20 @@ body.dragging * {
   font-size: 14px;
   color: var(--ink);
 }
+
+/* ——— 0.8.1: глубокий анализ своей нейросетью */
+.radio.ai-deep {
+  margin-top: 6px;
+  font-weight: 500;
+}
+
+.ai-mode {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}

@@ -13,7 +13,7 @@ from .api import ai, attachments, auth, calendar_feed, imports, items, sync, tel
 from .config import settings
 from .crypto import DecryptionError, MasterKeyError
 
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 
 logging.basicConfig(
     level=logging.INFO,

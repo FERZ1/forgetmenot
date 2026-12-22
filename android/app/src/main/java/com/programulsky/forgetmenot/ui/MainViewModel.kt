@@ -291,6 +291,7 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
         aiPrompt: String? = null,
         aiProvider: String? = null,
         server: ServerInfo? = null,
+        aiMode: String = AiRules.STANDARD,
         onCreated: (Item) -> Unit = {},
     ) {
         viewModelScope.launch {
@@ -299,6 +300,7 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
                 aiPrompt = aiPrompt,
                 aiProvider = aiProvider,
                 server = server,
+                aiMode = aiMode,
             )
             onCreated(item)
         }

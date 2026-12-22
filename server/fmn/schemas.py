@@ -335,6 +335,7 @@ class ServerInfo(BaseModel):
 
 # Провайдеры ИИ (этап 7): свой сервер с OpenAI-совместимым входом и четыре облака.
 AiProvider = Literal["home", "deepseek", "glm", "gemini", "claude"]
+AiMode = Literal["standard", "deep"]
 AI_PROVIDERS: tuple[str, ...] = ("home", "deepseek", "glm", "gemini", "claude")
 MAX_AI_PROMPT = 20_000
 
@@ -348,6 +349,9 @@ class AiRequest(BaseModel):
     provider: Optional[AiProvider] = None
     id: UUID
     at: AwareDatetime
+    # 0.8.1: deep — глубокий анализ своей нейросетью, с рассуждениями; облака его не
+    # замечают. Нет поля — приложение до 0.8.1: у того же запроса режим остаётся прежним.
+    mode: AiMode = "standard"
 
     @field_validator("prompt")
     @classmethod

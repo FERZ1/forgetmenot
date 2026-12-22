@@ -92,7 +92,8 @@ fun mergeContent(server: ContentParts, local: ContentParts): ContentParts {
         money = local.money ?: server.money,
         alert = if (local.alert == Alert.QUIET) Alert.QUIET else server.alert,
         // Запрос к ИИ (этап 7) — так же; ответ пишет только сервер — серверный.
-        ai = local.ai ?: server.ai,
+        // Тот же запрос — каким его знает сервер: версия до 0.8.1 не хранила режим.
+        ai = local.ai?.let { mine -> server.ai?.takeIf { it.id == mine.id } ?: mine } ?: server.ai,
         aiResult = server.aiResult ?: local.aiResult,
         // Сервер (этап 8) — как сумма: заведённый здесь — свой, иначе — серверный.
         server = local.server ?: server.server,
@@ -219,6 +220,7 @@ object ContentCodec {
         .put("provider", r.provider ?: JSONObject.NULL)
         .put("id", r.id)
         .put("at", r.at.toEpochMilli())
+        .put("mode", AiRules.mode(r.mode))
 
     private fun aiResultJson(r: AiResult): JSONObject {
         val o = JSONObject()
@@ -258,6 +260,8 @@ object ContentCodec {
                 provider = o.text("provider"),
                 id = o.text("id") ?: return null,
                 at = Instant.ofEpochMilli(o.optLong("at", 0L)),
+                // База версии до 0.8.1 режима не хранила — обычный.
+                mode = AiRules.mode(o.text("mode")),
             ),
         )
     }

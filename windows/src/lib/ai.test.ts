@@ -1,7 +1,7 @@
 // Правила показа запроса к ИИ (этап 7). Те же случаи проверяет телефон (AiViewTest.kt).
 
 import { describe, expect, it } from "vitest";
-import { aiView, appendAnswer, canAskAgain, choosableProviders, providerTitle, seconds, targetProvider } from "./ai";
+import { aiView, appendAnswer, canAskAgain, choosableProviders, deepAvailable, modeToSave, providerTitle, seconds, targetProvider } from "./ai";
 import type { AiAnswer, AiRequest, AiResult, AiState } from "./types";
 
 const request = (id: string, prompt = "Составь план", provider: AiRequest["provider"] = null): AiRequest => ({
@@ -9,6 +9,7 @@ const request = (id: string, prompt = "Составь план", provider: AiReq
   provider,
   id,
   at: 1,
+  mode: "standard",
 });
 
 const answer = (requestId: string, text = "План: …"): AiAnswer => ({
@@ -131,4 +132,36 @@ it("секунды проверки", () => {
   expect(seconds(1400, "ru")).toBe("1,4");
   expect(seconds(1449, "en")).toBe("1.4");
   expect(seconds(250, "ru")).toBe("0,3");
+});
+
+describe("глубокий анализ (0.8.1)", () => {
+  const state = (defaultProvider: AiState["defaultProvider"]): AiState => ({
+    enabled: true,
+    defaultProvider,
+    perHour: 30,
+    providers: [],
+  });
+
+  it("только у своей нейросети — выбранной или по умолчанию", () => {
+    expect(deepAvailable("home", state("claude"))).toBe(true);
+    expect(deepAvailable(null, state("home"))).toBe(true);
+    expect(deepAvailable(null, state("deepseek"))).toBe(false);
+    expect(deepAvailable("claude", state("home"))).toBe(false);
+  });
+
+  it("галочка у облака не уходит — запрос обычный", () => {
+    expect(modeToSave(true, "home", state("home"))).toBe("deep");
+    expect(modeToSave(true, "deepseek", state("home"))).toBe("standard");
+    expect(modeToSave(false, "home", state("home"))).toBe("standard");
+  });
+
+  it("модель по умолчанию стала облачной — прежний запрос не меняется", () => {
+    const before = { prompt: "Разбери план", provider: null, id: "r1", at: 1, mode: "deep" as const };
+    // Правка названия задачи не должна задавать вопрос заново.
+    expect(modeToSave(true, null, state("claude"), before, "  Разбери план ")).toBe("deep");
+    // Новый текст — новый запрос, и облаку он уходит обычным.
+    expect(modeToSave(true, null, state("claude"), before, "Другой вопрос")).toBe("standard");
+    // Своя модель: решает галочка.
+    expect(modeToSave(false, null, state("home"), before, "Разбери план")).toBe("standard");
+  });
 });

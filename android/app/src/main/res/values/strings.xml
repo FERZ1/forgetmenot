@@ -65,6 +65,9 @@
     <string name="ai_cloud_privacy">Cloud models are third-party services: the text of a task with a request goes to them. A task goes to the cloud only if you chose it — nothing switches to the cloud by itself. Keys are stored on the server encrypted.</string>
     <string name="ai_copied">Answer copied</string>
     <string name="ai_copy">Copy</string>
+    <string name="ai_deep">Deep analysis</string>
+    <string name="ai_deep_hint">Your own model reasons before answering: slower, for difficult tasks. The reasoning itself is not shown.</string>
+    <string name="ai_deep_label">deep analysis</string>
     <string name="ai_default_model">Default model</string>
     <string name="ai_disabled">AI is not enabled for you on the server. The server owner turns it on with the ai-enable command.</string>
     <string name="ai_glm_note">Keys of the Coding Plan do not work here — you need a key for the regular API.</string>

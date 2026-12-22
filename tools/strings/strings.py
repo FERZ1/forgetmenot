@@ -485,6 +485,10 @@ S = {
  "ai_check_fail": ("Does not work: %1$s", "Не работает: %1$s"),
  "ai_saved": ("Saved", "Сохранено"),
  "ai_save_bad": ("The server did not accept the settings — check the fields.", "Сервер не принял настройки — проверьте поля."),
+ # 0.8.1: глубокий анализ своей нейросетью
+ "ai_deep": ("Deep analysis", "Глубокий анализ"),
+ "ai_deep_hint": ("Your own model reasons before answering: slower, for difficult tasks. The reasoning itself is not shown.", "Своя нейросеть сначала рассуждает: дольше, для сложных задач. Сами рассуждения не показываются."),
+ "ai_deep_label": ("deep analysis", "глубокий анализ"),
  "ai_cloud_privacy": ("Cloud models are third-party services: the text of a task with a request goes to them. A task goes to the cloud only if you chose it — nothing switches to the cloud by itself. Keys are stored on the server encrypted.", "Облачные модели — сторонние сервисы: им уходит текст задачи с запросом. В облако задача уходит, только если вы выбрали его сами, — само ничего не переключается. Ключи хранятся на сервере в зашифрованном виде."),
  # Этап 8: серверы — запись-сервер с оплатой, группы как на карте
  "servers_title": ("Servers", "Серверы"),

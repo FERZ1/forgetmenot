@@ -64,6 +64,9 @@
     <string name="ai_cloud_privacy">Облачные модели — сторонние сервисы: им уходит текст задачи с запросом. В облако задача уходит, только если вы выбрали его сами, — само ничего не переключается. Ключи хранятся на сервере в зашифрованном виде.</string>
     <string name="ai_copied">Ответ скопирован</string>
     <string name="ai_copy">Скопировать</string>
+    <string name="ai_deep">Глубокий анализ</string>
+    <string name="ai_deep_hint">Своя нейросеть сначала рассуждает: дольше, для сложных задач. Сами рассуждения не показываются.</string>
+    <string name="ai_deep_label">глубокий анализ</string>
     <string name="ai_default_model">Модель по умолчанию</string>
     <string name="ai_disabled">ИИ на сервере для вас не включён. Владелец сервера включает его командой ai-enable.</string>
     <string name="ai_glm_note">Ключи тарифа Coding Plan здесь не подходят — нужен ключ обычного API.</string>

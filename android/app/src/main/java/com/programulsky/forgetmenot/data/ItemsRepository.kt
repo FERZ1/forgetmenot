@@ -114,6 +114,7 @@ class ItemsRepository(
         aiPrompt: String? = null,
         aiProvider: String? = null,
         server: ServerInfo? = null,
+        aiMode: String = AiRules.STANDARD,
         now: Instant = Instant.now(),
     ): Item {
         val item = ContentRules.clean(
@@ -134,7 +135,7 @@ class ItemsRepository(
                     money = money,
                     alert = alert,
                     // Запрос к ИИ (этап 7): id и время даёт телефон, отвечает сервер.
-                    ai = AiRules.next(null, aiPrompt, aiProvider, now),
+                    ai = AiRules.next(null, aiPrompt, aiProvider, now, mode = aiMode),
                     // Сервер (этап 8): запись-сервер — платёж с карточкой.
                     server = server,
                 ),
@@ -161,7 +162,7 @@ class ItemsRepository(
                     item.copy(
                         reminders = if (item.deadlineAt == null) emptyList() else Reminders.clean(item.reminders),
                         attachments = stored?.attachments.orEmpty(),
-                        ai = AiRules.next(stored?.ai, item.ai?.prompt, item.ai?.provider, Instant.now()),
+                        ai = AiRules.next(stored?.ai, item.ai?.prompt, item.ai?.provider, Instant.now(), mode = item.ai?.mode),
                         aiResult = stored?.aiResult,
                     ),
                 ),

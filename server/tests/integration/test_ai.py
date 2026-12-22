@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -18,9 +19,16 @@ HOME_KEY = "home-key-0123456789abcdef"
 ANSWER = "## План\n- Купить блок питания на 750 Вт\n- Проверить совместимость"
 
 
-def ask(prompt: str = "Подбери блок питания", provider: str | None = None, at: datetime | None = None) -> dict:
-    return {"prompt": prompt, "provider": provider, "id": str(uuid.uuid4()),
-            "at": (at or datetime.now(UTC)).isoformat()}
+SECRET_REASONING = "Скрытое рассуждение модели про блок питания. " * 40
+
+
+def ask(prompt: str = "Подбери блок питания", provider: str | None = None, at: datetime | None = None,
+        mode: str | None = None) -> dict:
+    request = {"prompt": prompt, "provider": provider, "id": str(uuid.uuid4()),
+               "at": (at or datetime.now(UTC)).isoformat()}
+    if mode is not None:
+        request["mode"] = mode
+    return request
 
 
 @pytest.fixture(autouse=True)
@@ -72,6 +80,19 @@ def openai_reply(text: str = ANSWER, finish: str = "stop", status: int = 200):
                                                  "message": {"role": "assistant", "content": text}}],
             "usage": {"prompt_tokens": 120, "completion_tokens": 40}}
     return status, {"content-type": "application/json"}, json.dumps(body).encode()
+
+
+def thinking_reply(prompt_tokens: int = 812):
+    """Модель потратила весь предел на рассуждения: finish_reason = length, текста нет."""
+    body = {"model": "qwen4-notes", "choices": [{"index": 0, "finish_reason": "length", "message": {
+        "role": "assistant", "content": "", "reasoning_content": SECRET_REASONING}}],
+        "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": 4096}}
+    return 200, {"content-type": "application/json"}, json.dumps(body).encode()
+
+
+def one_by_one(*outcomes):
+    queue = list(outcomes)
+    return lambda: queue.pop(0)
 
 
 def fake_post(monkeypatch, outcome, seen: list | None = None):
@@ -401,6 +422,8 @@ def test_check_button(client, ai_user, monkeypatch):
     reply = client.post("/api/v1/ai/providers/home/test", headers=headers).json()
     assert reply["ok"] and reply["text"] == "Работает" and reply["model"] == "qwen4-notes"
     assert "Задача" not in json.dumps(seen[0]["body"], ensure_ascii=False)  # данных пользователя нет
+    # Проверка идёт обычным режимом — заодно видно, принимает ли сервер chat_template_kwargs.
+    assert seen[0]["body"]["chat_template_kwargs"] == {"enable_thinking": False}
     fake_post(monkeypatch, (401, {}, b"{}"))
     reply = client.post("/api/v1/ai/providers/home/test", headers=headers).json()
     assert not reply["ok"] and "ключ не подошёл" in reply["error"]
@@ -446,3 +469,145 @@ def test_telegram_gets_the_answer(client, ai_user, bot, sql, monkeypatch, only_m
     before = len(bot.sent())
     notify.tick(bot)
     assert not [m for m in bot.sent()[before:] if "Ответ ИИ" in m["text"]]
+
+
+# ------------------------------------------- свой сервер: режимы и повтор (0.8.1)
+
+def test_standard_and_deep_modes(client, ai_user, monkeypatch, only_mine):
+    login, phone = ai_user
+    pc = device(client, login, "Рабочий ПК")
+    seen: list = []
+    fake_post(monkeypatch, openai_reply(), seen)
+
+    plain = new_item(ai=ask("Коротко: что купить?"))
+    sync(client, phone, changes=[change(plain)])
+    only_mine(plain["id"])
+    run_once()
+    body = seen[-1]["body"]
+    assert body["chat_template_kwargs"] == {"enable_thinking": False} and body["max_tokens"] == 4096
+    assert seen[-1]["timeout"] == 300
+    assert item_on(client, pc, plain["id"])["ai"]["mode"] == "standard"
+
+    deep = new_item(ai=ask("Разбери подробно варианты сборки", mode="deep"))
+    sync(client, phone, changes=[change(deep)])
+    assert item_on(client, pc, deep["id"])["ai"]["mode"] == "deep"  # режим доходит до другого устройства
+    only_mine(deep["id"])
+    run_once()
+    body = seen[-1]["body"]
+    assert body["chat_template_kwargs"] == {"enable_thinking": True} and body["max_tokens"] == 16384
+    assert seen[-1]["timeout"] == 900
+    assert item_on(client, pc, deep["id"])["ai_result"]["answer"]["text"] == ANSWER
+
+
+def test_reasoning_ate_the_limit_one_retry(client, ai_user, monkeypatch, only_mine, caplog):
+    _, phone = ai_user
+    item = new_item(ai=ask())
+    sync(client, phone, changes=[change(item)])
+    only_mine(item["id"])
+    seen: list = []
+    fake_post(monkeypatch, one_by_one(thinking_reply(), openai_reply("Ответ со второй попытки")), seen)
+    caplog.set_level(logging.INFO, logger="fmn.ai")
+    run_once()
+
+    assert len(seen) == 2
+    retry = seen[1]["body"]
+    assert retry["chat_template_kwargs"] == {"enable_thinking": False}
+    assert retry["max_tokens"] == 8192  # вдвое больше, окно позволяет
+    answer = item_on(client, phone, item["id"])["ai_result"]["answer"]
+    assert answer["text"] == "Ответ со второй попытки" and answer["finish"] == "stop"
+
+    journal = "\n".join(r.getMessage() for r in caplog.records if r.name == "fmn.ai")
+    for metric in ("finish_reason=length", "prompt_tokens=812", "completion_tokens=4096",
+                   f"reasoning_content_chars={len(SECRET_REASONING)}", "content_chars=0", "попытка 2"):
+        assert metric in journal, metric
+    assert "Скрытое рассуждение" not in journal and HOME_KEY not in journal
+    assert "Ответ со второй попытки" not in journal  # и текста ответа в журнале нет
+
+
+def test_retry_happens_only_once(client, ai_user, sql, monkeypatch, only_mine):
+    _, phone = ai_user
+    item = new_item(ai=ask(mode="deep"))
+    sync(client, phone, changes=[change(item)])
+    only_mine(item["id"])
+    seen: list = []
+    fake_post(monkeypatch, thinking_reply(), seen)
+    run_once()
+    assert len(seen) == 2
+    assert seen[0]["body"]["chat_template_kwargs"] == {"enable_thinking": True}
+    assert seen[1]["body"]["chat_template_kwargs"] == {"enable_thinking": False}
+    assert jobs(sql, item["id"])[0]["status"] == "failed"  # в очередь не вернулся
+    result = item_on(client, phone, item["id"])["ai_result"]
+    assert result["status"] == "failed" and "рассуждения" in result["error"]
+    only_mine(item["id"])
+    assert run_once() is None and len(seen) == 2
+
+
+def test_no_retry_when_the_context_is_full(client, ai_user, sql, monkeypatch, only_mine):
+    from fmn import config
+
+    _, phone = ai_user
+    item = new_item(ai=ask())
+    sync(client, phone, changes=[change(item)])
+    only_mine(item["id"])
+    seen: list = []
+    fake_post(monkeypatch, thinking_reply(prompt_tokens=7000), seen)
+    monkeypatch.setenv("AI_HOME_CONTEXT_TOKENS", "8192")
+    config.reset_settings()
+    try:
+        run_once()
+    finally:
+        monkeypatch.delenv("AI_HOME_CONTEXT_TOKENS")
+        config.reset_settings()
+    assert len(seen) == 1
+    assert jobs(sql, item["id"])[0]["status"] == "failed"
+
+
+def test_clouds_keep_their_settings(client, ai_user, monkeypatch, only_mine):
+    _, phone = ai_user
+    reply = client.put("/api/v1/ai/providers/deepseek", headers=phone, json={"key": "sk-deepseek-0123456789abcdef"})
+    assert reply.status_code == 200, reply.text
+    item = new_item(ai=ask(provider="deepseek", mode="deep"))
+    sync(client, phone, changes=[change(item)])
+    only_mine(item["id"])
+    seen: list = []
+    fake_post(monkeypatch, thinking_reply(), seen)
+    run_once("deepseek")
+    assert len(seen) == 1  # облаку повторов нет
+    body = seen[0]["body"]
+    assert "chat_template_kwargs" not in body and body["max_tokens"] == 16384 and seen[0]["timeout"] == 600
+
+
+def test_deep_analysis_gateway_timeout_is_not_retried(client, ai_user, sql, monkeypatch, only_mine):
+    _, phone = ai_user
+    item = new_item(ai=ask(mode="deep"))
+    sync(client, phone, changes=[change(item)])
+    only_mine(item["id"])
+    fake_post(monkeypatch, (504, {}, b"<html>Gateway Time-out</html>"))
+    run_once()
+    assert jobs(sql, item["id"])[0]["status"] == "failed"
+    result = item_on(client, phone, item["id"])["ai_result"]
+    assert result["status"] == "failed" and "504" in result["error"]
+
+
+def test_old_app_keeps_deep_mode(client, ai_user, sql):
+    _, phone = ai_user
+    request = ask("Разбери подробно", mode="deep")
+    item = new_item(ai=request)
+    sync(client, phone, changes=[change(item)])
+    now = item_on(client, phone, item["id"])
+    # Приложение до 0.8.1: тот же запрос, но без поля mode.
+    old_request = {k: v for k, v in request.items() if k != "mode"}
+    edited = {**item, "title": "Правка со старого телефона", "ai": old_request}
+    sync(client, phone, changes=[change(edited, base=now, base_rev=now["rev"])])
+    after = item_on(client, phone, item["id"])
+    assert after["title"] == "Правка со старого телефона"
+    assert after["ai"]["mode"] == "deep" and after["ai"]["id"] == request["id"]
+    assert len(jobs(sql, item["id"])) == 1  # новый запрос не появился
+
+
+def test_unknown_mode_is_refused(client, ai_user, sql):
+    _, phone = ai_user
+    item = new_item(ai=ask("Разбери подробно", mode="turbo"))
+    response = client.post("/api/v1/sync", headers=phone, json={"changes": [change(item)]})
+    assert response.status_code == 422
+    assert jobs(sql, item["id"]) == []

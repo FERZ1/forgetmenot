@@ -370,7 +370,8 @@ async fn two_devices_against_real_server() {
     ok!(state.enabled && state.providers.iter().any(|p| p.id == "home" && p.key_set && p.ready),
         "свой сервер ИИ настроен");
     let asking = Content {
-        ai: Some(AiRequest { prompt: "Подбери блок питания".into(), provider: None, id: String::new(), at: 0 }),
+        ai: Some(AiRequest { prompt: "Подбери блок питания".into(), provider: None, id: String::new(), at: 0,
+                             mode: "standard".into() }),
         ..none()
     };
     let question = phone.repo.create("Собрать ПК Петрову", "", None, Priority::Normal, &[], &asking, now_ms()).unwrap();
@@ -444,6 +445,28 @@ async fn two_devices_against_real_server() {
     let on_pc = get(&pc, &payment.id).unwrap();
     ok!(on_pc.body == "нода для друзей" && on_pc.content.server.is_some(), "правка после перехода не стёрла сервер");
     ok!(get(&phone, &payment.id).unwrap().content.server.is_some(), "сервер вернулся на телефон");
+
+    // 10с. Глубокий анализ (0.8.1): режим едет вместе с запросом, смена режима — новый
+    // запрос, а правка сразу после перехода с версии без режима его не сбрасывает.
+    let before = get(&pc, &question.id).unwrap().content.ai.unwrap();
+    edit(&pc, &question.id, |i| i.content.ai.as_mut().unwrap().mode = "deep".into());
+    pc.sync.sync_now().await;
+    phone.sync.sync_now().await;
+    let deep = get(&phone, &question.id).unwrap().content.ai.unwrap();
+    ok!(deep.mode == "deep" && deep.id != before.id && deep.prompt == before.prompt,
+        "глубокий анализ — новый запрос, и он доехал до телефона");
+    let mut old = phone.repo.raw(&question.id).unwrap().unwrap();
+    old.item.content.ai.as_mut().unwrap().mode = "standard".into();
+    phone.store.upsert(&old).unwrap();
+    phone.store.kv_set("content_version", "8").unwrap();
+    edit(&phone, &question.id, |i| i.body = "бюджет 170 тысяч".into());
+    phone.sync.sync_now().await;
+    pc.sync.sync_now().await;
+    let on_pc = get(&pc, &question.id).unwrap();
+    ok!(on_pc.body == "бюджет 170 тысяч" && on_pc.content.ai.as_ref().is_some_and(|a| a.mode == "deep" && a.id == deep.id),
+        "правка после перехода не сбросила глубокий анализ");
+    ok!(get(&phone, &question.id).unwrap().content.ai.is_some_and(|a| a.mode == "deep"),
+        "глубокий анализ вернулся на телефон");
 
     // 11. Компьютер отключили: «нужен вход», после входа всё на месте.
     let pc_device = pc.account.current().unwrap().state.device_id;

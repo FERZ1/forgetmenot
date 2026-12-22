@@ -248,6 +248,7 @@ object Protocol {
         .put("provider", nullable(request.provider))
         .put("id", request.id)
         .put("at", iso(request.at))
+        .put("mode", AiRules.mode(request.mode))
 
     fun moneyJson(money: Money): JSONObject = JSONObject()
         .put("amount", money.amount)
@@ -379,7 +380,9 @@ object Protocol {
         val at = o.str("at")?.let { runCatching { time(it) }.getOrNull() } ?: return null
         val prompt = o.str("prompt") ?: return null
         val id = o.str("id") ?: return null
-        return AiRules.clean(AiRequest(prompt = prompt, provider = o.str("provider"), id = id, at = at))
+        // Сервер до 0.8.1 режима не присылает — обычный.
+        val mode = AiRules.mode(o.str("mode"))
+        return AiRules.clean(AiRequest(prompt = prompt, provider = o.str("provider"), id = id, at = at, mode = mode))
     }
 
     private fun aiResultOf(o: JSONObject?): AiResult? {

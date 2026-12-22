@@ -12,7 +12,8 @@ import type { AiProviderId, AiRequest, Alert, Currency, Freq, Item, Money, Prior
 import { CURRENCIES, MAX_BODY, PRIORITIES, SPEND_CATEGORIES } from "../../lib/types";
 import { knownTags } from "../../lib/search";
 import { useApp } from "../App";
-import { AiFields } from "../ai";
+import { AiFields, useAiState } from "../ai";
+import * as A from "../../lib/ai";
 import { Chip, TopBar } from "../components";
 import { CategoryPicker, TagInput } from "../content";
 import { PickDateTime } from "./ItemCard";
@@ -189,6 +190,8 @@ export function Editor({
   const [tags, setTags] = useState<string[]>(existing?.tags ?? []);
   const [aiPrompt, setAiPrompt] = useState(existing?.ai?.prompt ?? "");
   const [aiProvider, setAiProvider] = useState<AiProviderId | null>(existing?.ai?.provider ?? null);
+  const [aiDeep, setAiDeep] = useState(existing?.ai?.mode === "deep");
+  const aiState = useAiState();
   const suggestions = useMemo(() => knownTags(snap.items), [snap.items]);
   const [picking, setPicking] = useState(false);
   const [silentHint, setSilentHint] = useState(false);
@@ -210,6 +213,7 @@ export function Editor({
     alert,
     aiPrompt.trim(),
     aiPrompt.trim() ? aiProvider : null,
+    aiPrompt.trim() ? A.modeToSave(aiDeep, aiProvider, aiState, existing?.ai ?? null, aiPrompt) : null,
   ]);
   const initial = useRef(signature);
   const dirty = signature !== initial.current;
@@ -265,7 +269,13 @@ export function Editor({
   const aiToSave = (): AiRequest | null => {
     const prompt = aiPrompt.trim();
     if (!prompt) return null;
-    return { prompt, provider: aiProvider, id: existing?.ai?.id ?? "", at: existing?.ai?.at ?? 0 };
+    return {
+      prompt,
+      provider: aiProvider,
+      id: existing?.ai?.id ?? "",
+      at: existing?.ai?.at ?? 0,
+      mode: A.modeToSave(aiDeep, aiProvider, aiState, existing?.ai ?? null, prompt),
+    };
   };
 
   const save = async () => {
@@ -436,9 +446,11 @@ export function Editor({
         <AiFields
           prompt={aiPrompt}
           provider={aiProvider}
+          deep={aiDeep}
           had={Boolean(existing?.ai)}
           onPrompt={setAiPrompt}
           onProvider={setAiProvider}
+          onDeep={setAiDeep}
         />
 
         <div className="label">{t("tags")}</div>

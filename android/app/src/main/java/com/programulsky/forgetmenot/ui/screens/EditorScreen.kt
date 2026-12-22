@@ -57,6 +57,7 @@ import com.programulsky.forgetmenot.R
 import com.programulsky.forgetmenot.data.CategoryProblem
 import com.programulsky.forgetmenot.data.parseReminders
 import com.programulsky.forgetmenot.domain.AiRequest
+import com.programulsky.forgetmenot.domain.AiRules
 import com.programulsky.forgetmenot.domain.Alert
 import com.programulsky.forgetmenot.domain.AppTime
 import com.programulsky.forgetmenot.domain.CalendarDays
@@ -177,6 +178,8 @@ private fun EditorForm(
     // Запрос к ИИ (этап 7): текст и модель; пусто — модель по умолчанию.
     var aiPrompt by rememberSaveable { mutableStateOf(existing?.ai?.prompt.orEmpty()) }
     var aiProvider by rememberSaveable { mutableStateOf(existing?.ai?.provider.orEmpty()) }
+    // Глубокий анализ (0.8.1) — только для своей нейросети.
+    var aiDeep by rememberSaveable { mutableStateOf(existing?.ai?.mode == AiRules.DEEP) }
     var newCategory by remember { mutableStateOf(false) }
     var categoryError by remember { mutableStateOf<String?>(null) }
     var showIntro by remember { mutableStateOf(false) }
@@ -227,14 +230,24 @@ private fun EditorForm(
         return Repeat(draft.freq, draft.every, draft.days, due)
     }
 
+    /** Режим запроса: глубокий — только если галочка стоит и модель своя. */
+    fun aiModeToSave(): String =
+        AiRules.modeToSave(aiDeep, aiProvider.ifEmpty { null }, ai, existing?.ai, aiPrompt)
+
     /**
      * Запрос к ИИ: пустой текст — запроса нет. id и время даёт хранилище: тот же
-     * текст и та же модель — прежний запрос, иначе — новый, и ИИ ответит заново.
+     * текст, модель и режим — прежний запрос, иначе — новый, и ИИ ответит заново.
      */
     fun aiToSave(): AiRequest? {
         val prompt = aiPrompt.trim()
         if (prompt.isEmpty()) return null
-        return AiRequest(prompt, aiProvider.ifEmpty { null }, existing?.ai?.id.orEmpty(), existing?.ai?.at ?: openedAt)
+        return AiRequest(
+            prompt,
+            aiProvider.ifEmpty { null },
+            existing?.ai?.id.orEmpty(),
+            existing?.ai?.at ?: openedAt,
+            mode = aiModeToSave(),
+        )
     }
 
     fun save() {
@@ -245,6 +258,7 @@ private fun EditorForm(
                 moneyToSave(), chosenAlert,
                 aiPrompt = aiPrompt.trim().ifEmpty { null },
                 aiProvider = aiProvider.ifEmpty { null },
+                aiMode = aiModeToSave(),
             ) { created ->
                 // При первой задаче со сроком объясняем, что разрешить, чтобы звонок точно прозвучал.
                 if (created.deadlineAt != null && !settings.permissionsIntroShown) {
@@ -490,8 +504,10 @@ private fun EditorForm(
                 prompt = aiPrompt,
                 provider = aiProvider,
                 had = existing?.ai != null,
+                deep = aiDeep,
                 onPrompt = { aiPrompt = it },
                 onProvider = { aiProvider = it },
+                onDeep = { aiDeep = it },
             )
 
             EditorSection(stringResource(R.string.tags))

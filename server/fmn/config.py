@@ -101,6 +101,16 @@ class Settings:
     ai_cloud_timeout: int = field(default_factory=lambda: _env_int("AI_CLOUD_TIMEOUT_SECONDS", 600))
     # Сколько дней пробовать достучаться до своего сервера (выключенный компьютер).
     ai_wait_days: int = field(default_factory=lambda: _env_int("AI_WAIT_DAYS", 7))
+    # Свой сервер (0.8.1). Окно контекста llama-server (--ctx-size) — по нему
+    # решается, поместится ли повторная попытка с бóльшим пределом ответа.
+    # По умолчанию — осторожные 32 768; настоящее значение видно в Ubuntu:
+    # python3 ~/notesbox-chat.py --status.
+    ai_home_context_tokens: int = field(default_factory=lambda: _env_int("AI_HOME_CONTEXT_TOKENS", 32_768))
+    # Глубокий анализ: предел ответа вместе с рассуждениями и сколько его ждать.
+    ai_home_deep_max_tokens: int = field(default_factory=lambda: _env_int("AI_HOME_DEEP_MAX_TOKENS", 16_384))
+    ai_home_deep_timeout: int = field(default_factory=lambda: _env_int("AI_HOME_DEEP_TIMEOUT_SECONDS", 900))
+    # Потолок предела ответа у повторной попытки (без рассуждений).
+    ai_home_retry_max_tokens: int = field(default_factory=lambda: _env_int("AI_HOME_RETRY_MAX_TOKENS", 32_768))
     # Имена, которым разрешено вести во внутреннюю сеть (например, ИИ через Tailscale).
     # По умолчанию — никаким: адрес своего сервера должен быть публичным.
     ai_private_hosts: frozenset[str] = field(default_factory=lambda: frozenset(

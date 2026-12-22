@@ -108,6 +108,43 @@ class AiViewTest {
     }
 
     @Test
+    fun deepAnalysisIsAPartOfTheRequest() {
+        var n = 0
+        val ids = { "id${++n}" }
+        val first = AiRules.next(null, "Разбери план", null, now, ids)!!
+        assertEquals(AiRules.STANDARD, first.mode)
+        // Режим сменили — новый запрос; тот же режим — прежний.
+        val deep = AiRules.next(first, "Разбери план", null, now, ids, mode = AiRules.DEEP)!!
+        assertEquals("id2", deep.id)
+        assertEquals(AiRules.DEEP, deep.mode)
+        assertSame(deep, AiRules.next(deep, "Разбери план", null, now, ids, mode = AiRules.DEEP))
+        // Неизвестный режим — обычный.
+        assertEquals(AiRules.STANDARD, AiRules.next(null, "x", null, now, ids, mode = null)!!.mode)
+        assertEquals(AiRules.STANDARD, AiRules.next(null, "x", null, now, ids, mode = "turbo")!!.mode)
+        assertEquals(AiRules.STANDARD, AiRules.clean(AiRequest("x", null, "r", now, mode = "turbo"))!!.mode)
+        // «Спросить ещё раз» режим сохраняет.
+        assertEquals(AiRules.DEEP, AiRules.askAgain(deep, now, ids).mode)
+    }
+
+    @Test
+    fun deepCheckboxOnlyForTheHomeModel() {
+        val claudeByDefault = state.copy(defaultProvider = "claude")
+        assertTrue(AiRules.deepAvailable("home", claudeByDefault))
+        assertTrue(AiRules.deepAvailable(null, state))
+        assertFalse(AiRules.deepAvailable(null, claudeByDefault))
+        assertFalse(AiRules.deepAvailable("claude", state))
+        assertEquals(AiRules.DEEP, AiRules.modeToSave(true, "home", state))
+        assertEquals(AiRules.STANDARD, AiRules.modeToSave(true, "claude", state))
+        assertEquals(AiRules.STANDARD, AiRules.modeToSave(false, "home", state))
+        // Модель по умолчанию стала облачной: прежний запрос не меняется (правка
+        // названия не задаёт вопрос заново), а новый уходит облаку обычным.
+        val before = AiRequest("Разбери план", null, "r1", now, mode = AiRules.DEEP)
+        assertEquals(AiRules.DEEP, AiRules.modeToSave(true, null, claudeByDefault, before, " Разбери план "))
+        assertEquals(AiRules.STANDARD, AiRules.modeToSave(true, null, claudeByDefault, before, "Другой вопрос"))
+        assertEquals(AiRules.STANDARD, AiRules.modeToSave(false, null, state, before, "Разбери план"))
+    }
+
+    @Test
     fun requestIsCleanedLikeOnTheServer() {
         assertNull(AiRules.clean(AiRequest("x", null, "", now)))
         assertNull(AiRules.clean(AiRequest("  ", null, "r", now)))

@@ -390,6 +390,7 @@ pub fn item_json(item: &Item) -> Value {
         // Этап 7: null — «запроса к ИИ нет». Ответ (ai_result) пишет только сервер — его не шлём.
         "ai": c.ai.as_ref().map(|a| json!({
             "prompt": a.prompt, "provider": a.provider, "id": a.id, "at": time::iso(a.at),
+            "mode": crate::model::ai_mode(&a.mode),
         })),
         // Этап 8: null — «не сервер». Ещё раз по правилам сервера: одна неподходящая
         // ссылка не должна остановить всю отправку.
@@ -423,6 +424,8 @@ fn parse_ai(o: &Value) -> Option<AiRequest> {
         provider: str_of(a, "provider"),
         id: str_of(a, "id")?,
         at: moment(a, "at").ok().flatten()?,
+        // Сервер до 0.8.1 режима не присылает — обычный.
+        mode: str_of(a, "mode").unwrap_or_default(),
     }
     .cleaned()
 }
@@ -867,17 +870,27 @@ mod tests {
     #[test]
     fn ai_request_goes_out_and_answer_comes_back() {
         let request = AiRequest { prompt: "Подбери БП".into(), provider: Some("home".into()), id: "r1".into(),
-                                  at: time::parse_iso("2026-12-21T09:30:00Z").unwrap() };
+                                  at: time::parse_iso("2026-12-21T09:30:00Z").unwrap(), mode: "standard".into() };
         let mut item = Item { content: Content { ai: Some(request.clone()), ..Content::default() }, ..sample_item() };
         item.content.ai_result = Some(AiResult {
             request_id: "r1".into(), status: "done".into(), error: None, provider: None, updated_at: 0, answer: None,
         });
         let v = item_json(&item);
         assert_eq!(v["ai"], json!({"prompt": "Подбери БП", "provider": "home", "id": "r1",
-                                   "at": "2026-12-21T09:30:00.000Z"}));
+                                   "at": "2026-12-21T09:30:00.000Z", "mode": "standard"}));
         assert!(v.get("ai_result").is_none(), "ответ пишет только сервер — его не шлём");
-        assert_eq!(parse_content(&v).ai, Some(request));
+        assert_eq!(parse_content(&v).ai, Some(request.clone()));
         assert!(item_json(&sample_item())["ai"].is_null());
+
+        // Глубокий анализ (0.8.1) уходит и возвращается; у сервера до 0.8.1 режима нет — обычный.
+        let deep = AiRequest { mode: "deep".into(), ..request.clone() };
+        let v = item_json(&Item { content: Content { ai: Some(deep.clone()), ..Content::default() }, ..sample_item() });
+        assert_eq!(v["ai"]["mode"], "deep");
+        assert_eq!(parse_content(&v).ai, Some(deep));
+        let old = json!({"ai": {"prompt": "Подбери БП", "provider": "home", "id": "r1", "at": "2026-12-21T09:30:00Z"}});
+        assert_eq!(parse_content(&old).ai.unwrap().mode, "standard");
+        let odd = json!({"ai": {"prompt": "x", "id": "r2", "at": "2026-12-21T09:30:00Z", "mode": "turbo"}});
+        assert_eq!(parse_content(&odd).ai.unwrap().mode, "standard");
 
         let server = json!({
             "ai": {"prompt": "Подбери БП", "provider": null, "id": "r1", "at": "2026-12-21T09:30:00Z"},

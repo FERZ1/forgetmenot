@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import types
 import unittest
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -65,6 +66,28 @@ class MergeTests(unittest.TestCase):
     def test_request_is_part_of_the_record(self):
         self.assertFalse(same(version(), version(ai=request("Вопрос", NOW))))
 
+    def test_mode_is_standard_unless_deep(self):
+        self.assertEqual(normalize(fill_missing(version(ai=request("Вопрос", NOW)), None))["ai"]["mode"], "standard")
+        deep = {**request("Вопрос", NOW), "mode": "deep"}
+        self.assertEqual(normalize(fill_missing(version(ai=deep), None))["ai"]["mode"], "deep")
+        self.assertFalse(same(version(ai=deep), version(ai={**deep, "mode": "standard"})))
+
+    def test_old_app_keeps_deep_mode_of_the_same_request(self):
+        deep = {**request("Разбери подробно", NOW), "mode": "deep"}
+        theirs = version(ai=deep)
+        # Приложение до 0.8.1 шлёт тот же запрос без режима — режим остаётся.
+        old_copy = {k: v for k, v in deep.items() if k != "mode"}
+        result = merge(theirs, version(ai={**old_copy, "mode": None}, title="Правка"), theirs)
+        self.assertTrue(result.ok)
+        self.assertEqual(result.merged["ai"]["mode"], "deep")
+        self.assertEqual(result.merged["title"], "Правка")
+        # Новый запрос со старого приложения — обычный.
+        fresh = {**request("Другой вопрос", NOW + timedelta(minutes=1)), "mode": None}
+        self.assertEqual(merge(theirs, version(ai=fresh), theirs).merged["ai"]["mode"], "standard")
+        # Новое приложение выключило глубокий анализ (новый запрос) — так и будет.
+        plain = {**request("Разбери подробно", NOW + timedelta(minutes=2)), "mode": "standard"}
+        self.assertEqual(merge(theirs, version(ai=plain), theirs).merged["ai"]["mode"], "standard")
+
 
 def config(provider: str, **changes) -> Config:
     base = providers.default_config(provider)
@@ -86,12 +109,25 @@ class CallTests(unittest.TestCase):
         self.assertEqual(call.headers["Authorization"], "Bearer " + KEY)
         self.assertEqual(call.body["model"], "qwen4-notes")
         self.assertEqual(call.body["messages"][0], {"role": "system", "content": "система"})
-        self.assertEqual(call.body["max_tokens"], 8192)
         self.assertFalse(call.body["stream"])
         self.assertIn("temperature", call.body)
-        # Лишнего, на что сервер отвечал ошибкой, не шлём.
+        # Обычный режим (0.8.1): без рассуждений и с пределом 4096; reasoning_effort не шлём.
+        self.assertEqual(call.body["max_tokens"], 4096)
+        self.assertEqual(call.body["chat_template_kwargs"], {"enable_thinking": False})
         self.assertNotIn("reasoning_effort", call.body)
-        self.assertNotIn("chat_template_kwargs", call.body)
+
+    def test_home_server_deep_analysis(self):
+        home = config("home", base_url="https://ai.example.com/v1", model="qwen4-notes")
+        call = providers.build_call(home, "система", "задача", max_tokens=16384, thinking=True)
+        self.assertEqual(call.body["max_tokens"], 16384)
+        self.assertEqual(call.body["chat_template_kwargs"], {"enable_thinking": True})
+
+    def test_thinking_switch_is_only_for_home_server(self):
+        for provider in ("deepseek", "glm", "gemini", "claude"):
+            for thinking in (False, True):
+                body = providers.build_call(config(provider), "s", "u", thinking=thinking).body
+                self.assertNotIn("chat_template_kwargs", body, provider)
+                self.assertEqual(body["max_tokens"], providers.PRESETS[provider].max_tokens, provider)
 
     def test_home_server_without_key(self):
         home = config("home", base_url="https://ai.example.com/v1", model="m", key=None)
@@ -145,6 +181,53 @@ class ParseTests(unittest.TestCase):
             providers.parse(config("deepseek"), *reply(data))
         self.assertEqual(caught.exception.code, "length_empty")
         self.assertFalse(caught.exception.retry)
+
+    def test_diagnostics_are_numbers_only(self):
+        secret = "СЕКРЕТНОЕ РАССУЖДЕНИЕ " * 50
+        data = {"choices": [{"finish_reason": "length", "message": {"content": "", "reasoning_content": secret}}],
+                "usage": {"prompt_tokens": 812, "completion_tokens": 4096}}
+        home = config("home", base_url="https://x/v1", model="q")
+        with self.assertRaises(ProviderError) as caught:
+            providers.parse(home, *reply(data))
+        diag = caught.exception.diag
+        self.assertEqual((diag.finish_reason, diag.prompt_tokens, diag.completion_tokens, diag.reasoning_chars,
+                          diag.content_chars), ("length", 812, 4096, len(secret), 0))
+        line = diag.line()
+        self.assertIn("prompt_tokens=812", line)
+        self.assertIn("completion_tokens=4096", line)
+        self.assertIn("finish_reason=length", line)
+        self.assertIn(f"reasoning_content_chars={len(secret)}", line)
+        self.assertIn("content_chars=0", line)
+        self.assertNotIn("СЕКРЕТНОЕ", line)
+        self.assertNotIn(KEY, line)
+        # Ответ — тоже с показателями; странный finish_reason не попадает в журнал как есть.
+        data = {"choices": [{"finish_reason": "stop\nключ " + KEY, "message": {"content": "Готово"}}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 2}}
+        answer = providers.parse(home, *reply({"choices": [{"finish_reason": "stop", "message": {
+            "content": "Готово"}}], "usage": {"prompt_tokens": 5, "completion_tokens": 2}}))
+        self.assertEqual((answer.diag.content_chars, answer.diag.reasoning_chars), (6, 0))
+        with self.assertRaises(ProviderError) as caught:
+            providers.parse(home, *reply({"choices": [{"finish_reason": "x" * 80, "message": {"content": ""}}]}))
+        self.assertEqual(caught.exception.diag.finish_reason, "other")
+        self.assertNotIn(KEY, providers._diag(data["choices"][0]["finish_reason"], {}, ("a", "b"), 0, 0).line())
+
+    def test_reasoning_left_in_the_text(self):
+        home = config("home", base_url="https://x/v1", model="q")
+        # Незакрытый <think> — предел кончился посреди рассуждений: ответа нет.
+        data = {"choices": [{"finish_reason": "length", "message": {"content": "<think>долго думаю"}}]}
+        with self.assertRaises(ProviderError) as caught:
+            providers.parse(home, *reply(data))
+        self.assertEqual(caught.exception.code, "length_empty")
+        self.assertEqual(caught.exception.diag.reasoning_chars, len("долго думаю"))
+        # Шаблон Qwen открыл <think> сам: всё до </think> — рассуждения.
+        data = {"choices": [{"finish_reason": "stop", "message": {"content": "думаю…</think>\n\nОтвет"}}]}
+        self.assertEqual(providers.parse(home, *reply(data)).text, "Ответ")
+        # Пустой блок рассуждений обычного режима.
+        data = {"choices": [{"finish_reason": "stop", "message": {"content": "<think>\n\n</think>\n\nОтвет"}}]}
+        self.assertEqual(providers.parse(home, *reply(data)).text, "Ответ")
+        # У облаков «</think>» без начала — просто текст.
+        data = {"choices": [{"finish_reason": "stop", "message": {"content": "Тег </think> закрывает блок"}}]}
+        self.assertEqual(providers.parse(config("deepseek"), *reply(data)).text, "Тег </think> закрывает блок")
 
     def test_filtered_and_empty(self):
         for finish, code in (("content_filter", "filtered"), ("sensitive", "filtered"), ("stop", "empty")):
@@ -267,6 +350,73 @@ class TelegramTextTests(unittest.TestCase):
         self.assertIn("a &lt; b &amp; c", message)
         self.assertIn("обрезан", message)
         self.assertIn("ИИ не ответил", texts.ai_failed("Задача", "Ключ не подошёл"))
+
+
+class HomePlanTests(unittest.TestCase):
+    """Режимы и повторная попытка своего сервера (0.8.1)."""
+
+    def setUp(self):
+        self.cfg = types.SimpleNamespace(
+            ai_home_timeout=300, ai_cloud_timeout=600, ai_home_deep_max_tokens=16384, ai_home_deep_timeout=900,
+            ai_home_context_tokens=32768, ai_home_retry_max_tokens=32768,
+        )
+
+    def env(self, **values):
+        for name, value in values.items():
+            setattr(self.cfg, name, value)
+
+    def home(self):
+        return config("home", base_url="https://ai.example.com/v1", model="qwen4-notes")
+
+    def empty(self, prompt_tokens=812):
+        diag = providers.Diagnostics("length", prompt_tokens, 4096, 15000, 0)
+        return ProviderError("length_empty", "нет ответа", False, diag=diag)
+
+    def test_modes_only_for_home_server(self):
+        self.env(ai_home_deep_max_tokens=16384, ai_home_deep_timeout=900, ai_home_timeout=300)
+        standard = service.plan_for(self.home(), False, self.cfg)
+        self.assertEqual((standard.mode, standard.max_tokens, standard.thinking, standard.timeout),
+                         ("standard", 4096, False, 300))
+        deep = service.plan_for(self.home(), True, self.cfg)
+        self.assertEqual((deep.mode, deep.max_tokens, deep.thinking, deep.timeout), ("deep", 16384, True, 900))
+        cloud = service.plan_for(config("deepseek"), True, self.cfg)
+        self.assertEqual((cloud.mode, cloud.max_tokens, cloud.thinking), ("standard", None, False))
+
+    def test_one_retry_without_reasoning_and_with_a_bigger_limit(self):
+        self.env(ai_home_context_tokens=400000, ai_home_retry_max_tokens=32768)
+        standard = service.plan_for(self.home(), False, self.cfg)
+        again = service.retry_plan(self.home(), standard, self.empty(), "s", "u", self.cfg)
+        self.assertEqual((again.max_tokens, again.thinking, again.timeout), (8192, False, standard.timeout))
+        deep = service.plan_for(self.home(), True, self.cfg)
+        again = service.retry_plan(self.home(), deep, self.empty(), "s", "u", self.cfg)
+        self.assertEqual((again.max_tokens, again.thinking, again.mode), (32768, False, "deep"))
+
+    def test_retry_only_if_the_context_allows(self):
+        self.env(ai_home_context_tokens=8192)
+        standard = service.plan_for(self.home(), False, self.cfg)
+        # Окно 8192, запрос занял 5000: больше 4096 не поместить — повтор бессмыслен.
+        self.assertIsNone(service.retry_plan(self.home(), standard, self.empty(5000), "s", "u", self.cfg))
+        # Запрос короткий — предел растёт, сколько позволяет окно.
+        again = service.retry_plan(self.home(), standard, self.empty(1000), "s", "u", self.cfg)
+        self.assertEqual(again.max_tokens, 8192 - 1000 - service.CONTEXT_RESERVE)
+        # Глубокий анализ: выключить рассуждения стоит и без роста предела, но не впритык.
+        deep = service.plan_for(self.home(), True, self.cfg)
+        self.assertEqual(service.retry_plan(self.home(), deep, self.empty(5000), "s", "u", self.cfg).max_tokens,
+                         8192 - 5000 - service.CONTEXT_RESERVE)
+        self.assertIsNone(service.retry_plan(self.home(), deep, self.empty(7600), "s", "u", self.cfg))
+        # Сервер не сказал, сколько занял запрос, — оценка по длине текста.
+        unknown = ProviderError("length_empty", "нет ответа", False, diag=providers.Diagnostics("length", None,
+                                                                                              None, 10, 0))
+        self.assertIsNone(service.retry_plan(self.home(), standard, unknown, "с" * 4000, "у" * 4000, self.cfg))
+
+    def test_no_retry_for_other_errors_and_clouds(self):
+        standard = service.plan_for(self.home(), False, self.cfg)
+        for code in ("empty", "filtered", "http_500", "bad_json"):
+            error = ProviderError(code, "x", False, diag=self.empty().diag)
+            self.assertIsNone(service.retry_plan(self.home(), standard, error, "s", "u", self.cfg), code)
+        cloud = config("deepseek")
+        cloud_plan = service.plan_for(cloud, False, self.cfg)
+        self.assertIsNone(service.retry_plan(cloud, cloud_plan, self.empty(), "s", "u", self.cfg))
 
 
 class ScheduleTests(unittest.TestCase):

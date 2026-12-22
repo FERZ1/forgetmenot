@@ -220,8 +220,8 @@ impl Alert {
     }
 }
 
-/// Запрос к ИИ из задачи (этап 7). Новый id — новый запрос: поменяли текст или
-/// модель, нажали «Спросить ещё раз». `provider` пустой — модель по умолчанию.
+/// Запрос к ИИ из задачи (этап 7). Новый id — новый запрос: поменяли текст,
+/// модель или режим, нажали «Спросить ещё раз». `provider` пустой — модель по умолчанию.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiRequest {
@@ -234,6 +234,22 @@ pub struct AiRequest {
     /// Когда задан, мс.
     #[serde(default)]
     pub at: i64,
+    /// 0.8.1: «deep» — глубокий анализ своей нейросетью (с рассуждениями), иначе
+    /// «standard». Облака режим не замечают.
+    #[serde(default = "standard_mode")]
+    pub mode: String,
+}
+
+pub const AI_MODE_STANDARD: &str = "standard";
+pub const AI_MODE_DEEP: &str = "deep";
+
+fn standard_mode() -> String {
+    AI_MODE_STANDARD.into()
+}
+
+/// Режим одним из двух: всё, кроме «deep», — обычный.
+pub fn ai_mode(raw: &str) -> String {
+    if raw == AI_MODE_DEEP { AI_MODE_DEEP } else { AI_MODE_STANDARD }.into()
 }
 
 impl AiRequest {
@@ -248,6 +264,7 @@ impl AiRequest {
             provider: self.provider.clone().filter(|p| AI_PROVIDERS.contains(&p.as_str())),
             id: self.id.clone(),
             at: self.at,
+            mode: ai_mode(&self.mode),
         })
     }
 }

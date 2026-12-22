@@ -83,16 +83,21 @@ const moment = (ms: number) => `${F.shortDate(dayOf(ms))}, ${F.time(ms)}`;
 export function AiFields({
   prompt,
   provider,
+  deep,
   had,
   onPrompt,
   onProvider,
+  onDeep,
 }: {
   prompt: string;
   provider: AiProviderId | null;
+  /** Глубокий анализ (0.8.1): своя нейросеть рассуждает перед ответом. */
+  deep: boolean;
   /** У записи уже был запрос: поле показываем, даже если ИИ сейчас выключен. */
   had: boolean;
   onPrompt: (text: string) => void;
   onProvider: (id: AiProviderId | null) => void;
+  onDeep: (deep: boolean) => void;
 }) {
   const state = useAiState();
   if (!state?.enabled && !had && !prompt) return null;
@@ -123,6 +128,15 @@ export function AiFields({
         </div>
       )}
       {asking && state?.enabled && options.length === 0 && <div className="hint">{t("ai_none_ready")}</div>}
+      {asking && A.deepAvailable(provider, state) && (
+        <>
+          <label className="radio ai-deep">
+            <input type="checkbox" checked={deep} onChange={(e) => onDeep(e.target.checked)} />
+            <span>{t("ai_deep")}</span>
+          </label>
+          <div className="hint">{t("ai_deep_hint")}</div>
+        </>
+      )}
       {asking && A.isCloud(target) && <div className="hint">{t("ai_cloud_note", A.providerTitle(state, target))}</div>}
       <div className="hint">{!asking && had ? t("ai_cleared") : t("ai_prompt_hint")}</div>
     </>
@@ -181,6 +195,7 @@ export function AiBlock({ item }: { item: Item }) {
         <span className="ai-name">{t("ai_answer_title")}</span>
         {answer && <span className="ai-meta">{F.deadline(answer.at, now)}</span>}
       </div>
+      {item.ai.mode === "deep" && <div className="ai-mode">{t("ai_deep_label")}</div>}
       <div className="ai-prompt" title={item.ai.prompt}>
         {t("ai_your_request", item.ai.prompt)}
       </div>

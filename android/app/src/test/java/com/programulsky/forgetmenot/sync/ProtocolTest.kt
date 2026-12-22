@@ -3,6 +3,7 @@ package com.programulsky.forgetmenot.sync
 import com.programulsky.forgetmenot.domain.AiProviderChange
 import com.programulsky.forgetmenot.domain.AiRequest
 import com.programulsky.forgetmenot.domain.AiResult
+import com.programulsky.forgetmenot.domain.AiRules
 import com.programulsky.forgetmenot.domain.Alert
 import com.programulsky.forgetmenot.domain.Attachment
 import com.programulsky.forgetmenot.domain.ChecklistEntry
@@ -411,6 +412,23 @@ class ProtocolTest {
         // Сервер до этапа 7 и запись без запроса — пусто.
         assertNull(Protocol.contentOf(JSONObject("""{"title":"x"}""")).ai)
         assertNull(Protocol.contentOf(JSONObject("""{"title":"x","ai":null,"ai_result":null}""")).aiResult)
+    }
+
+    @Test
+    fun deepAnalysisModeGoesBothWays() {
+        val at = Instant.parse("2026-12-21T09:00:00Z")
+        val request = AiRequest("План", "home", "r1", at, mode = AiRules.DEEP)
+        val item = Item(id = "x", title = "Сборка", createdAt = Instant.EPOCH, ai = request)
+        assertEquals("deep", Protocol.itemJson(item).getJSONObject("ai").getString("mode"))
+        val standard = item.copy(ai = request.copy(mode = AiRules.STANDARD))
+        assertEquals("standard", Protocol.itemJson(standard).getJSONObject("ai").getString("mode"))
+        // Сервер 0.8.1 присылает режим, сервер до 0.8.1 — нет: обычный. Неизвестный — обычный.
+        fun parsed(extra: String) = Protocol.contentOf(
+            JSONObject("{\"title\":\"x\",\"ai\":{\"prompt\":\"План\",\"id\":\"r1\",\"at\":\"2026-12-21T09:00:00Z\"$extra}}"),
+        ).ai
+        assertEquals(AiRules.DEEP, parsed(",\"mode\":\"deep\"")?.mode)
+        assertEquals(AiRules.STANDARD, parsed("")?.mode)
+        assertEquals(AiRules.STANDARD, parsed(",\"mode\":\"turbo\"")?.mode)
     }
 
     @Test

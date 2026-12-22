@@ -165,14 +165,14 @@ def _ai_to_payload(ai: dict[str, Any]) -> Optional[dict[str, Any]]:
     if not ai:
         return None
     return {"prompt": ai["prompt"], "provider": ai.get("provider"), "id": str(ai["id"]),
-            "at": ai["at"].isoformat()}
+            "at": ai["at"].isoformat(), "mode": "deep" if ai.get("mode") == "deep" else "standard"}
 
 
 def _ai_from_payload(value: Optional[dict[str, Any]]) -> dict[str, Any]:
     if not value:
         return {}
     return {"prompt": value["prompt"], "provider": value.get("provider"), "id": str(value["id"]),
-            "at": _when(value["at"])}
+            "at": _when(value["at"]), "mode": "deep" if value.get("mode") == "deep" else "standard"}
 
 
 def _ai_result_out(value: Optional[dict[str, Any]]) -> Optional[AiResult]:
@@ -203,6 +203,8 @@ def _from_in(item: SyncItemIn) -> dict[str, Any]:
     if "ai" in item.model_fields_set:
         ai: Optional[dict[str, Any]] = {} if item.ai is None else {
             "prompt": item.ai.prompt, "provider": item.ai.provider, "id": str(item.ai.id), "at": item.ai.at,
+            # Нет поля — приложение до 0.8.1: режим возьмётся у того же запроса на сервере.
+            "mode": item.ai.mode if "mode" in item.ai.model_fields_set else None,
         }
     else:
         ai = None  # устройство о запросах к ИИ не знает (приложение до этапа 7)

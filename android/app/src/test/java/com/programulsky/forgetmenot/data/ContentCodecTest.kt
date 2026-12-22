@@ -3,6 +3,7 @@ package com.programulsky.forgetmenot.data
 import com.programulsky.forgetmenot.domain.AiAnswer
 import com.programulsky.forgetmenot.domain.AiRequest
 import com.programulsky.forgetmenot.domain.AiResult
+import com.programulsky.forgetmenot.domain.AiRules
 import com.programulsky.forgetmenot.domain.Alert
 import com.programulsky.forgetmenot.domain.Attachment
 import com.programulsky.forgetmenot.domain.ChecklistEntry
@@ -112,6 +113,21 @@ class ContentCodecTest {
         assertEquals(null, ContentCodec.decode("""{"ai":{"prompt":"x","id":"","at":1}}""").ai)
         assertEquals(null, ContentCodec.decode("""{"ai":{"prompt":"  ","id":"r","at":1}}""").ai)
         assertFalse(parts.isEmpty)
+    }
+
+    @Test
+    fun aiModeRoundTripAndUpgrade() {
+        val at = Instant.parse("2026-12-21T09:00:00Z")
+        val deep = ContentParts(ai = AiRequest("Разбери план", "home", "r1", at, mode = AiRules.DEEP))
+        assertEquals(deep, ContentCodec.decode(ContentCodec.encode(deep)))
+        // Запись до 0.8.1 режима не знает — обычный.
+        assertEquals(AiRules.STANDARD, ContentCodec.decode("""{"ai":{"prompt":"x","id":"r","at":1}}""").ai?.mode)
+        // Переход на 0.8.1: тот же запрос — режим с сервера (прежнее приложение его
+        // не знало и считало обычным), другой запрос — свой.
+        val local = ContentParts(ai = AiRequest("Разбери план", "home", "r1", at))
+        assertEquals(AiRules.DEEP, mergeContent(deep, local).ai?.mode)
+        val mine = ContentParts(ai = AiRequest("Новый вопрос", "home", "r2", at))
+        assertEquals(mine.ai, mergeContent(deep, mine).ai)
     }
 
     @Test

@@ -59,12 +59,16 @@ export const MAX_AI_PROMPT = 20_000;
 /** Предел описания — как у ядра (model.rs MAX_BODY) и сервера. */
 export const MAX_BODY = 100_000;
 
+/** Режим запроса (0.8.1): deep — глубокий анализ своей нейросетью, с рассуждениями. */
+export type AiMode = "standard" | "deep";
+
 export interface AiRequest {
   prompt: string;
   /** null — модель по умолчанию из настроек. */
   provider: AiProviderId | null;
   id: string;
   at: number;
+  mode: AiMode;
 }
 
 export interface AiAnswer {

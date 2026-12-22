@@ -158,6 +158,10 @@ services:
       AI_CLOUD_TIMEOUT_SECONDS: ${AI_CLOUD_TIMEOUT_SECONDS:-600}
       AI_WAIT_DAYS: ${AI_WAIT_DAYS:-7}
       AI_PRIVATE_HOSTS: ${AI_PRIVATE_HOSTS:-}
+      AI_HOME_CONTEXT_TOKENS: ${AI_HOME_CONTEXT_TOKENS:-32768}
+      AI_HOME_DEEP_MAX_TOKENS: ${AI_HOME_DEEP_MAX_TOKENS:-16384}
+      AI_HOME_DEEP_TIMEOUT_SECONDS: ${AI_HOME_DEEP_TIMEOUT_SECONDS:-900}
+      AI_HOME_RETRY_MAX_TOKENS: ${AI_HOME_RETRY_MAX_TOKENS:-32768}
       TZ: ${DEFAULT_TIMEZONE:-Europe/Moscow}
     # Ключ нужен, чтобы расшифровать задачу и ключ провайдера. Поэтому, как и
     # api, — без подкачки и без дампов памяти при падении.

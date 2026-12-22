@@ -660,7 +660,12 @@ impl Repo {
             money: local.money.clone().or_else(|| server.money.clone()),
             alert: if local.alert == Alert::Quiet { Alert::Quiet } else { server.alert },
             // Запрос к ИИ (этап 7) — так же; ответ пишет только сервер.
-            ai: local.ai.clone().or_else(|| server.ai.clone()),
+            // Тот же запрос — каким его знает сервер: версия до 0.8.1 не хранила режим.
+            ai: match (&local.ai, &server.ai) {
+                (Some(mine), Some(theirs)) if mine.id == theirs.id => Some(theirs.clone()),
+                (Some(mine), _) => Some(mine.clone()),
+                (None, theirs) => theirs.clone(),
+            },
             ai_result: server.ai_result.clone().or_else(|| local.ai_result.clone()),
             // Сервер (этап 8) — свой, если завели уже после обновления; иначе — серверный.
             server: local.server.clone().or_else(|| server.server.clone()),
@@ -742,9 +747,9 @@ impl Repo {
 /// Сдвиг мест своих пунктов чек-листа при объединении с серверными: они встают после.
 const LOCAL_AFTER: i32 = 1_000_000;
 
-/// Запрос к ИИ после правки: прежний, если текст и модель те же; новый (свой id и
-/// время) — если поменяли; никакого — если текст стёрли.
-/// Экран присылает только текст и модель — id и время здесь не важны.
+/// Запрос к ИИ после правки: прежний, если текст, модель и режим те же; новый (свой
+/// id и время) — если поменяли; никакого — если текст стёрли.
+/// Экран присылает только текст, модель и режим — id и время здесь не важны.
 fn new_request(before: Option<&AiRequest>, wanted: Option<&AiRequest>, now: i64) -> Option<AiRequest> {
     let wanted = wanted?;
     let prompt = take_chars(wanted.prompt.trim(), MAX_AI_PROMPT);
@@ -752,9 +757,10 @@ fn new_request(before: Option<&AiRequest>, wanted: Option<&AiRequest>, now: i64)
         return None;
     }
     let provider = wanted.provider.clone().filter(|p| AI_PROVIDERS.contains(&p.as_str()));
+    let mode = crate::model::ai_mode(&wanted.mode);
     match before {
-        Some(old) if old.prompt == prompt && old.provider == provider => Some(old.clone()),
-        _ => Some(AiRequest { prompt, provider, id: Uuid::new_v4().to_string(), at: now }),
+        Some(old) if old.prompt == prompt && old.provider == provider && old.mode == mode => Some(old.clone()),
+        _ => Some(AiRequest { prompt, provider, id: Uuid::new_v4().to_string(), at: now, mode }),
     }
 }
 
@@ -927,7 +933,8 @@ mod tests {
 
     fn asking(prompt: &str) -> Content {
         Content {
-            ai: Some(AiRequest { prompt: prompt.into(), provider: None, id: "из-экрана".into(), at: 0 }),
+            ai: Some(AiRequest { prompt: prompt.into(), provider: None, id: "из-экрана".into(), at: 0,
+                                 mode: "standard".into() }),
             ..Content::default()
         }
     }
@@ -956,14 +963,28 @@ mod tests {
         r.put(&other_model).unwrap();
         assert_ne!(r.get(&item.id).unwrap().unwrap().content.ai.unwrap().id, second.id);
 
-        // «Спросить ещё раз» — тот же текст, новый id.
+        // Глубокий анализ — тоже новый запрос (0.8.1); режим не теряется при правке.
+        let mut deep = r.get(&item.id).unwrap().unwrap();
+        let before_deep = deep.content.ai.clone().unwrap();
+        deep.content.ai.as_mut().unwrap().mode = "deep".into();
+        r.put(&deep).unwrap();
+        let deep_request = r.get(&item.id).unwrap().unwrap().content.ai.unwrap();
+        assert_ne!(deep_request.id, before_deep.id);
+        assert_eq!(deep_request.mode, "deep");
+        r.put(&Item { title: "Собрать ПК Сидорову".into(), ..r.get(&item.id).unwrap().unwrap() }).unwrap();
+        assert_eq!(r.get(&item.id).unwrap().unwrap().content.ai.unwrap(), deep_request);
+
+        // «Спросить ещё раз» — тот же текст и режим, новый id.
         let (_, again) = r.ai_ask_again(&item.id, 99).unwrap().unwrap();
         let asked = again.content.ai.unwrap();
         assert_eq!((asked.prompt.as_str(), asked.provider.as_deref(), asked.at), ("Подбери видеокарту", Some("claude"), 99));
+        assert_eq!(asked.mode, "deep");
+        assert_ne!(asked.id, deep_request.id);
 
         // Стёрли текст — запроса нет.
         let mut cleared = r.get(&item.id).unwrap().unwrap();
-        cleared.content.ai = Some(AiRequest { prompt: "   ".into(), provider: None, id: "x".into(), at: 1 });
+        cleared.content.ai = Some(AiRequest { prompt: "   ".into(), provider: None, id: "x".into(), at: 1,
+                                              mode: "standard".into() });
         r.put(&cleared).unwrap();
         assert!(r.get(&item.id).unwrap().unwrap().content.ai.is_none());
         assert!(r.ai_ask_again(&item.id, 100).unwrap().is_none());
@@ -1151,6 +1172,22 @@ mod tests {
         r.set_content_from_server(&item.id, &Content::default()).unwrap();
         let row = r.raw(&item.id).unwrap().unwrap();
         assert!(row.item.content.checklist.is_empty() && row.rev == 4);
+    }
+
+    #[test]
+    fn ai_mode_comes_from_the_server_on_upgrade() {
+        let (r, _rx) = repo();
+        let item = r.create("Сборка", "", None, Priority::Normal, &[], &asking("Разбери подробно"), 1).unwrap();
+        let mine = item.content.ai.clone().unwrap();
+        // Версия до 0.8.1 не знала режима: у того же запроса он — серверный.
+        let deep = AiRequest { mode: "deep".into(), ..mine.clone() };
+        let server = Content { ai: Some(deep.clone()), ..Content::default() };
+        assert!(r.merge_content_from_server(&item.id, &server).unwrap());
+        assert_eq!(r.get(&item.id).unwrap().unwrap().content.ai, Some(deep));
+        // Другой запрос сервера свой не вытесняет: его задали здесь уже после обновления.
+        let other = Content { ai: Some(AiRequest { id: "чужой".into(), ..mine.clone() }), ..Content::default() };
+        assert!(!r.merge_content_from_server(&item.id, &other).unwrap());
+        assert_eq!(r.get(&item.id).unwrap().unwrap().content.ai.unwrap().id, mine.id);
     }
 
     #[test]

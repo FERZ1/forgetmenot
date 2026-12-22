@@ -2,7 +2,7 @@
 // Состояние настроек ИИ приходит с сервера (команда ai_state); здесь — только
 // чистые правила, их проверяет ai.test.ts.
 
-import type { AiAnswer, AiProviderId, AiState, Item } from "./types";
+import type { AiAnswer, AiMode, AiProviderId, AiRequest, AiState, Item } from "./types";
 import { AI_PROVIDERS } from "./types";
 
 /** Что сейчас с запросом задачи — для карточки. */
@@ -79,6 +79,28 @@ export function choosableProviders(state: AiState | null, selected: AiProviderId
 /** Модель, к которой уйдёт запрос: выбранная или по умолчанию. */
 export const targetProvider = (selected: AiProviderId | null, state: AiState | null): AiProviderId =>
   selected ?? state?.defaultProvider ?? "home";
+
+/** Глубокий анализ (0.8.1) — только у своей нейросети: облака его не замечают. */
+export const deepAvailable = (selected: AiProviderId | null, state: AiState | null): boolean =>
+  targetProvider(selected, state) === "home";
+
+/**
+ * Режим, с которым запрос уходит: глубокий — только если его выбрали и модель своя.
+ * Запрос прежний (`before` с тем же текстом и моделью), а модель по умолчанию стала
+ * облачной — режим остаётся: облако его не замечает, а смена режима задала бы
+ * вопрос заново при любой правке задачи.
+ */
+export function modeToSave(
+  deep: boolean,
+  selected: AiProviderId | null,
+  state: AiState | null,
+  before: AiRequest | null = null,
+  prompt = "",
+): AiMode {
+  if (deepAvailable(selected, state)) return deep ? "deep" : "standard";
+  const same = before !== null && before.prompt === prompt.trim() && (before.provider ?? null) === selected;
+  return same && before.mode === "deep" ? "deep" : "standard";
+}
 
 /**
  * Ответ в конец описания задачи — отдельным разделом с моделью и временем, чтобы

@@ -94,7 +94,7 @@ function answered(prompt: string, text: string, at: number): Pick<Item, "ai" | "
   const id = uid();
   const answer: AiAnswer = { requestId: id, prompt, text, provider: "home", model: "qwen4-notes", finish: "stop", at: at + 40_000, tokensIn: 812, tokensOut: 356 };
   return {
-    ai: { prompt, provider: null, id, at },
+    ai: { prompt, provider: null, id, at, mode: "standard" },
     aiResult: { requestId: id, status: "done", error: null, provider: "home", updatedAt: at + 40_000, answer },
   };
 }
@@ -102,7 +102,7 @@ function answered(prompt: string, text: string, at: number): Pick<Item, "ai" | "
 function waiting(prompt: string, at: number): Pick<Item, "ai" | "aiResult"> {
   const id = uid();
   return {
-    ai: { prompt, provider: null, id, at },
+    ai: { prompt, provider: null, id, at, mode: "deep" },
     aiResult: {
       requestId: id,
       status: "waiting",
@@ -132,8 +132,9 @@ function nextRequest(before: AiRequest | null, wanted: Partial<AiRequest> | null
   const prompt = (wanted?.prompt ?? "").trim();
   if (!prompt) return null;
   const provider = (wanted?.provider ?? null) as AiProviderId | null;
-  if (before && before.prompt === prompt && before.provider === provider) return before;
-  return { prompt, provider, id: uid(), at: Date.now() };
+  const mode = wanted?.mode === "deep" ? "deep" : "standard";
+  if (before && before.prompt === prompt && before.provider === provider && before.mode === mode) return before;
+  return { prompt, provider, id: uid(), at: Date.now(), mode };
 }
 
 /** Макет ответа сервера: очередь, работа, готово. */

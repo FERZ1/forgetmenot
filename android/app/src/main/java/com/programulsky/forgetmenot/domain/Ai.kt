@@ -4,15 +4,18 @@ import java.time.Instant
 import java.util.UUID
 
 /**
- * Запрос к ИИ из задачи (этап 7). Новый [id] — новый запрос: поменяли текст или
- * модель, нажали «Спросить ещё раз». [provider] null — модель по умолчанию из
- * настроек. Отвечает сервер; телефон только задаёт вопрос и показывает ответ.
+ * Запрос к ИИ из задачи (этап 7). Новый [id] — новый запрос: поменяли текст,
+ * модель или режим, нажали «Спросить ещё раз». [provider] null — модель по
+ * умолчанию из настроек. [mode] (0.8.1) — «deep»: глубокий анализ своей
+ * нейросетью, с рассуждениями; облака его не замечают. Отвечает сервер; телефон
+ * только задаёт вопрос и показывает ответ.
  */
 data class AiRequest(
     val prompt: String,
     val provider: String? = null,
     val id: String,
     val at: Instant,
+    val mode: String = AiRules.STANDARD,
 )
 
 /** Последний полученный ответ — вместе с запросом, на который он отвечал. */
@@ -104,6 +107,8 @@ data class AiView(
  */
 object AiRules {
     const val HOME = "home"
+    const val STANDARD = "standard"
+    const val DEEP = "deep"
     val PROVIDERS = listOf(HOME, "deepseek", "glm", "gemini", "claude")
     const val MAX_PROMPT = 20_000
 
@@ -125,12 +130,15 @@ object AiRules {
         if (request == null || request.id.isEmpty()) return null
         val prompt = ContentRules.take(request.prompt.trim(), MAX_PROMPT).trim()
         if (prompt.isEmpty()) return null
-        return request.copy(prompt = prompt, provider = request.provider?.takeIf { isProvider(it) })
+        return request.copy(prompt = prompt, provider = request.provider?.takeIf { isProvider(it) }, mode = mode(request.mode))
     }
 
+    /** Режим одним из двух: всё, кроме «deep», — обычный. */
+    fun mode(raw: String?): String = if (raw == DEEP) DEEP else STANDARD
+
     /**
-     * Запрос после правки. Тот же текст и та же модель — прежний запрос (тот же
-     * id: ИИ заново не спрашивают), иначе — новый, с новым id и временем.
+     * Запрос после правки. Тот же текст, та же модель и тот же режим — прежний
+     * запрос (тот же id: ИИ заново не спрашивают), иначе — новый, с новым id и временем.
      */
     fun next(
         before: AiRequest?,
@@ -138,15 +146,42 @@ object AiRules {
         provider: String?,
         now: Instant,
         newId: () -> String = { UUID.randomUUID().toString() },
+        mode: String? = STANDARD,
     ): AiRequest? {
         val text = ContentRules.take(prompt.orEmpty().trim(), MAX_PROMPT).trim()
         if (text.isEmpty()) return null
         val model = provider?.takeIf { isProvider(it) }
-        if (before != null && before.id.isNotEmpty() && before.prompt == text && before.provider == model) return before
-        return AiRequest(prompt = text, provider = model, id = newId(), at = now)
+        val wanted = mode(mode)
+        if (before != null && before.id.isNotEmpty() && before.prompt == text && before.provider == model &&
+            before.mode == wanted
+        ) {
+            return before
+        }
+        return AiRequest(prompt = text, provider = model, id = newId(), at = now, mode = wanted)
     }
 
-    /** «Спросить ещё раз»: тот же текст и модель, новый id. */
+    /** Глубокий анализ (0.8.1) — только у своей нейросети: выбранной или по умолчанию. */
+    fun deepAvailable(selected: String?, state: AiState?): Boolean = target(selected, state) == HOME
+
+    /**
+     * Режим, с которым запрос уходит: глубокий — только если его выбрали и модель своя.
+     * Запрос прежний ([before] с тем же текстом и моделью), а модель по умолчанию
+     * стала облачной — режим остаётся: облако его не замечает, а смена режима
+     * задала бы вопрос заново при любой правке задачи.
+     */
+    fun modeToSave(
+        deep: Boolean,
+        selected: String?,
+        state: AiState?,
+        before: AiRequest? = null,
+        prompt: String = "",
+    ): String {
+        if (deepAvailable(selected, state)) return if (deep) DEEP else STANDARD
+        val same = before != null && before.prompt == prompt.trim() && before.provider == selected
+        return if (same) mode(before?.mode) else STANDARD
+    }
+
+    /** «Спросить ещё раз»: тот же текст, модель и режим, новый id. */
     fun askAgain(request: AiRequest, now: Instant, newId: () -> String = { UUID.randomUUID().toString() }): AiRequest =
         request.copy(id = newId(), at = now)
 

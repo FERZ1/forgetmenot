@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import threading
 import time
@@ -28,6 +29,8 @@ from ..db import connection
 from ..keys import data_key
 from ..schemas import AiProvider
 from .deps import Caller, current_caller
+
+log = logging.getLogger("fmn.ai")
 
 router = APIRouter(tags=["ИИ"])
 
@@ -189,6 +192,8 @@ def test_provider(provider: AiProvider, caller: Caller = Depends(current_caller)
         return AiTestResult(ok=False, error=f"{config.title} не настроен: нужен адрес, модель и ключ.")
     if not _allow_test(str(caller.user_id)):
         return AiTestResult(ok=False, error=f"Не больше {TESTS_PER_HOUR} проверок в час — попробуйте позже.")
+    # Свой сервер проверяется обычным режимом (без рассуждений) — так видно, что он
+    # принимает chat_template_kwargs, с которым пойдут настоящие запросы.
     call = providers.build_call(
         config, "Ты проверяешь связь. Отвечай очень коротко.",
         "Ответь одним словом по-русски: работает?", max_tokens=2048,
@@ -201,6 +206,8 @@ def test_provider(provider: AiProvider, caller: Caller = Depends(current_caller)
     except net.NetError as exc:
         return AiTestResult(ok=False, error=exc.message)
     except providers.ProviderError as exc:
+        log.info("проверка ИИ %s — %s; %s", provider, exc.code, exc.diag.line() if exc.diag else "ответа нет")
         return AiTestResult(ok=False, error=exc.message)
+    log.info("проверка ИИ %s — ok; %s", provider, answer.diag.line() if answer.diag else "показателей нет")
     return AiTestResult(ok=True, text=answer.text[:200], model=answer.model,
                         ms=int((time.monotonic() - started) * 1000))
