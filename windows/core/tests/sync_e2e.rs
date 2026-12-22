@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use chrono::NaiveTime;
 use fmn_core::account::MemoryTokens;
-use fmn_core::model::{AiRequest, Alert, Content, Item, Money, Priority, Status};
+use fmn_core::model::{AiRequest, Alert, Content, Item, Money, Priority, ServerInfo, Status};
 use fmn_core::protocol::AiProviderChange;
 use fmn_core::reminders::QuietHours;
 use fmn_core::repeat::{Freq, Repeat};
@@ -404,6 +404,46 @@ async fn two_devices_against_real_server() {
     let back = get(&phone, &question.id).unwrap();
     ok!(back.content.ai.map(|a| a.id) == Some(asked.id) && back.content.ai_result.is_some(),
         "запрос и его состояние вернулись на телефон");
+
+    // 10п. Сервер (этап 8): платёж становится сервером той же записью — без дублей;
+    // поля сервера доезжают до компьютера, правка IP на компьютере — до телефона,
+    // «Оплачено» оставляет сервер сервером, а трата сервером не становится.
+    let node = ServerInfo {
+        group: "ВПН".into(),
+        hosting: "Hostoff".into(),
+        location: "Нидерланды".into(),
+        ip: "203.0.113.10".into(),
+        specs: "2 CPU / 4 RAM / 60 SSD".into(),
+        panel: "https://my.hostoff.example/servers/42".into(),
+    };
+    edit(&phone, &payment.id, |i| i.content.server = Some(node.clone()));
+    phone.sync.sync_now().await;
+    pc.sync.sync_now().await;
+    let on_pc = get(&pc, &payment.id).unwrap();
+    ok!(on_pc.content.server.as_ref() == Some(&node) && on_pc.content.money.is_some(), "платёж стал сервером и доехал до компьютера");
+    edit(&pc, &payment.id, |i| i.content.server.as_mut().unwrap().ip = "203.0.113.12".into());
+    pc.sync.sync_now().await;
+    phone.sync.sync_now().await;
+    ok!(get(&phone, &payment.id).unwrap().content.server.map(|s| s.ip) == Some("203.0.113.12".into()),
+        "правка сервера на компьютере доехала до телефона");
+    let paid = phone.repo.complete(&payment.id, now_ms()).unwrap().unwrap();
+    phone.sync.sync_now().await;
+    pc.sync.sync_now().await;
+    let expense = get(&pc, paid.expense.as_deref().unwrap()).unwrap();
+    ok!(get(&pc, &payment.id).unwrap().content.server.is_some() && expense.content.server.is_none(),
+        "«Оплачено» у сервера: сервер остался, трата — не сервер");
+
+    // 10р. Переход с версии без серверов: правка сразу после обновления не стирает сервер.
+    let mut old = phone.repo.raw(&payment.id).unwrap().unwrap();
+    old.item.content.server = None;
+    phone.store.upsert(&old).unwrap();
+    phone.store.kv_set("content_version", "7").unwrap();
+    edit(&phone, &payment.id, |i| i.body = "нода для друзей".into());
+    phone.sync.sync_now().await;
+    pc.sync.sync_now().await;
+    let on_pc = get(&pc, &payment.id).unwrap();
+    ok!(on_pc.body == "нода для друзей" && on_pc.content.server.is_some(), "правка после перехода не стёрла сервер");
+    ok!(get(&phone, &payment.id).unwrap().content.server.is_some(), "сервер вернулся на телефон");
 
     // 11. Компьютер отключили: «нужен вход», после входа всё на месте.
     let pc_device = pc.account.current().unwrap().state.device_id;

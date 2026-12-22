@@ -6,7 +6,7 @@ function item(id: string, extra: Partial<Item> = {}): Item {
   return {
     id, title: id, body: "", deadlineAt: null, status: "planned", priority: "normal", reminders: [],
     createdAt: 0, updatedAt: 0, completedAt: null, deletedAt: null, snoozeAt: null,
-    categoryIds: [], tags: [], checklist: [], attachments: [], repeat: null, history: [], money: null, alert: "ring", ai: null, aiResult: null, ...extra,
+    categoryIds: [], tags: [], checklist: [], attachments: [], repeat: null, history: [], money: null, alert: "ring", ai: null, aiResult: null, server: null, ...extra,
   };
 }
 
@@ -38,5 +38,11 @@ describe("поиск", () => {
     expect(inCategory(items, "c1").map((i) => i.id)).toEqual(["Собрать ПК Иванову"]);
     expect(categoryCounts(items).get("c1")).toBe(1);
     expect(knownTags([...items, item("x", { tags: ["пк", "клиент"] })])).toEqual(["ПК", "клиент"]);
+  });
+
+  it("сервер находится по хостингу, стране, адресу и характеристикам", () => {
+    const server = item("NL-1", { server: { group: "ВПН", hosting: "Hostoff", location: "Нидерланды", ip: "203.0.113.10", specs: "2 CPU", panel: "" } });
+    const all = [...items, server];
+    for (const q of ["hostoff", "нидерланды", "203.0.113.10", "впн 2 cpu"]) expect(search(all, [shop], q).map((i) => i.id)).toEqual(["NL-1"]);
   });
 });

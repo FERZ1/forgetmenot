@@ -5,6 +5,7 @@ import * as D from "../../lib/domain";
 import * as F from "../../lib/format";
 import { plural, t } from "../../lib/i18n";
 import { dayOf } from "../../lib/time";
+import { serversVisible } from "../../lib/servers";
 import type { Item } from "../../lib/types";
 import { useApp } from "../App";
 import { call } from "../../lib/backend";
@@ -201,6 +202,9 @@ export function Home() {
               <hr />
               <button onClick={() => (close(), push({ name: "calendar" }))}>{t("calendar")}</button>
               <button onClick={() => (close(), push({ name: "payments" }))}>{t("payments_title")}</button>
+              {serversVisible(snap.settings.servers, snap.items) && (
+                <button onClick={() => (close(), push({ name: "servers" }))}>{t("servers_title")}</button>
+              )}
               <button onClick={() => (close(), push({ name: "categories" }))}>{t("categories")}</button>
               <button onClick={() => (close(), push({ name: "notes" }))}>{t("nav_notes")}</button>
               <button onClick={() => (close(), push({ name: "archive" }))}>{t("nav_archive")}</button>

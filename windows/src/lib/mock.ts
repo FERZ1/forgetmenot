@@ -55,6 +55,7 @@ function item(title: string, partial: Partial<Item> = {}): Item {
     alert: "ring",
     ai: null,
     aiResult: null,
+    server: null,
     ...partial,
   };
 }
@@ -236,6 +237,41 @@ function sample(): Item[] {
       money: { amount: 59000, currency: "RUB", category: "server", of: "pay-vps" },
     }),
     item("Такси до сервиса", { status: "done", completedAt: atLocal(today - 1, 20, 0), reminders: [], money: { amount: 45050, currency: "RUB", category: "other", of: null } }),
+    // Этап 8: серверы — как на карте серверов в Obsidian. Адреса — из примеров документации.
+    ...servers(),
+  ];
+}
+
+function servers(): Item[] {
+  const server = (
+    title: string,
+    info: Partial<NonNullable<Item["server"]>>,
+    price: number | null,
+    every: number,
+    inDays: number,
+    partial: Partial<Item> = {},
+  ): Item => {
+    const deadlineAt = price === null ? null : atLocal(today + inDays, 10, 0);
+    return item(title, {
+      deadlineAt,
+      reminders: price === null ? [] : [4320, 1440, 0],
+      alert: "quiet",
+      money: price === null ? null : { amount: price * 100, currency: "RUB", category: "server", of: null },
+      repeat: deadlineAt === null ? null : { freq: "month", every, days: [], anchor: deadlineAt },
+      server: { group: "", hosting: "", location: "", ip: "", specs: "", panel: "", ...info },
+      ...partial,
+    });
+  };
+  const node = "2 CPU / 4 RAM / 60 SSD";
+  return [
+    server("NL-1 Remnawave", { group: "ВПН", hosting: "Cloudrfs", location: "Нидерланды", ip: "203.0.113.10", specs: node, panel: "https://my.example.com/vps/1" }, 900, 1, 2),
+    server("FI-1 Remnawave", { group: "ВПН", hosting: "Hostoff", location: "Финляндия", ip: "203.0.113.21", specs: node }, 2700, 3, 9),
+    server("DE-1 Remnawave", { group: "ВПН", hosting: "Hostoff", location: "Германия", ip: "203.0.113.22", specs: node }, 2700, 3, 40),
+    server("RU-1 Remnawave", { group: "ВПН", hosting: "ServHosting", location: "Москва", ip: "198.51.100.7", specs: node }, 390, 1, -1),
+    server("Панель Remnawave", { group: "ВПН", hosting: "RawHost", location: "Нидерланды", ip: "198.51.100.40", specs: "4 CPU / 8 RAM / 120 SSD" }, 4880, 1, 16),
+    server("Бот платежей", { group: "Боты", hosting: "VDSka", location: "Москва", ip: "198.51.100.61", specs: "1 CPU / 2 RAM / 30 SSD" }, 1161, 1, 21),
+    server("Домашний Qwen", { group: "ИИ", location: "Дом", specs: "RTX 4090 / 64 RAM" }, null, 1, 0),
+    server("Старая нода US", { group: "ВПН", hosting: "TimeWeb", location: "США", ip: "192.0.2.15", specs: node }, 650, 1, -20, { status: "cancelled" }),
   ];
 }
 
@@ -254,6 +290,7 @@ let settings: Settings = {
   reminderCorner: "bottom-right",
   autostart: true,
   zoom: Number(params.get("zoom") ?? 100),
+  servers: scenario === "full",
 };
 
 const signedIn = scenario !== "signedout" && scenario !== "welcome";
@@ -343,6 +380,8 @@ export async function call<T>(cmd: string, args: Record<string, unknown> = {}): 
           money: content.money ?? null,
           alert: content.alert ?? "ring",
           ai: nextRequest(null, content.ai),
+          repeat: content.repeat ?? null,
+          server: content.server ?? null,
         });
         items.push(created);
         if (created.ai && signedIn) simulateAnswer(created.id);

@@ -5,7 +5,8 @@ import java.util.Locale
 /**
  * Поиск по задачам и заметкам — на телефоне: сервер видит только шифротекст.
  * Ищет каждое слово запроса (все должны найтись) в заголовке, тексте, пунктах
- * чек-листа, тегах, названиях категорий и именах файлов; «ё» и «е» — одно.
+ * чек-листа, тегах, названиях категорий, именах файлов и сведениях о сервере;
+ * «ё» и «е» — одно.
  * Тот же поиск, что у компьютера (windows/src/lib/search.ts).
  */
 object Search {
@@ -19,6 +20,7 @@ object Search {
             addAll(item.checklist.map { it.text })
             addAll(item.categoryIds.map { names[it].orEmpty() })
             addAll(item.attachments.map { it.name })
+            item.server?.let { addAll(listOf(it.group, it.hosting, it.location, it.ip, it.specs)) }
         }.joinToString("\n"),
     )
 

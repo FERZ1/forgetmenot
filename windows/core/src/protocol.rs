@@ -4,7 +4,8 @@
 use serde_json::{json, Value};
 
 use crate::model::{
-    AiAnswer, AiRequest, AiResult, Alert, Attachment, Category, ChecklistEntry, Content, Item, Money, Priority, Status,
+    AiAnswer, AiRequest, AiResult, Alert, Attachment, Category, ChecklistEntry, Content, Item, Money, Priority,
+    ServerInfo, Status,
 };
 use crate::reminders::{self, QuietHours};
 use crate::repeat::{Freq, HistoryEntry, Repeat};
@@ -390,7 +391,29 @@ pub fn item_json(item: &Item) -> Value {
         "ai": c.ai.as_ref().map(|a| json!({
             "prompt": a.prompt, "provider": a.provider, "id": a.id, "at": time::iso(a.at),
         })),
+        // Этап 8: null — «не сервер». Ещё раз по правилам сервера: одна неподходящая
+        // ссылка не должна остановить всю отправку.
+        "server": c.server.as_ref().map(ServerInfo::cleaned).map(|s| json!({
+            "group": s.group, "hosting": s.hosting, "location": s.location, "ip": s.ip,
+            "specs": s.specs, "panel": s.panel,
+        })),
     })
+}
+
+fn parse_server(o: &Value) -> Option<ServerInfo> {
+    let s = o.get("server").filter(|s| s.is_object())?;
+    let text = |key: &str| str_of(s, key).unwrap_or_default();
+    Some(
+        ServerInfo {
+            group: text("group"),
+            hosting: text("hosting"),
+            location: text("location"),
+            ip: text("ip"),
+            specs: text("specs"),
+            panel: text("panel"),
+        }
+        .cleaned(),
+    )
 }
 
 fn parse_ai(o: &Value) -> Option<AiRequest> {
@@ -538,6 +561,7 @@ pub fn parse_content(o: &Value) -> Content {
         alert: o.get("alert").and_then(Value::as_str).map(Alert::from_wire).unwrap_or_default(),
         ai: parse_ai(o),
         ai_result: parse_ai_result(o),
+        server: parse_server(o),
     }
 }
 
@@ -796,6 +820,48 @@ mod tests {
         let odd = parse_content(&json!({"money": {"amount": 100, "currency": "GBP", "category": "casino"}}));
         assert_eq!(odd.money.map(|m| (m.currency, m.category)), Some(("RUB".into(), "other".into())));
         assert!(parse_content(&json!({"money": {"amount": 0}})).money.is_none());
+    }
+
+    #[test]
+    fn server_goes_out_and_comes_back() {
+        let node = ServerInfo {
+            group: "ВПН".into(),
+            hosting: "Hostoff".into(),
+            location: "Нидерланды".into(),
+            ip: "203.0.113.10".into(),
+            specs: "2 CPU / 4 RAM / 60 SSD".into(),
+            panel: "https://my.hostoff.example/servers/42".into(),
+        };
+        let item = Item { content: Content { server: Some(node.clone()), ..Content::default() }, ..sample_item() };
+        let v = item_json(&item);
+        assert_eq!(v["server"]["ip"], "203.0.113.10");
+        assert_eq!(v["server"]["panel"], "https://my.hostoff.example/servers/42");
+        assert_eq!(parse_content(&v).server, Some(node));
+        // Не сервер — null; сервер с пустыми полями — всё равно сервер.
+        assert!(item_json(&sample_item())["server"].is_null());
+        let empty = Item { content: Content { server: Some(ServerInfo::default()), ..Content::default() }, ..sample_item() };
+        assert_eq!(item_json(&empty)["server"]["group"], "");
+        assert_eq!(parse_content(&json!({"server": {}})).server, Some(ServerInfo::default()));
+        assert!(parse_content(&json!({"title": "x"})).server.is_none());
+    }
+
+    #[test]
+    fn server_link_and_lines_are_cleaned() {
+        let odd = ServerInfo {
+            ip: "  203.0.113.10\n 2001:db8::1 ".into(),
+            group: "x".repeat(70),
+            panel: "javascript:alert(1)".into(),
+            ..ServerInfo::default()
+        };
+        let item = Item { content: Content { server: Some(odd), ..Content::default() }, ..sample_item() };
+        let v = item_json(&item);
+        assert_eq!(v["server"]["ip"], "203.0.113.10 2001:db8::1");
+        assert_eq!(v["server"]["group"].as_str().unwrap().chars().count(), 60);
+        assert_eq!(v["server"]["panel"], "");
+        for bad in ["ftp://hoster.example", "https://a b.example", "https://панель.рф", "http://x"] {
+            assert_eq!(crate::model::clean_link(bad), "", "{bad}");
+        }
+        assert_eq!(crate::model::clean_link(" HTTPS://Hoster.example/a?b=1 "), "HTTPS://Hoster.example/a?b=1");
     }
 
     #[test]

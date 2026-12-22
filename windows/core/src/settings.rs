@@ -77,6 +77,9 @@ pub struct Settings {
     /// Масштаб всех окон программы, проценты (0.5.1): поверх масштаба Windows —
     /// на 4K-мониторе без него всё мелкое. Свой у каждого компьютера.
     pub zoom: u32,
+    /// Раздел «Серверы» (этап 8). Выключен — раздел виден, только если серверы уже
+    /// заведены (на другом устройстве): друзьям, которым он не нужен, он не мешает.
+    pub servers: bool,
 }
 
 impl Default for Settings {
@@ -94,6 +97,7 @@ impl Default for Settings {
             reminder_corner: Corner::BottomRight,
             autostart: true,
             zoom: 100,
+            servers: false,
         }
     }
 }

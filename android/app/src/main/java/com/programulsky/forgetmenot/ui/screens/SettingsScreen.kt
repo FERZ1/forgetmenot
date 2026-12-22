@@ -87,6 +87,7 @@ import com.programulsky.forgetmenot.domain.AiState
 import com.programulsky.forgetmenot.domain.FireKind
 import com.programulsky.forgetmenot.domain.Lists
 import com.programulsky.forgetmenot.domain.Priority
+import com.programulsky.forgetmenot.domain.ServerRules
 import com.programulsky.forgetmenot.sync.FeedState
 import com.programulsky.forgetmenot.sync.SyncStatus
 import com.programulsky.forgetmenot.sync.TelegramSettings
@@ -112,6 +113,8 @@ import java.time.LocalTime
 @Composable
 fun SettingsScreen(vm: MainViewModel, nav: Navigator) {
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val items by vm.items.collectAsStateWithLifecycle()
+    val hasServers = items.orEmpty().any(ServerRules::isServer)
     val account by vm.account.collectAsStateWithLifecycle()
     val syncStatus by vm.syncStatus.collectAsStateWithLifecycle()
     val now by vm.now.collectAsStateWithLifecycle()
@@ -161,6 +164,20 @@ fun SettingsScreen(vm: MainViewModel, nav: Navigator) {
                 SettingsSection(stringResource(R.string.feed_title))
                 FeedSection(vm)
             }
+
+            // ——— Разделы: серверы (этап 8) — кому не нужно, тот их не видит
+            SettingsSection(stringResource(R.string.settings_sections))
+            SwitchRow(
+                stringResource(R.string.servers_setting),
+                checked = settings.servers || hasServers,
+                // Пока серверы есть, раздел виден и так — выключить его нельзя.
+                enabled = !hasServers,
+            ) { on -> vm.updateSettings { it.copy(servers = on) } }
+            Text(
+                stringResource(if (hasServers) R.string.servers_setting_kept else R.string.servers_setting_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = p.ink2,
+            )
 
             // ——— Звонок
             SettingsSection(stringResource(R.string.settings_ring))

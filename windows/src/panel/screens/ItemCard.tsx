@@ -5,10 +5,12 @@ import * as D from "../../lib/domain";
 import * as F from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { CATEGORY_EMOJI, formatMoney, paidFor } from "../../lib/money";
+import { serversVisible } from "../../lib/servers";
 import type { Item } from "../../lib/types";
 import { inTrash, isOpen } from "../../lib/types";
 import { useApp } from "../App";
 import { AiBlock } from "../ai";
+import { approxMonthly, priceText, ServerBlock } from "../servers";
 import { ConflictBlock, Confirm, markDone, Menu, PriorityLabel, TopBar, urgencyColor } from "../components";
 import { IconEdit, IconMore } from "../icons";
 import { AttachmentsBlock, ChecklistBlock, ContentPills, MarkdownView, RepeatBlock } from "../content";
@@ -20,6 +22,7 @@ function DeadlineBlock({ item, deadline }: { item: Item; deadline: number }) {
   const share = D.progress(item.createdAt, deadline, now);
   return (
     <div className="block">
+      {item.server && <div className="block-title">{t("server_next_payment")}</div>}
       <div className="big">{F.deadlineLong(deadline, now)}</div>
       {isOpen(item) && (
         <>
@@ -43,9 +46,11 @@ function MoneyBlock({ item }: { item: Item }) {
   if (!money) return null;
   const payment = money.of ? snap.items.find((i) => i.id === money.of) : undefined;
   const paid = item.status !== "done" ? paidFor(snap.items, item.id).slice(0, 6) : [];
+  const approx = item.server ? approxMonthly(money, item.repeat) : null;
   return (
     <div className="block money-block">
-      <div className="big">{formatMoney(money.amount, money.currency)}</div>
+      <div className="big">{item.server ? priceText(item) : formatMoney(money.amount, money.currency)}</div>
+      {approx && <div className="line">{approx}</div>}
       <div className="line">
         <span>
           {CATEGORY_EMOJI[money.category]} {t(`spend_${money.category}` as const)}
@@ -126,12 +131,29 @@ export function ItemCard({ id }: { id: string }) {
     if (before) snack(t("in_trash"), () => run("put_item", { item: before }));
   };
 
+  // Серверы (этап 8): сервер отключают, а не отменяют; платёж можно сделать сервером.
+  const server = item.server !== null;
+  const canMakeServer = !server && item.money !== null && open && serversVisible(snap.settings.servers, snap.items);
+  const disable = async () => {
+    if ((await run("set_status", { id: item.id, status: "cancelled" })) !== undefined)
+      snack(t("server_disabled"), () => run("put_item", { item }));
+  };
+  const unmake = async () => {
+    if ((await run<null>("put_item", { item: { ...item, server: null, updatedAt: Date.now() } })) !== undefined)
+      snack(t("server_unmade"), () => run("put_item", { item }));
+  };
+
   return (
     <>
       <TopBar title="">
         {!inTrash(item) && (
           <>
-            <button className="icon-btn" onClick={() => push({ name: "edit", id: item.id })} title={t("edit")} aria-label={t("edit")}>
+            <button
+              className="icon-btn"
+              onClick={() => push({ name: server ? "server-edit" : "edit", id: item.id })}
+              title={t("edit")}
+              aria-label={t("edit")}
+            >
               <IconEdit />
             </button>
             <Menu
@@ -143,14 +165,17 @@ export function ItemCard({ id }: { id: string }) {
             >
               {(close) => (
                 <>
-                  {open && status === "planned" && (
+                  {open && !server && status === "planned" && (
                     <button onClick={() => (close(), run("set_status", { id: item.id, status: "active" }))}>{t("action_take")}</button>
                   )}
-                  {open && (
+                  {open && !server && (
                     <button onClick={() => (close(), run("set_status", { id: item.id, status: "cancelled" }))}>
                       {t("action_cancel_task")}
                     </button>
                   )}
+                  {open && server && <button onClick={() => (close(), disable())}>{t("server_disable")}</button>}
+                  {canMakeServer && <button onClick={() => (close(), push({ name: "server-edit", id: item.id }))}>{t("server_make")}</button>}
+                  {server && <button onClick={() => (close(), unmake())}>{t("server_unmake")}</button>}
                   <button onClick={() => (close(), toTrash())}>{t("action_trash")}</button>
                 </>
               )}
@@ -170,6 +195,7 @@ export function ItemCard({ id }: { id: string }) {
           )}
         </div>
 
+        <ServerBlock item={item} />
         <MoneyBlock item={item} />
         {deadline !== null && <DeadlineBlock item={item} deadline={deadline} />}
         <RepeatBlock item={item} />
@@ -215,7 +241,7 @@ export function ItemCard({ id }: { id: string }) {
               {t("action_delete_forever")}
             </button>
           </div>
-        ) : open ? (
+        ) : open && server && !item.money ? null : open ? (
           <div className="buttons">
             <button className="btn ok grow" onClick={done}>
               {item.money ? t("action_paid") : t("action_done_card")}
@@ -241,7 +267,7 @@ export function ItemCard({ id }: { id: string }) {
           </div>
         ) : (
           <button className="btn" onClick={() => run("set_status", { id: item.id, status: "planned" })}>
-            {t("action_reopen")}
+            {server ? t("server_enable") : t("action_reopen")}
           </button>
         )}
       </div>

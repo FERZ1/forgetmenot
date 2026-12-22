@@ -69,6 +69,7 @@ import com.programulsky.forgetmenot.domain.Item
 import com.programulsky.forgetmenot.domain.Lists
 import com.programulsky.forgetmenot.domain.MoneyRules
 import com.programulsky.forgetmenot.domain.Reminders
+import com.programulsky.forgetmenot.domain.ServerRules
 import com.programulsky.forgetmenot.domain.Status
 import com.programulsky.forgetmenot.domain.UrgencyScale
 import com.programulsky.forgetmenot.sync.FetchException
@@ -84,9 +85,14 @@ import com.programulsky.forgetmenot.ui.components.MarkdownText
 import com.programulsky.forgetmenot.ui.components.PriorityLabel
 import com.programulsky.forgetmenot.ui.components.ProgressLine
 import com.programulsky.forgetmenot.ui.components.RepeatBlock
+import com.programulsky.forgetmenot.ui.components.ServerBlock
 import com.programulsky.forgetmenot.ui.components.aiInsertHeading
+import com.programulsky.forgetmenot.ui.components.approxMonthly
 import com.programulsky.forgetmenot.ui.components.attachProblemText
+import com.programulsky.forgetmenot.ui.components.copyIp
 import com.programulsky.forgetmenot.ui.components.fetchProblemText
+import com.programulsky.forgetmenot.ui.components.openPanel
+import com.programulsky.forgetmenot.ui.components.priceText
 import com.programulsky.forgetmenot.ui.components.showUndo
 import com.programulsky.forgetmenot.ui.theme.LocalPalette
 import java.io.IOException
@@ -187,23 +193,55 @@ fun ItemScreen(vm: MainViewModel, id: String, nav: Navigator) {
                 },
                 actions = {
                     if (item != null && !item.inTrash) {
-                        IconButton(onClick = { nav.edit(item.id) }) {
+                        IconButton(onClick = { if (item.server != null) nav.editServer(item.id) else nav.edit(item.id) }) {
                             Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.edit))
                         }
                         IconButton(onClick = { menu = true }) {
                             Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.menu))
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            if (item.isOpen && Lists.effectiveStatus(item, now) == Status.PLANNED) {
+                            val server = item.server != null
+                            if (item.isOpen && !server && Lists.effectiveStatus(item, now) == Status.PLANNED) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.action_take)) },
                                     onClick = { menu = false; vm.setStatus(item.id, Status.ACTIVE) },
                                 )
                             }
-                            if (item.isOpen) {
+                            if (item.isOpen && !server) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.action_cancel_task)) },
                                     onClick = { menu = false; vm.setStatus(item.id, Status.CANCELLED) },
+                                )
+                            }
+                            // Серверы (этап 8): сервер отключают, а не отменяют; платёж можно сделать сервером.
+                            if (item.isOpen && server) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.server_disable)) },
+                                    onClick = {
+                                        menu = false
+                                        vm.setStatus(item.id, Status.CANCELLED)
+                                        scope.launch {
+                                            snackbar.showUndo(context.getString(R.string.server_disabled), context.getString(R.string.undo)) { vm.put(item) }
+                                        }
+                                    },
+                                )
+                            }
+                            if (!server && item.money != null && item.isOpen && ServerRules.visible(settings.servers, items.orEmpty())) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.server_make)) },
+                                    onClick = { menu = false; nav.editServer(item.id) },
+                                )
+                            }
+                            if (server) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.server_unmake)) },
+                                    onClick = {
+                                        menu = false
+                                        vm.put(item.copy(server = null, updatedAt = Instant.now()))
+                                        scope.launch {
+                                            snackbar.showUndo(context.getString(R.string.server_unmade), context.getString(R.string.undo)) { vm.put(item) }
+                                        }
+                                    },
                                 )
                             }
                             DropdownMenuItem(
@@ -268,6 +306,21 @@ fun ItemScreen(vm: MainViewModel, id: String, nav: Navigator) {
                     }
                 }
 
+                if (item.server != null) {
+                    Spacer(Modifier.height(16.dp))
+                    ServerBlock(
+                        item,
+                        onCopyIp = { ip ->
+                            // Android 13+ сам показывает, что скопировано.
+                            if (copyIp(context, ip) && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                                scope.launch { snackbar.showSnackbar(context.getString(R.string.server_ip_copied)) }
+                            }
+                        },
+                        onOpenPanel = { link ->
+                            if (!openPanel(context, link)) scope.launch { snackbar.showSnackbar(context.getString(R.string.link_open_failed)) }
+                        },
+                    )
+                }
                 if (item.money != null) {
                     Spacer(Modifier.height(16.dp))
                     MoneyBlock(item, items.orEmpty(), now, onOpen = { nav.open(it) })
@@ -386,6 +439,8 @@ fun ItemScreen(vm: MainViewModel, id: String, nav: Navigator) {
                             Text(stringResource(R.string.action_delete_forever), color = p.burning)
                         }
                     }
+                    // Сервер без оплаты — не задача: ни «Готово», ни «Отложить».
+                    item.isOpen && item.server != null && item.money == null -> Unit
                     item.isOpen -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Button(
                             onClick = {
@@ -427,7 +482,7 @@ fun ItemScreen(vm: MainViewModel, id: String, nav: Navigator) {
                         }
                     }
                     else -> OutlinedButton(onClick = { vm.setStatus(item.id, Status.PLANNED) }) {
-                        Text(stringResource(R.string.action_reopen))
+                        Text(stringResource(if (item.server != null) R.string.server_enable else R.string.action_reopen))
                     }
                 }
                 Spacer(Modifier.height(40.dp))
@@ -467,6 +522,10 @@ private fun DeadlineBlock(item: Item, deadline: Instant, now: Instant) {
             .background(p.surface)
             .padding(16.dp),
     ) {
+        if (item.server != null) {
+            Text(stringResource(R.string.server_next_payment), style = MaterialTheme.typography.bodySmall, color = p.ink2)
+            Spacer(Modifier.height(2.dp))
+        }
         Text(Format.deadlineLong(context, deadline, now), style = MaterialTheme.typography.titleMedium, color = p.ink)
         if (item.isOpen) {
             Spacer(Modifier.height(4.dp))
@@ -500,7 +559,16 @@ private fun MoneyBlock(item: Item, items: List<Item>, now: Instant, onOpen: (Str
             .background(p.surface)
             .padding(16.dp),
     ) {
-        Text(MoneyRules.format(money), style = MaterialTheme.typography.headlineSmall, color = p.ink)
+        Text(
+            if (item.server != null) priceText(context, item) else MoneyRules.format(money),
+            style = MaterialTheme.typography.headlineSmall,
+            color = p.ink,
+        )
+        val approx = if (item.server != null) approxMonthly(context, money, item.repeat) else null
+        if (approx != null) {
+            Spacer(Modifier.height(2.dp))
+            Text(approx, style = MaterialTheme.typography.bodyMedium, color = p.ink2)
+        }
         Spacer(Modifier.height(4.dp))
         Text(
             "${MoneyRules.EMOJI[money.category].orEmpty()} ${Format.spend(context, money.category)}",

@@ -42,6 +42,7 @@ function task(id: string, deadline: string | null, extra: Partial<Item> = {}): I
     alert: "ring",
     ai: null,
     aiResult: null,
+    server: null,
     ...extra,
   };
 }
@@ -162,6 +163,19 @@ describe("по дням", () => {
     ];
     expect(ids(D.archive(items))).toEqual(["готово", "отменено"]);
     expect(ids(D.trash(items))).toEqual(["удалено"]);
+  });
+
+  it("сервер без оплаты — не заметка, отключённый — не в архиве", () => {
+    const server = { group: "ВПН", hosting: "", location: "", ip: "", specs: "", panel: "" };
+    const items = [
+      task("заметка", null),
+      task("сервер без оплаты", null, { server }),
+      task("отключённый сервер", "2026-12-10T10:00", { status: "cancelled", server }),
+      task("отменено", "2026-12-14T09:00", { status: "cancelled" }),
+    ];
+    expect(ids(D.notes(items))).toEqual(["заметка"]);
+    expect(D.today(items, NOW).notesTotal).toBe(1);
+    expect(ids(D.archive(items))).toEqual(["отменено"]);
   });
 
   it("остаток — дни, часы, минуты", () => {

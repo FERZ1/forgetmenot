@@ -10,6 +10,7 @@ import com.programulsky.forgetmenot.domain.Freq
 import com.programulsky.forgetmenot.domain.HistoryEntry
 import com.programulsky.forgetmenot.domain.Money
 import com.programulsky.forgetmenot.domain.Repeat
+import com.programulsky.forgetmenot.domain.ServerInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
@@ -123,5 +124,23 @@ class ContentCodecTest {
         // Ответ пишет только сервер.
         assertEquals("s", merged.aiResult?.requestId)
         assertEquals(server, mergeContent(server, ContentParts.EMPTY))
+    }
+
+    @Test
+    fun serverRoundTripAndUpgrade() {
+        val info = ServerInfo("ВПН", "Hostoff", "Нидерланды", "203.0.113.10", "2 CPU / 4 RAM / 60 SSD", "https://my.example.com/vps/1")
+        val parts = ContentParts(server = info)
+        assertEquals(parts, ContentCodec.decode(ContentCodec.encode(parts)))
+        assertFalse(parts.isEmpty)
+        // Пустые сведения — всё равно сервер; до этапа 8 — не сервер.
+        assertEquals(ServerInfo(), ContentCodec.decode("""{"server":{}}""").server)
+        assertEquals(null, ContentCodec.decode("""{"tags":["x"]}""").server)
+        // Неподходящая ссылка не читается, строки — одной строкой.
+        val dirty = ContentCodec.decode("""{"server":{"group":"ВПН\t","ip":" 203.0.113.10\n2001:db8::1 ","panel":"javascript:alert(1)"}}""").server
+        assertEquals(ServerInfo(group = "ВПН", ip = "203.0.113.10 2001:db8::1"), dirty)
+        // Переход на этап 8: свой сервер важнее серверного, без своего — серверный.
+        val server = ContentParts(server = info)
+        assertEquals(info, mergeContent(server, ContentParts.EMPTY).server)
+        assertEquals("NL-2", mergeContent(server, ContentParts(server = info.copy(group = "NL-2"))).server?.group)
     }
 }

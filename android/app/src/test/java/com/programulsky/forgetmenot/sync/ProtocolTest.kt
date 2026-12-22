@@ -12,6 +12,7 @@ import com.programulsky.forgetmenot.domain.Item
 import com.programulsky.forgetmenot.domain.Money
 import com.programulsky.forgetmenot.domain.Priority
 import com.programulsky.forgetmenot.domain.Repeat
+import com.programulsky.forgetmenot.domain.ServerInfo
 import com.programulsky.forgetmenot.domain.Status
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -139,6 +140,33 @@ class ProtocolTest {
         val old = Protocol.contentOf(JSONObject("""{"title":"x"}"""))
         assertEquals(null, old.money)
         assertEquals(Alert.RING, old.alert)
+    }
+
+    @Test
+    fun serverGoesOutAndComesBack() {
+        val info = ServerInfo("ВПН", "Hostoff", "Нидерланды", "203.0.113.10", "2 CPU", "https://my.example.com/vps/1")
+        val item = Item(
+            id = "s",
+            title = "NL-1 Remnawave",
+            deadlineAt = Instant.parse("2026-12-24T07:00:00Z"),
+            createdAt = Instant.EPOCH,
+            money = Money(90000, "RUB", "server"),
+            server = info,
+        )
+        val json = Protocol.itemJson(item)
+        assertEquals("Hostoff", json.getJSONObject("server").getString("hosting"))
+        assertEquals("https://my.example.com/vps/1", json.getJSONObject("server").getString("panel"))
+        assertEquals(info, Protocol.contentOf(json).server)
+        // Не сервер — null: поле шлётся всегда, иначе сервер решит, что телефон о серверах не знает.
+        val plain = Protocol.itemJson(item.copy(server = null))
+        assertTrue(plain.has("server") && plain.isNull("server"))
+        // Ссылку, которую не примет сервер, телефон не шлёт; строки — одной строкой.
+        val dirty = Protocol.itemJson(item.copy(server = info.copy(group = "ВПН\n", panel = "javascript:alert(1)")))
+        assertEquals("ВПН", dirty.getJSONObject("server").getString("group"))
+        assertEquals("", dirty.getJSONObject("server").getString("panel"))
+        // Запись от сервера до этапа 8 — не сервер.
+        assertNull(Protocol.contentOf(JSONObject("""{"title":"x"}""")).server)
+        assertEquals(info, Protocol.parseItem(json.put("rev", 1).put("updated_at", "2026-12-21T09:00:00Z")).toItem(null).server)
     }
 
     @Test

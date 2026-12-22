@@ -15,6 +15,7 @@ import { Home } from "./screens/Home";
 import { ItemCard } from "./screens/ItemCard";
 import { ArchiveList, NotesList, TrashList } from "./screens/Lists";
 import { ExpenseScreen, PaymentsScreen } from "./screens/Payments";
+import { ServerEditor, ServersScreen } from "./screens/Servers";
 import { CalendarScreen } from "./screens/Calendar";
 import { SearchScreen } from "./screens/Search";
 import { SettingsScreen } from "./screens/Settings";
@@ -26,6 +27,9 @@ export type Route =
   | { name: "edit"; id?: string; title?: string; categoryId?: string; day?: number; payment?: boolean }
   | { name: "payments" }
   | { name: "expense" }
+  | { name: "servers" }
+  /** Сервер (этап 8): новый, правка или платёж, который делают сервером. */
+  | { name: "server-edit"; id?: string }
   | { name: "calendar" }
   | { name: "notes" }
   | { name: "archive" }
@@ -73,7 +77,7 @@ export function useApp(): Ctx {
 
 /** Запись, к которой относятся брошенные файлы: открытая карточка или правка. */
 export function routeItem(route: Route, snap: Snapshot | null): Item | null {
-  if (!snap || (route.name !== "item" && route.name !== "edit") || !route.id) return null;
+  if (!snap || (route.name !== "item" && route.name !== "edit" && route.name !== "server-edit") || !route.id) return null;
   return snap.items.find((i) => i.id === route.id) ?? null;
 }
 
@@ -319,6 +323,10 @@ export function Screen({ route }: { route: Route }) {
       return <PaymentsScreen />;
     case "expense":
       return <ExpenseScreen />;
+    case "servers":
+      return <ServersScreen />;
+    case "server-edit":
+      return <ServerEditor id={route.id} />;
     case "calendar":
       return <CalendarScreen />;
     case "notes":

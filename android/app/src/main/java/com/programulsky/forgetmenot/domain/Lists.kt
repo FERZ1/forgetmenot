@@ -62,8 +62,9 @@ object Lists {
             .mapNotNull { item -> item.deadlineAt?.let { item to it } }
             .sortedWith(compareBy<Pair<Item, Instant>> { it.second }.thenBy { it.first.createdAt })
 
+    /** Заметки — открытое без срока; сервер без оплаты — не заметка, он в разделе «Серверы». */
     private fun openNotes(items: List<Item>): List<Item> =
-        items.filter { it.isOpen && it.deadlineAt == null }
+        items.filter { it.isOpen && it.deadlineAt == null && it.server == null }
             .sortedWith(compareByDescending<Item> { it.createdAt }.thenBy { it.id })
 
     fun today(
@@ -106,9 +107,9 @@ object Lists {
 
     fun notes(items: List<Item>): List<Item> = openNotes(items)
 
-    /** Выполненные и отменённые: свежие сверху. */
+    /** Выполненные и отменённые: свежие сверху. Отключённые серверы — в своём разделе. */
     fun archive(items: List<Item>): List<Item> =
-        items.filter { it.deletedAt == null && !it.status.isOpen }
+        items.filter { it.deletedAt == null && !it.status.isOpen && it.server == null }
             .sortedWith(compareByDescending<Item> { it.completedAt ?: it.updatedAt }.thenBy { it.id })
 
     /** Корзина: удалённые недавно — сверху. */

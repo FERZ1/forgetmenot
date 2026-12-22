@@ -61,7 +61,11 @@ from .recurrence import MAX_HISTORY, Rule
 # отдельно, у них своё правило.
 FIELDS: tuple[str, ...] = (
     "title", "body", "deadline_at", "priority", "reminders", "deleted_at", "repeat", "money", "alert", "ai",
+    "server",
 )
+
+# Поля записи-сервера (этап 8) — как в schemas.ServerInfo.
+SERVER_KEYS: tuple[str, ...] = ("group", "hosting", "location", "ip", "specs", "panel")
 
 # Как напоминать, если устройство не сказало: звонком — так было до этапа 6.
 DEFAULT_ALERT = "ring"
@@ -163,6 +167,14 @@ def _money(value: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _server(value: dict[str, Any]) -> dict[str, Any]:
+    """Сервер в одном виде. Пустой словарь — «не сервер»; сервер с пустыми полями —
+    словарь со всеми ключами."""
+    if not value:
+        return {}
+    return {key: str(value.get(key) or "") for key in SERVER_KEYS}
+
+
 def _ai(value: dict[str, Any]) -> dict[str, Any]:
     """Запрос к ИИ в одном виде. Пустой словарь — «запроса нет»."""
     if not value:
@@ -230,6 +242,8 @@ def normalize(item: dict[str, Any]) -> dict[str, Any]:
         out["money"] = _money(out["money"])
     if out.get("ai") is not None:
         out["ai"] = _ai(out["ai"])
+    if out.get("server") is not None:
+        out["server"] = _server(out["server"])
     return out
 
 
@@ -252,6 +266,8 @@ def fill_missing(item: dict[str, Any], source: Optional[dict[str, Any]]) -> dict
         out["alert"] = (source.get("alert") if source is not None else None) or DEFAULT_ALERT
     if out.get("ai") is None:
         out["ai"] = dict(source.get("ai") or {}) if source is not None else {}
+    if out.get("server") is None:
+        out["server"] = dict(source.get("server") or {}) if source is not None else {}
     return out
 
 

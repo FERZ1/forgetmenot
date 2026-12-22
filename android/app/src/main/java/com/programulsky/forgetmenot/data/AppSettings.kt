@@ -22,6 +22,11 @@ data class SettingsState(
     val quiet: QuietHours = QuietHours.DEFAULT,
     /** Объяснение про разрешения показано при первой задаче со сроком. */
     val permissionsIntroShown: Boolean = false,
+    /**
+     * Раздел «Серверы» (этап 8). Выключен: кому не нужно, тот его не видит. Если
+     * в учётной записи уже есть серверы, раздел виден и так (ServerRules.visible).
+     */
+    val servers: Boolean = false,
 ) {
     /** Предупреждение заранее — короткий сигнал, срок — полный звонок: это и есть эскалация. */
     fun ringSecondsFor(isDeadlineOrSnooze: Boolean): Int =
@@ -69,6 +74,7 @@ class AppSettings(context: Context) {
                 to = minutesToTime(prefs.getInt(KEY_QUIET_TO, timeToMinutes(defaults.quiet.to))),
             ),
             permissionsIntroShown = prefs.getBoolean(KEY_INTRO, defaults.permissionsIntroShown),
+            servers = prefs.getBoolean(KEY_SERVERS, defaults.servers),
         )
     }
 
@@ -84,6 +90,7 @@ class AppSettings(context: Context) {
             .putInt(KEY_QUIET_FROM, timeToMinutes(s.quiet.from))
             .putInt(KEY_QUIET_TO, timeToMinutes(s.quiet.to))
             .putBoolean(KEY_INTRO, s.permissionsIntroShown)
+            .putBoolean(KEY_SERVERS, s.servers)
             .apply()
     }
 
@@ -98,6 +105,7 @@ class AppSettings(context: Context) {
         const val KEY_QUIET_FROM = "quiet_from"
         const val KEY_QUIET_TO = "quiet_to"
         const val KEY_INTRO = "permissions_intro_shown"
+        const val KEY_SERVERS = "servers_section"
 
         inline fun <reified T : Enum<T>> enumOr(name: String?, fallback: T): T =
             enumValues<T>().firstOrNull { it.name == name } ?: fallback

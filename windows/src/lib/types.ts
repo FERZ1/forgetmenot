@@ -32,7 +32,26 @@ export interface Item {
   ai: AiRequest | null;
   /** Что сервер сделал с запросом и последний ответ. Пишет только сервер. */
   aiResult: AiResult | null;
+  /** Запись-сервер (этап 8): поля сервера; оплата — обычные money, срок и повтор. */
+  server: ServerInfo | null;
 }
+
+/** Запись-сервер (этап 8). Пустые поля допустимы: сервер — уже то, что поле есть. */
+export interface ServerInfo {
+  /** Для чего: «ВПН», «Боты». */
+  group: string;
+  hosting: string;
+  location: string;
+  ip: string;
+  /** Характеристики одной строкой: «2 CPU / 4 RAM / 60 SSD». */
+  specs: string;
+  /** Ссылка на панель хостинга — только http(s). */
+  panel: string;
+}
+
+export const MAX_SERVER_NAME = 60;
+export const MAX_SERVER_LINE = 300;
+export const MAX_SERVER_LINK = 500;
 
 export type AiProviderId = "home" | "deepseek" | "glm" | "gemini" | "claude";
 export const AI_PROVIDERS: AiProviderId[] = ["home", "deepseek", "glm", "gemini", "claude"];
@@ -248,6 +267,8 @@ export interface Settings {
   autostart: boolean;
   /** Масштаб окон программы, проценты (0.5.1). */
   zoom: number;
+  /** Раздел «Серверы» (этап 8); выключен — виден, только если серверы уже есть. */
+  servers: boolean;
 }
 
 export type SyncStatus =

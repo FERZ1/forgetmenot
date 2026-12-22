@@ -35,6 +35,7 @@ import com.programulsky.forgetmenot.domain.Money
 import com.programulsky.forgetmenot.domain.Postpone
 import com.programulsky.forgetmenot.domain.Priority
 import com.programulsky.forgetmenot.domain.Repeat
+import com.programulsky.forgetmenot.domain.ServerInfo
 import com.programulsky.forgetmenot.domain.Status
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -289,6 +290,7 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
         alert: Alert = Alert.RING,
         aiPrompt: String? = null,
         aiProvider: String? = null,
+        server: ServerInfo? = null,
         onCreated: (Item) -> Unit = {},
     ) {
         viewModelScope.launch {
@@ -296,6 +298,7 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
                 title, body, deadlineAt, priority, reminders, categoryIds, tags, repeat, money, alert,
                 aiPrompt = aiPrompt,
                 aiProvider = aiProvider,
+                server = server,
             )
             onCreated(item)
         }

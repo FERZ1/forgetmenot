@@ -144,7 +144,9 @@ export function ItemRow({ item, compact }: { item: Item; compact?: boolean }) {
   const urgency = urgencyOf(item, now);
   const open = isOpen(item);
   // В главном окне карточка открыта рядом со списком — её строка подсвечена.
-  const selected = (route.name === "item" || route.name === "edit") && route.id === item.id;
+  const selected = (route.name === "item" || route.name === "edit" || route.name === "server-edit") && route.id === item.id;
+  // Сервер без оплаты — не задача: «Готово» у него нет, его отключают в карточке.
+  const doneButton = !(item.server && !item.money);
 
   const done = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -198,14 +200,16 @@ export function ItemRow({ item, compact }: { item: Item; compact?: boolean }) {
               <IconLater />
             </button>
           )}
-          <button
-            className="icon-btn done"
-            onClick={done}
-            title={item.money ? t("action_paid") : t("swipe_done")}
-            aria-label={item.money ? t("action_paid") : t("swipe_done")}
-          >
-            <IconCheck />
-          </button>
+          {doneButton && (
+            <button
+              className="icon-btn done"
+              onClick={done}
+              title={item.money ? t("action_paid") : t("swipe_done")}
+              aria-label={item.money ? t("action_paid") : t("swipe_done")}
+            >
+              <IconCheck />
+            </button>
+          )}
         </div>
       )}
     </div>

@@ -72,6 +72,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.programulsky.forgetmenot.R
 import com.programulsky.forgetmenot.domain.CalendarDays
@@ -473,7 +474,7 @@ private fun DayCell(
     }
     Column(
         modifier
-            .height(50.dp)
+            .height(56.dp)
             .padding(2.dp)
             .alpha(if (inMonth) 1f else 0.45f)
             .clip(shape)
@@ -490,9 +491,10 @@ private fun DayCell(
             color = if (today) onAccent else p.ink,
             fontWeight = if (today || selected) FontWeight.SemiBold else FontWeight.Normal,
         )
-        Spacer(Modifier.height(3.dp))
+        Spacer(Modifier.height(4.dp))
+        // Точки крупнее с 0.8.0: их видно без лупы. «+2» — сколько ещё не поместилось.
         Row(
-            Modifier.height(6.dp),
+            Modifier.height(10.dp),
             horizontalArrangement = Arrangement.spacedBy(3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -502,9 +504,18 @@ private fun DayCell(
                     entry.future -> p.calm
                     else -> p.urgency(UrgencyScale.of(entry.item, now))
                 }
-                val dot = Modifier.size(6.dp).clip(CircleShape)
+                val dot = Modifier.size(8.dp).clip(CircleShape)
                 // Кольцо — будущий раз повторяющейся задачи, точка — срок.
-                Box(if (entry.future) dot.border(1.5.dp, color, CircleShape) else dot.background(color))
+                Box(if (entry.future) dot.border(2.dp, color, CircleShape) else dot.background(color))
+            }
+            if (entries.size > 3) {
+                Text(
+                    "+${entries.size - 3}",
+                    fontSize = 10.sp,
+                    lineHeight = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (today) onAccent else p.ink2,
+                )
             }
         }
     }

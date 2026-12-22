@@ -165,7 +165,7 @@ export function AiBlock({ item }: { item: Item }) {
       await navigator.clipboard.writeText(answer.text);
       snack(t("ai_copied"));
     } catch {
-      snack(t("feed_failed"));
+      snack(t("copy_failed"));
     }
   };
   const insert = async () => {

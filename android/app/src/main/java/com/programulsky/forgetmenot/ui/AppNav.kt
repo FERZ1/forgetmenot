@@ -35,6 +35,8 @@ import com.programulsky.forgetmenot.ui.screens.ExpenseScreen
 import com.programulsky.forgetmenot.ui.screens.NotesScreen
 import com.programulsky.forgetmenot.ui.screens.PaymentsScreen
 import com.programulsky.forgetmenot.ui.screens.SearchScreen
+import com.programulsky.forgetmenot.ui.screens.ServerEditorScreen
+import com.programulsky.forgetmenot.ui.screens.ServersScreen
 import com.programulsky.forgetmenot.ui.screens.SettingsScreen
 import com.programulsky.forgetmenot.ui.screens.TrashScreen
 import com.programulsky.forgetmenot.ui.screens.WelcomeScreen
@@ -89,6 +91,15 @@ class Navigator(private val nav: NavHostController) {
 
     /** Записать трату. */
     fun expense() = nav.navigate("expense")
+
+    /** Серверы (этап 8). */
+    fun servers() = nav.navigate("servers") { launchSingleTop = true }
+
+    /** Новый сервер. */
+    fun newServer() = nav.navigate("server")
+
+    /** Правка сервера — или платёж, который делают сервером. */
+    fun editServer(id: String) = nav.navigate("server/$id")
 
     fun archive() = nav.navigate("archive")
 
@@ -170,6 +181,9 @@ fun AppNav(vm: MainViewModel, openRequests: MutableStateFlow<OpenRequest?>) {
                 }
                 composable("payments") { PaymentsScreen(vm, nav) }
                 composable("expense") { ExpenseScreen(vm, nav) }
+                composable("servers") { ServersScreen(vm, nav) }
+                composable("server") { ServerEditorScreen(vm, null, nav) }
+                composable("server/{id}") { entry -> ServerEditorScreen(vm, entry.arguments?.getString("id"), nav) }
                 composable("notes") { NotesScreen(vm, nav) }
                 composable("archive") { ArchiveScreen(vm, nav) }
                 composable("trash") { TrashScreen(vm, nav) }

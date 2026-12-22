@@ -73,9 +73,10 @@ function openTasks(items: Item[]): Item[] {
   return items.filter((i) => isOpen(i) && i.deadlineAt !== null).sort(byDeadline);
 }
 
+/** Заметки — открытое без срока; сервер без оплаты — не заметка, он в разделе «Серверы». */
 function openNotes(items: Item[]): Item[] {
   return items
-    .filter((i) => isOpen(i) && i.deadlineAt === null)
+    .filter((i) => isOpen(i) && i.deadlineAt === null && i.server === null)
     .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
 }
 
@@ -145,10 +146,10 @@ export function byDays(items: Item[], now: number, days?: number): AllState {
 
 export const notes = (items: Item[]) => openNotes(items);
 
-/** Выполненные и отменённые: свежие сверху. */
+/** Выполненные и отменённые: свежие сверху. Отключённые серверы — в своём разделе. */
 export function archive(items: Item[]): Item[] {
   return items
-    .filter((i) => i.deletedAt === null && !isOpen(i))
+    .filter((i) => i.deletedAt === null && !isOpen(i) && i.server === null)
     .sort((a, b) => (b.completedAt ?? b.updatedAt) - (a.completedAt ?? a.updatedAt) || a.id.localeCompare(b.id));
 }
 

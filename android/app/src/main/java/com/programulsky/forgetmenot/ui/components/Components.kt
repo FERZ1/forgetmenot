@@ -174,7 +174,7 @@ fun PriorityLabel(priority: Priority) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SwipeRow(
-    onSwipeRight: () -> Unit,
+    onSwipeRight: (() -> Unit)?,
     onSwipeLeft: (() -> Unit)?,
     content: @Composable () -> Unit,
 ) {
@@ -186,7 +186,7 @@ fun SwipeRow(
     LaunchedEffect(state.currentValue) {
         when (state.currentValue) {
             SwipeToDismissBoxValue.StartToEnd -> {
-                right()
+                right?.invoke()
                 state.snapTo(SwipeToDismissBoxValue.Settled)
             }
             SwipeToDismissBoxValue.EndToStart -> {
@@ -199,7 +199,7 @@ fun SwipeRow(
 
     SwipeToDismissBox(
         state = state,
-        enableDismissFromStartToEnd = true,
+        enableDismissFromStartToEnd = onSwipeRight != null,
         enableDismissFromEndToStart = onSwipeLeft != null,
         backgroundContent = {
             val direction = state.dismissDirection
@@ -242,7 +242,13 @@ fun TaskRow(item: Item, now: Instant, actions: RowActions) {
     } else {
         null
     }
-    SwipeRow(onSwipeRight = { actions.done(item) }, onSwipeLeft = postpone) {
+    // Сервер без оплаты — не задача: «Готово» у него нет, его отключают в карточке.
+    val done: (() -> Unit)? = if (item.server != null && item.money == null) {
+        null
+    } else {
+        { actions.done(item) }
+    }
+    SwipeRow(onSwipeRight = done, onSwipeLeft = postpone) {
         ItemRow(item, now, onClick = { actions.open(item) })
     }
 }

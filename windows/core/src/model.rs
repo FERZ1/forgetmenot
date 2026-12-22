@@ -25,6 +25,10 @@ pub const SPEND_CATEGORIES: [&str; 7] = ["sub", "server", "domain", "telecom", "
 /// Провайдеры ИИ (этап 7): свой сервер и четыре облака — как на сервере.
 pub const AI_PROVIDERS: [&str; 5] = ["home", "deepseek", "glm", "gemini", "claude"];
 pub const MAX_AI_PROMPT: usize = 20_000;
+/// Запись-сервер (этап 8): пороги — как у сервера (schemas.ServerInfo).
+pub const MAX_SERVER_NAME: usize = 60;
+pub const MAX_SERVER_LINE: usize = 300;
+pub const MAX_SERVER_LINK: usize = 500;
 
 /// Значения совпадают с полем status на сервере.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -248,6 +252,48 @@ impl AiRequest {
     }
 }
 
+/// Запись-сервер (этап 8): для чего он, у кого, где, адрес и характеристики.
+/// Оплата сервера — обычные сумма, срок и повтор той же записи, название —
+/// её заголовок. Пустые поля допустимы: сервер — уже то, что поле есть.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ServerInfo {
+    /// Для чего: «ВПН», «Боты».
+    pub group: String,
+    pub hosting: String,
+    pub location: String,
+    pub ip: String,
+    /// Характеристики одной строкой: «2 CPU / 4 RAM / 60 SSD».
+    pub specs: String,
+    /// Ссылка на панель хостинга — только http(s).
+    pub panel: String,
+}
+
+impl ServerInfo {
+    pub fn cleaned(&self) -> ServerInfo {
+        ServerInfo {
+            group: clean_line(&self.group, MAX_SERVER_NAME),
+            hosting: clean_line(&self.hosting, MAX_SERVER_NAME),
+            location: clean_line(&self.location, MAX_SERVER_NAME),
+            ip: clean_line(&self.ip, MAX_SERVER_LINE),
+            specs: clean_line(&self.specs, MAX_SERVER_LINE),
+            panel: clean_link(&self.panel),
+        }
+    }
+}
+
+/// Ссылка на панель хостинга: http(s) из видимых знаков ASCII; иначе — пусто.
+/// Строже сервера: он отверг бы всю отправку из-за одной неподходящей ссылки.
+pub fn clean_link(link: &str) -> String {
+    let l = link.trim();
+    let lower = l.to_ascii_lowercase();
+    let web = lower.starts_with("https://") || lower.starts_with("http://");
+    if !web || l.len() < 10 || l.len() > MAX_SERVER_LINK || !l.chars().all(|c| c.is_ascii_graphic()) {
+        return String::new();
+    }
+    l.to_string()
+}
+
 /// Последний полученный ответ — вместе с запросом, на который он отвечал.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -308,6 +354,8 @@ pub struct Content {
     pub ai: Option<AiRequest>,
     #[serde(default)]
     pub ai_result: Option<AiResult>,
+    #[serde(default)]
+    pub server: Option<ServerInfo>,
 }
 
 /// Строка без управляющих символов и лишних пробелов.
@@ -368,6 +416,7 @@ impl Content {
             alert: self.alert,
             ai: self.ai.as_ref().and_then(AiRequest::cleaned),
             ai_result: self.ai_result.clone(),
+            server: self.server.as_ref().map(ServerInfo::cleaned),
         }
     }
 

@@ -76,7 +76,8 @@ data class Category(
  * Категории, теги, чек-лист и вложения — содержимое этапа 4 (domain/Content.kt),
  * повтор и история его разов — этапа 5 (domain/Repeat.kt), сумма и способ
  * напоминания — этапа 6 (domain/Money.kt), запрос к ИИ и ответ на него — этапа 7
- * (domain/Ai.kt). Ответ ([aiResult]) пишет только сервер.
+ * (domain/Ai.kt). Ответ ([aiResult]) пишет только сервер. [server] — сведения о
+ * сервере (этап 8, domain/Servers.kt): запись-сервер — платёж с карточкой.
  */
 data class Item(
     val id: String,
@@ -101,6 +102,7 @@ data class Item(
     val alert: Alert = Alert.RING,
     val ai: AiRequest? = null,
     val aiResult: AiResult? = null,
+    val server: ServerInfo? = null,
 ) {
     val isNote: Boolean get() = deadlineAt == null
     val inTrash: Boolean get() = deletedAt != null

@@ -50,7 +50,9 @@ from ..schemas import (
     AttachmentOut,
     CategoryResult,
     ChecklistEntry,
+    SERVER_FIELDS,
     Money,
+    ServerInfo,
     SyncCategoryIn,
     SyncCategoryOut,
     SyncChange,
@@ -140,6 +142,24 @@ def _money_to_payload(money: Optional[dict[str, Any]]) -> Optional[dict[str, Any
             "of": money.get("of")}
 
 
+def _server_to_payload(server: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """Сервер для зашифрованного содержимого записи; не сервер — null."""
+    if not server:
+        return None
+    return {key: str(server.get(key) or "") for key in SERVER_FIELDS}
+
+
+def _server_out(value: Optional[dict[str, Any]]) -> Optional[ServerInfo]:
+    if not value:
+        return None
+    try:
+        return ServerInfo(**{key: value.get(key) or "" for key in SERVER_FIELDS})
+    except ValueError:
+        # Сохранённое когда-то по другим правилам: отдаём как есть, но без ссылки — её открывают.
+        log.warning("сервер в записи не разобран — отдаю без ссылки на панель")
+        return ServerInfo.model_construct(**{key: str(value.get(key) or "") for key in SERVER_FIELDS if key != "panel"})
+
+
 def _ai_to_payload(ai: dict[str, Any]) -> Optional[dict[str, Any]]:
     """Запрос к ИИ для зашифрованного содержимого записи; без запроса — null."""
     if not ai:
@@ -186,10 +206,15 @@ def _from_in(item: SyncItemIn) -> dict[str, Any]:
         }
     else:
         ai = None  # устройство о запросах к ИИ не знает (приложение до этапа 7)
+    if "server" in item.model_fields_set:
+        server: Optional[dict[str, Any]] = {} if item.server is None else item.server.model_dump()
+    else:
+        server = None  # устройство о серверах не знает (приложение до этапа 8)
     return {
         "repeat": repeat,
         "money": money,
         "ai": ai,
+        "server": server,
         "alert": item.alert,
         "history": None if item.history is None else [
             {"at": h.at, "done": h.done, "when": h.when} for h in item.history
@@ -225,6 +250,7 @@ def _from_row(dk: DataKey, row: dict[str, Any], children: dict[str, list]) -> di
         "money": dict(content.get("money") or {}),
         "alert": content.get("alert") or "ring",
         "ai": _ai_from_payload(content.get("ai")),
+        "server": dict(content.get("server") or {}),
         "title": content["title"],
         "body": content.get("body", ""),
         "deadline_at": row["deadline_at"],
@@ -406,6 +432,7 @@ def _out(dk: DataKey, row: dict[str, Any], device: Optional[str], children: dict
         alert=content.get("alert") or "ring",
         ai=AiRequest(**content["ai"]) if content.get("ai") else None,
         ai_result=_ai_result_out(content.get("ai_result")),
+        server=_server_out(content.get("server")),
     )
 
 
@@ -426,6 +453,7 @@ def _insert(conn, dk: DataKey, caller: Caller, item_id: UUID, data: dict[str, An
         "title": data["title"], "body": data["body"], "recurrence": None,
         "repeat": _repeat_to_payload(data["repeat"]), "history": _history_to_payload(data["history"]),
         "money": _money_to_payload(data["money"]), "alert": data["alert"], "ai": _ai_to_payload(data.get("ai") or {}),
+        "server": _server_to_payload(data.get("server")),
     }
     if data.get("ai_result") is not None:
         content["ai_result"] = data["ai_result"]
@@ -452,6 +480,8 @@ def _update(conn, dk: DataKey, caller: Caller, row: dict[str, Any], data: dict[s
     content["alert"] = data["alert"]
     if "ai" in data:
         content["ai"] = _ai_to_payload(data["ai"])
+    if "server" in data:
+        content["server"] = _server_to_payload(data["server"])
     if "ai_result" in data:
         # Состояние запроса к ИИ меняет только сервер; без ключа — остаётся как было.
         if data["ai_result"] is None:

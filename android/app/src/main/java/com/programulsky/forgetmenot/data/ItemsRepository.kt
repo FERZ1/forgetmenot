@@ -20,6 +20,7 @@ import com.programulsky.forgetmenot.domain.Priority
 import com.programulsky.forgetmenot.domain.Reminders
 import com.programulsky.forgetmenot.domain.Repeat
 import com.programulsky.forgetmenot.domain.RepeatRules
+import com.programulsky.forgetmenot.domain.ServerInfo
 import com.programulsky.forgetmenot.domain.Status
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -112,6 +113,7 @@ class ItemsRepository(
         alert: Alert = Alert.RING,
         aiPrompt: String? = null,
         aiProvider: String? = null,
+        server: ServerInfo? = null,
         now: Instant = Instant.now(),
     ): Item {
         val item = ContentRules.clean(
@@ -133,6 +135,8 @@ class ItemsRepository(
                     alert = alert,
                     // Запрос к ИИ (этап 7): id и время даёт телефон, отвечает сервер.
                     ai = AiRules.next(null, aiPrompt, aiProvider, now),
+                    // Сервер (этап 8): запись-сервер — платёж с карточкой.
+                    server = server,
                 ),
             ),
         )

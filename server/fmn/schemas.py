@@ -296,6 +296,43 @@ class Money(BaseModel):
     of: Optional[UUID] = None
 
 
+SERVER_FIELDS: tuple[str, ...] = ("group", "hosting", "location", "ip", "specs", "panel")
+
+
+def _one_line(value: str) -> str:
+    """Одна строка: управляющие символы — пробелы, пробелы подряд — один, по краям — ничего."""
+    return " ".join("".join(ch if ch.isprintable() else " " for ch in value).split())
+
+
+class ServerInfo(BaseModel):
+    """Запись-сервер (этап 8): для чего он, у кого, где, адрес и характеристики.
+    Оплата сервера — обычные сумма, срок и повтор той же записи; название — её
+    заголовок, заметки — текст. Пустые поля допустимы: сервер — уже то, что поле есть."""
+
+    group: str = Field(default="", max_length=60)
+    hosting: str = Field(default="", max_length=60)
+    location: str = Field(default="", max_length=60)
+    ip: str = Field(default="", max_length=300)
+    specs: str = Field(default="", max_length=300)
+    panel: str = Field(default="", max_length=500)
+
+    @field_validator("group", "hosting", "location", "ip", "specs")
+    @classmethod
+    def one_line(cls, value: str) -> str:
+        return _one_line(value)
+
+    @field_validator("panel")
+    @classmethod
+    def web_link(cls, value: str) -> str:
+        link = value.strip()
+        if not link:
+            return ""
+        if any(ch.isspace() or not ch.isprintable() for ch in link) or \
+                not link.lower().startswith(("https://", "http://")) or len(link) < 10:
+            raise ValueError("ссылка на панель хостинга — только http:// или https://")
+        return link
+
+
 # Провайдеры ИИ (этап 7): свой сервер с OpenAI-совместимым входом и четыре облака.
 AiProvider = Literal["home", "deepseek", "glm", "gemini", "claude"]
 AI_PROVIDERS: tuple[str, ...] = ("home", "deepseek", "glm", "gemini", "claude")
@@ -382,6 +419,8 @@ class SyncItemIn(BaseModel):
     alert: Optional[Alert] = None
     # Поле этапа 7. Запрос к ИИ: поля нет — устройство о нём не знает, null — запроса нет.
     ai: Optional[AiRequest] = None
+    # Поле этапа 8. Сервер: поля нет — устройство о серверах не знает, null — это не сервер.
+    server: Optional[ServerInfo] = None
 
     @field_validator("reminders")
     @classmethod
@@ -559,6 +598,7 @@ class SyncItemOut(BaseModel):
     alert: Alert = "ring"
     ai: Optional[AiRequest] = None
     ai_result: Optional[AiResult] = None
+    server: Optional[ServerInfo] = None
 
 
 SyncOutcome = Literal["ok", "merged", "conflict", "gone", "rejected"]

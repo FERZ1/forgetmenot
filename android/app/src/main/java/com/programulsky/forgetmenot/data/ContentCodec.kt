@@ -15,6 +15,8 @@ import com.programulsky.forgetmenot.domain.Money
 import com.programulsky.forgetmenot.domain.MoneyRules
 import com.programulsky.forgetmenot.domain.Repeat
 import com.programulsky.forgetmenot.domain.RepeatRules
+import com.programulsky.forgetmenot.domain.ServerInfo
+import com.programulsky.forgetmenot.domain.ServerRules
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -23,7 +25,8 @@ import java.time.Instant
 /**
  * Содержимое одной записи — как оно лежит в базе (data/ContentDatabase.kt):
  * категории, теги, чек-лист, вложения (этап 4), повтор и история (этап 5),
- * сумма и способ напоминания (этап 6), запрос к ИИ и ответ на него (этап 7).
+ * сумма и способ напоминания (этап 6), запрос к ИИ и ответ на него (этап 7),
+ * сведения о сервере (этап 8).
  */
 data class ContentParts(
     val categoryIds: List<String> = emptyList(),
@@ -36,10 +39,12 @@ data class ContentParts(
     val alert: Alert = Alert.RING,
     val ai: AiRequest? = null,
     val aiResult: AiResult? = null,
+    val server: ServerInfo? = null,
 ) {
     val isEmpty: Boolean
         get() = categoryIds.isEmpty() && tags.isEmpty() && checklist.isEmpty() && attachments.isEmpty() &&
-            repeat == null && history.isEmpty() && money == null && alert == Alert.RING && ai == null && aiResult == null
+            repeat == null && history.isEmpty() && money == null && alert == Alert.RING && ai == null && aiResult == null &&
+            server == null
 
     companion object {
         val EMPTY = ContentParts()
@@ -47,7 +52,7 @@ data class ContentParts(
 }
 
 fun Item.contentParts(): ContentParts =
-    ContentParts(categoryIds, tags, checklist, attachments, repeat, history, money, alert, ai, aiResult)
+    ContentParts(categoryIds, tags, checklist, attachments, repeat, history, money, alert, ai, aiResult, server)
 
 fun Item.withContent(parts: ContentParts): Item =
     copy(
@@ -61,6 +66,7 @@ fun Item.withContent(parts: ContentParts): Item =
         alert = parts.alert,
         ai = parts.ai,
         aiResult = parts.aiResult,
+        server = parts.server,
     )
 
 /** Сдвиг мест своих пунктов при объединении: они встают после серверных. */
@@ -88,6 +94,8 @@ fun mergeContent(server: ContentParts, local: ContentParts): ContentParts {
         // Запрос к ИИ (этап 7) — так же; ответ пишет только сервер — серверный.
         ai = local.ai ?: server.ai,
         aiResult = server.aiResult ?: local.aiResult,
+        // Сервер (этап 8) — как сумма: заведённый здесь — свой, иначе — серверный.
+        server = local.server ?: server.server,
     )
 }
 
@@ -135,6 +143,7 @@ object ContentCodec {
         if (parts.alert != Alert.RING) o.put("alert", parts.alert.wire)
         parts.ai?.let { o.put("ai", aiJson(it)) }
         parts.aiResult?.let { o.put("ai_result", aiResultJson(it)) }
+        parts.server?.let { o.put("server", serverJson(it)) }
         val rule = parts.repeat
         if (rule != null) {
             o.put(
@@ -196,6 +205,7 @@ object ContentCodec {
                 alert = Alert.fromWire(o.optString("alert", "ring")),
                 ai = aiOf(o.optJSONObject("ai")),
                 aiResult = aiResultOf(o.optJSONObject("ai_result")),
+                server = serverOf(o.optJSONObject("server")),
             )
         } catch (e: JSONException) {
             ContentParts.EMPTY
@@ -274,6 +284,32 @@ object ContentCodec {
             provider = o.text("provider"),
             updatedAt = Instant.ofEpochMilli(o.optLong("updated_at", 0L)),
             answer = answer,
+        )
+    }
+
+    // ------------------------------------------------ сервер (этап 8): поля как в протоколе
+
+    fun serverJson(s: ServerInfo): JSONObject = JSONObject()
+        .put("group", s.group)
+        .put("hosting", s.hosting)
+        .put("location", s.location)
+        .put("ip", s.ip)
+        .put("specs", s.specs)
+        .put("panel", s.panel)
+
+    /** Сведения о сервере — в базе телефона и в записи с сервера одинаково; объект без полей — тоже сервер. */
+    fun serverOf(o: JSONObject?): ServerInfo? {
+        if (o == null) return null
+        fun field(key: String) = if (o.isNull(key)) "" else o.optString(key, "")
+        return ServerRules.clean(
+            ServerInfo(
+                group = field("group"),
+                hosting = field("hosting"),
+                location = field("location"),
+                ip = field("ip"),
+                specs = field("specs"),
+                panel = field("panel"),
+            ),
         )
     }
 

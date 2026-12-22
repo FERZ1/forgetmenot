@@ -126,6 +126,20 @@ class DaysTest {
     }
 
     @Test
+    fun serverWithoutPaymentIsNotANoteAndSwitchedOffIsNotArchived() {
+        val server = ServerInfo(group = "ВПН")
+        val items = listOf(
+            task("заметка", null),
+            task("сервер без оплаты", null).copy(server = server),
+            task("отключённый сервер", "2026-12-10T10:00", status = Status.CANCELLED).copy(server = server),
+            task("отменено", "2026-12-14T09:00", status = Status.CANCELLED),
+        )
+        assertEquals(listOf("заметка"), Lists.notes(items).map { it.id })
+        assertEquals(1, Lists.today(items, NOW).notesTotal)
+        assertEquals(listOf("отменено"), Lists.archive(items).map { it.id })
+    }
+
+    @Test
     fun remainingIsSplitIntoDaysHoursMinutes() {
         assertEquals(Remaining(0, 2, 10), Remaining.between(NOW, msk("2026-12-14T14:00")))
         assertEquals(Remaining(3, 0, 0), Remaining.between(NOW, NOW + Duration.ofDays(3)))

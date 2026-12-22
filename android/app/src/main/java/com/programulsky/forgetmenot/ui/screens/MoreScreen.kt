@@ -29,24 +29,29 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.programulsky.forgetmenot.R
 import com.programulsky.forgetmenot.domain.Lists
 import com.programulsky.forgetmenot.domain.MoneyRules
+import com.programulsky.forgetmenot.domain.ServerRules
 import com.programulsky.forgetmenot.ui.MainViewModel
 import com.programulsky.forgetmenot.ui.Navigator
 import com.programulsky.forgetmenot.ui.components.MainNavBar
 import com.programulsky.forgetmenot.ui.components.Tab
 import com.programulsky.forgetmenot.ui.theme.LocalPalette
 
-/** «Ещё»: всё, что не поместилось в нижнее меню, — категории, заметки, выполненные, корзина, настройки. */
+/** «Ещё»: всё, что не поместилось в нижнее меню, — платежи, серверы, категории, заметки, выполненные, корзина, настройки. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MoreScreen(vm: MainViewModel, nav: Navigator) {
     val items by vm.items.collectAsStateWithLifecycle()
     val categories by vm.categories.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
     val all = items.orEmpty()
     val notes = remember(all) { Lists.notes(all).size }
     val archive = remember(all) { Lists.archive(all).size }
     val trash = remember(all) { Lists.trash(all).size }
     // Платежи: просроченные и ближайшие 30 дней.
     val payments = remember(all) { MoneyRules.overview(all, java.time.Instant.now()).let { it.overdue.size + it.soon.size } }
+    // Серверы (этап 8): раздел виден, если включён или серверы уже есть; число — в работе.
+    val servers = remember(all) { all.count(ServerRules::isActive) }
+    val showServers = ServerRules.visible(settings.servers, all)
 
     Scaffold(
         topBar = { TopAppBar(title = { Text(stringResource(R.string.nav_more)) }) },
@@ -60,6 +65,7 @@ fun MoreScreen(vm: MainViewModel, nav: Navigator) {
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
             MoreRow(stringResource(R.string.payments_title), payments) { nav.payments() }
+            if (showServers) MoreRow(stringResource(R.string.servers_title), servers) { nav.servers() }
             MoreRow(stringResource(R.string.categories), categories.size) { nav.categories() }
             MoreRow(stringResource(R.string.nav_notes), notes) { nav.notes() }
             MoreRow(stringResource(R.string.nav_archive), archive) { nav.archive() }

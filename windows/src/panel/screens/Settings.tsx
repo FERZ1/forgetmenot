@@ -11,6 +11,7 @@ import { nextZoom } from "../../lib/zoom";
 import { useApp } from "../App";
 import { AiSettingsSection, useAiState } from "../ai";
 import { Chip, Confirm, Switch, TopBar, serverHost, syncStatusText } from "../components";
+import { isServer, serversVisible } from "../../lib/servers";
 import { formatTime, parseTime, TimeField } from "../picker";
 
 function Section({ title }: { title: string }) {
@@ -444,6 +445,18 @@ export function SettingsScreen() {
             <ImportSection />
           </>
         )}
+
+        {/* ——— Разделы: серверы (этап 8) — кому не нужно, тот их не видит */}
+        <Section title={t("settings_sections")} />
+        <div className="settings-row">
+          <span className="grow">{t("servers_setting")}</span>
+          <Switch
+            label={t("servers_setting")}
+            on={serversVisible(s.servers, snap.items)}
+            onChange={(v) => (v || !snap.items.some(isServer)) && update({ servers: v })}
+          />
+        </div>
+        <div className="hint">{snap.items.some(isServer) ? t("servers_setting_kept") : t("servers_setting_hint")}</div>
 
         {/* ——— Звонок */}
 

@@ -20,6 +20,8 @@ import { DaysList, QuickAdd, TodayList } from "../panel/screens/Home";
 import { ArchiveBody, EmptyTrashButton, NotesBody, TrashBody } from "../panel/screens/Lists";
 import { CalendarBody } from "../panel/screens/Calendar";
 import { PaymentsBody } from "../panel/screens/Payments";
+import { ServersBody } from "../panel/screens/Servers";
+import { isActiveServer, serversVisible } from "../lib/servers";
 import { overview } from "../lib/money";
 import { SearchResults } from "../panel/screens/Search";
 import { Welcome } from "../panel/screens/Welcome";
@@ -31,6 +33,7 @@ type View =
   | { kind: "all" }
   | { kind: "notes" }
   | { kind: "payments" }
+  | { kind: "servers" }
   | { kind: "archive" }
   | { kind: "trash" }
   | { kind: "category"; id: string };
@@ -46,6 +49,8 @@ interface Counts {
   notes: number;
   /** Платежи: просроченные и ближайшие 30 дней. */
   payments: number;
+  /** Серверы в работе. */
+  servers: number;
   trash: number;
   categories: Map<string, number>;
 }
@@ -62,6 +67,7 @@ function countViews(items: Parameters<typeof D.today>[0], now: number): Counts {
       const o = overview(items, now);
       return o.overdue.length + o.soon.length;
     })(),
+    servers: items.filter(isActiveServer).length,
     trash: items.filter((i) => i.deletedAt !== null).length,
     categories: categoryCounts(items),
   };
@@ -162,6 +168,7 @@ function Sidebar({
           {nav({ kind: "all" }, t("nav_all"), counts.all)}
           {nav({ kind: "notes" }, t("nav_notes"), counts.notes)}
           {nav({ kind: "payments" }, t("payments_title"), counts.payments)}
+          {serversVisible(snap.settings.servers, snap.items) && nav({ kind: "servers" }, t("servers_title"), counts.servers)}
         </nav>
         <div className="side-title">
           <span>{t("categories")}</span>
@@ -222,6 +229,8 @@ function ViewBody({ view }: { view: View }) {
       return <NotesBody />;
     case "payments":
       return <PaymentsBody />;
+    case "servers":
+      return <ServersBody />;
     case "archive":
       return <ArchiveBody />;
     case "trash":
@@ -245,6 +254,8 @@ function viewTitle(view: View, ctx: Ctx): string {
       return t("nav_notes");
     case "payments":
       return t("payments_title");
+    case "servers":
+      return t("servers_title");
     case "archive":
       return t("nav_archive");
     case "trash":
@@ -310,7 +321,8 @@ export function MainApp() {
         case "expense":
           guard(() => setPane([r]));
           break;
-        case "edit": {
+        case "edit":
+        case "server-edit": {
           const top = paneRef.current[paneRef.current.length - 1];
           if (r.id && top?.name === "item" && top.id === r.id) setPane((p) => [...p, r]);
           else guard(() => setPane([r]));
@@ -324,6 +336,7 @@ export function MainApp() {
         case "trash":
         case "calendar":
         case "payments":
+        case "servers":
           setQuery("");
           setView({ kind: r.name });
           break;
@@ -350,6 +363,7 @@ export function MainApp() {
 
   const newEntry = useCallback(() => {
     const v = viewRef.current;
+    if (v.kind === "servers") return push({ name: "server-edit" });
     push({ name: "edit", categoryId: v.kind === "category" ? v.id : undefined, payment: v.kind === "payments" || undefined });
   }, [push]);
 
@@ -381,9 +395,11 @@ export function MainApp() {
   }, [newEntry, back]);
 
   // Категорию удалили (здесь или на другом устройстве) — её вида больше нет.
+  // Так же с серверами: раздел выключили, а серверов нет.
   useEffect(() => {
     if (snap && view.kind === "category" && !snap.categories.some((c) => c.id === view.id)) setView({ kind: "today" });
-  }, [snap?.categories, view]);
+    if (snap && view.kind === "servers" && !serversVisible(snap.settings.servers, snap.items)) setView({ kind: "today" });
+  }, [snap?.categories, snap?.settings.servers, snap?.items, view]);
 
   const route = useMemo(() => pane[pane.length - 1] ?? NO_ROUTE, [pane]);
   const dropHover = useFileDrop(() => routeItem(route, snap), snack);
@@ -416,7 +432,8 @@ export function MainApp() {
 
   const searching = query.trim() !== "";
   const top = pane[pane.length - 1];
-  const quickAdd = !searching && view.kind !== "archive" && view.kind !== "trash" && view.kind !== "calendar" && view.kind !== "payments";
+  const quickAdd =
+    !searching && view.kind !== "archive" && view.kind !== "trash" && view.kind !== "calendar" && view.kind !== "payments" && view.kind !== "servers";
 
   return (
     <AppContext.Provider value={ctx}>

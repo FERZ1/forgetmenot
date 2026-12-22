@@ -37,6 +37,7 @@ function rec(id: string, extra: Partial<Item>): Item {
     alert: "ring",
     ai: null,
     aiResult: null,
+    server: null,
     ...extra,
   };
 }

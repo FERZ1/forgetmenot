@@ -23,6 +23,7 @@ import com.programulsky.forgetmenot.domain.Priority
 import com.programulsky.forgetmenot.domain.Reminders
 import com.programulsky.forgetmenot.domain.Repeat
 import com.programulsky.forgetmenot.domain.RepeatRules
+import com.programulsky.forgetmenot.domain.ServerInfo
 import com.programulsky.forgetmenot.domain.Status
 import org.json.JSONArray
 import org.json.JSONObject
@@ -63,10 +64,11 @@ data class ServerItem(
     val alert: Alert = Alert.RING,
     val ai: AiRequest? = null,
     val aiResult: AiResult? = null,
+    val server: ServerInfo? = null,
 ) {
     /** Содержимое записи по версии сервера. */
     val content: ContentParts
-        get() = ContentParts(categoryIds, tags, checklist, attachments, repeat, history, money, alert, ai, aiResult)
+        get() = ContentParts(categoryIds, tags, checklist, attachments, repeat, history, money, alert, ai, aiResult, server)
 
     /** Задача на телефоне по версии сервера; повтор звонка — только местный, он сохраняется. */
     fun toItem(local: Item?): Item = Item(
@@ -92,6 +94,7 @@ data class ServerItem(
         alert = alert,
         ai = ai,
         aiResult = aiResult,
+        server = server,
     )
 }
 
@@ -235,6 +238,9 @@ object Protocol {
             .put("alert", clean.alert.wire)
             // Этап 7: null — «запроса к ИИ нет». Ответ (ai_result) пишет только сервер — его не шлём.
             .put("ai", nullable(clean.ai?.let(::aiJson)))
+            // Этап 8: null — «не сервер». Поле шлётся всегда: без него сервер считает,
+            // что телефон о серверах не знает, и оставляет их как были.
+            .put("server", nullable(clean.server?.let(ContentCodec::serverJson)))
     }
 
     fun aiJson(request: AiRequest): JSONObject = JSONObject()
@@ -440,7 +446,7 @@ object Protocol {
         }
     }
 
-    /** Содержимое (этапы 4–7) из записи — серверной или базы, сохранённой телефоном. Нет полей — пусто. */
+    /** Содержимое (этапы 4–8) из записи — серверной или базы, сохранённой телефоном. Нет полей — пусто. */
     fun contentOf(o: JSONObject): ContentParts = ContentParts(
         categoryIds = strings(o.optJSONArray("category_ids")),
         tags = strings(o.optJSONArray("tags")),
@@ -452,6 +458,7 @@ object Protocol {
         alert = Alert.fromWire(o.str("alert")),
         ai = aiOf(o.optJSONObject("ai")),
         aiResult = aiResultOf(o.optJSONObject("ai_result")),
+        server = ContentCodec.serverOf(o.optJSONObject("server")),
     )
 
     fun parseCategory(o: JSONObject): Category? {
@@ -495,6 +502,7 @@ object Protocol {
                 alert = content.alert,
                 ai = content.ai,
                 aiResult = content.aiResult,
+                server = content.server,
             )
         }
     }

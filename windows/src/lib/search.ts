@@ -17,6 +17,7 @@ function haystack(item: Item, names: Map<string, string>): string {
       ...item.checklist.map((e) => e.text),
       ...item.categoryIds.map((id) => names.get(id) ?? ""),
       ...item.attachments.map((a) => a.name),
+      ...(item.server ? [item.server.group, item.server.hosting, item.server.location, item.server.ip, item.server.specs] : []),
     ].join("\n"),
   );
 }

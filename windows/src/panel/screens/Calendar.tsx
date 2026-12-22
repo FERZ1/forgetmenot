@@ -221,7 +221,7 @@ function MonthGrid({
                 const color = e.future ? urgencyColor.calm : urgencyColor[urgencyOf(e.item, now)];
                 return <i key={i} className={e.future ? "future" : ""} style={e.future ? { borderColor: color } : { background: color }} />;
               })}
-              {entries.length > 3 && <b>+</b>}
+              {entries.length > 3 && <b>+{entries.length - 3}</b>}
             </span>
           </button>
         );

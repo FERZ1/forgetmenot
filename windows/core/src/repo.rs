@@ -662,6 +662,8 @@ impl Repo {
             // Запрос к ИИ (этап 7) — так же; ответ пишет только сервер.
             ai: local.ai.clone().or_else(|| server.ai.clone()),
             ai_result: server.ai_result.clone().or_else(|| local.ai_result.clone()),
+            // Сервер (этап 8) — свой, если завели уже после обновления; иначе — серверный.
+            server: local.server.clone().or_else(|| server.server.clone()),
         }
         .cleaned();
         if merged == local {

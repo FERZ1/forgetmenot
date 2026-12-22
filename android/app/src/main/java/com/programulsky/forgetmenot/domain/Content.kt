@@ -102,6 +102,7 @@ object ContentRules {
             history = RepeatRules.cleanHistory(item.history),
             money = MoneyRules.clean(item.money),
             ai = AiRules.clean(item.ai),
+            server = item.server?.let { ServerRules.clean(it) },
         )
     }
 
