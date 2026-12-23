@@ -7,10 +7,11 @@ import { t } from "../../lib/i18n";
 import { dayOf } from "../../lib/time";
 import type { Corner, FeedState, ImportResult, Settings, TelegramSettings, TelegramState } from "../../lib/types";
 import { CORNERS, RING_CHOICES } from "../../lib/types";
+import * as U from "../../lib/update";
 import { nextZoom } from "../../lib/zoom";
 import { useApp } from "../App";
 import { AiSettingsSection, useAiState } from "../ai";
-import { Chip, Confirm, Switch, TopBar, serverHost, syncStatusText } from "../components";
+import { Chip, Confirm, Switch, TopBar, installUpdate, serverHost, syncStatusText } from "../components";
 import { isServer, serversVisible } from "../../lib/servers";
 import { formatTime, parseTime, TimeField } from "../picker";
 
@@ -402,6 +403,39 @@ function HotkeyRow({ value, onSave }: { value: string; onSave: (hotkey: string) 
   );
 }
 
+/** Обновление по кнопке (0.9.0): проверить, поставить, что не вышло. */
+function UpdateSection() {
+  const { snap } = useApp();
+  const u = snap.update;
+  if (u.stage === "off") {
+    return <div className="hint">{t("update_off")}</div>;
+  }
+  const busy = u.stage === "checking" || u.stage === "downloading" || u.stage === "installing";
+  const failedInstall = u.stage === "error" && u.version !== null;
+  return (
+    <div className="update-section">
+      {u.stage !== "idle" && (
+        <div className={u.stage === "error" ? "hint error" : "small"}>{U.statusText(u)}</div>
+      )}
+      {u.notes && (u.stage === "available" || failedInstall) && <div className="hint">{t("update_notes", u.notes)}</div>}
+      {u.stage === "latest" && u.checkedAt !== null && (
+        <div className="hint">{t("update_checked_at", moment(u.checkedAt))}</div>
+      )}
+      <div className="spacer" />
+      {u.stage === "available" || failedInstall ? (
+        <button className="btn primary" onClick={installUpdate}>
+          {t("update_install")}
+        </button>
+      ) : (
+        <button className="btn" disabled={busy} onClick={() => call("update_check").catch(() => undefined)}>
+          {t("update_check")}
+        </button>
+      )}
+      <div className="hint">{t("update_hint")}</div>
+    </div>
+  );
+}
+
 export function SettingsScreen() {
   const { snap, now, push, run } = useApp();
   const s = snap.settings;
@@ -569,7 +603,11 @@ export function SettingsScreen() {
 
         {/* ——— О приложении */}
         <Section title={t("settings_about")} />
-        <div className="muted">{t("about_version_pc", snap.version)}</div>
+        <div className="muted">
+          {t("about_version_pc", snap.version)}
+          {snap.build ? ` · ${t("about_build", snap.build)}` : ""}
+        </div>
+        <UpdateSection />
         <div className="muted small" style={{ marginTop: 4 }}>
           {t("about_timezone")}
         </div>

@@ -390,6 +390,20 @@ pub async fn ai_default(state: State<'_, AppState>, provider: String) -> R<AiSta
     state.core.sync.ai_default(&provider).await.map_err(|e| e.to_string())
 }
 
+// -------------------------------------------------- обновление по кнопке (0.9.0)
+
+/// «Проверить обновления»: есть ли на сервере версия новее.
+#[tauri::command]
+pub async fn update_check(app: AppHandle) -> R<crate::update::UpdateDto> {
+    Ok(crate::update::check(&app, true).await)
+}
+
+/// «Установить»: скачать, проверить подпись, поставить и перезапустить программу.
+#[tauri::command]
+pub async fn update_install(app: AppHandle) -> R<()> {
+    crate::update::install(&app).await
+}
+
 /// «Проверить»: сервер спрашивает модель одним словом — без данных пользователя.
 #[tauri::command]
 pub async fn ai_test(state: State<'_, AppState>, provider: String) -> R<AiTestResult> {

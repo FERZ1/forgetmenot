@@ -30,7 +30,7 @@ def fresh_db(monkeypatch):
 def test_fresh_database_gets_all_migrations_and_second_run_is_a_no_op(fresh_db):
     from fmn import db
 
-    assert db.migrate() == ["0001_init", "0002_encryption", "0003_sync", "0004_content", "0005_calendar_feed", "0006_registration", "0007_telegram", "0008_ai"]
+    assert db.migrate() == ["0001_init", "0002_encryption", "0003_sync", "0004_content", "0005_calendar_feed", "0006_registration", "0007_telegram", "0008_ai", "0009_releases"]
     assert db.migrate() == []
 
     with psycopg.connect(fresh_db) as conn:

@@ -177,6 +177,17 @@ impl Api {
 
     // --------------------------------------------------------------- ИИ (этап 7)
 
+    /// Последний выпуск программы для Windows в канале обновлений (0.9.0). Нет — None.
+    pub async fn latest_release(&self, s: &Session) -> Result<Option<protocol::ReleaseInfo>, ApiError> {
+        let reply = self.call(Method::GET, &format!("{}/api/v1/updates/windows", s.state.server), Some(&s.token), None).await?;
+        match reply {
+            None => Ok(None),
+            Some(value) => protocol::parse_release(&value)
+                .map(Some)
+                .ok_or_else(|| ApiError::Protocol("выпуск не разобран".into())),
+        }
+    }
+
     pub async fn ai_state(&self, s: &Session) -> Result<protocol::AiState, ApiError> {
         let reply = self.call(Method::GET, &format!("{}/api/v1/ai", s.state.server), Some(&s.token), None).await?;
         Ok(protocol::parse_ai_state(&reply.unwrap_or(Value::Null)))

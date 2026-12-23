@@ -2,11 +2,13 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { call } from "../lib/backend";
 import { urgencyOf, type Urgency } from "../lib/domain";
 import * as F from "../lib/format";
 import { plural, t } from "../lib/i18n";
 import { formatMoney } from "../lib/money";
 import type { Conflict, DoneResult, Item, Priority, Status, SyncStatus } from "../lib/types";
+import * as U from "../lib/update";
 import { isOpen } from "../lib/types";
 import { useApp, type Ctx } from "./App";
 import { ContentMarks, hasContentMarks } from "./content";
@@ -351,6 +353,42 @@ export function StorageBanner() {
     <div className="banner warn" role="status">
       <span className="dot" />
       <span>{t(snap.storageProblem === "quota" ? "storage_quota" : "storage_disk")}</span>
+    </div>
+  );
+}
+
+/** «Установить»: ошибка придёт снимком состояния — здесь её не ловят второй раз. */
+export function installUpdate() {
+  call("update_install").catch(() => undefined);
+}
+
+/** Плашка «Доступно обновление» (0.9.0): поставить новую версию одной кнопкой. */
+export function UpdateBanner() {
+  const { snap } = useApp();
+  const u = snap.update;
+  if (!U.bannerVisible(u)) return null;
+  const share = U.fraction(u);
+  return (
+    <div className="banner info update-banner" role="status">
+      <span className="dot" />
+      <span className="grow">
+        <span>{U.statusText(u)}</span>
+        {u.stage === "downloading" && share !== null && (
+          <span className="update-bar" aria-hidden="true">
+            <span style={{ width: `${Math.round(share * 100)}%` }} />
+          </span>
+        )}
+      </span>
+      {u.stage === "available" && (
+        <button className="btn small primary" onClick={installUpdate}>
+          {t("update_install")}
+        </button>
+      )}
+      {u.stage === "error" && (
+        <button className="btn small" onClick={installUpdate}>
+          {t("update_retry")}
+        </button>
+      )}
     </div>
   );
 }

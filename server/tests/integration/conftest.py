@@ -85,7 +85,14 @@ def attachments_dir(workdir):
 
 
 @pytest.fixture(scope="session")
-def app(database, master_key_file, attachments_dir):
+def releases_dir(workdir):
+    path = workdir / "releases"
+    path.mkdir()
+    return path
+
+
+@pytest.fixture(scope="session")
+def app(database, master_key_file, attachments_dir, releases_dir):
     # Настройки читаются один раз за процесс — поэтому окружение задаётся до
     # первого импорта приложения. Пороги занижены, чтобы проверки шли быстро.
     os.environ.update({
@@ -97,6 +104,8 @@ def app(database, master_key_file, attachments_dir):
         "MAX_REQUEST_BYTES": str(64 * 1024),
         "MAX_ATTACHMENT_BYTES": str(300 * 1024),
         "ATTACHMENTS_DIR": str(attachments_dir),
+        "RELEASES_DIR": str(releases_dir),
+        "MAX_RELEASE_MB": "1",
         "EXPOSE_API_DOCS": "0",
     })
     from fmn import config, keys

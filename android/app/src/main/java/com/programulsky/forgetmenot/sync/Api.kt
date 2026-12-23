@@ -5,6 +5,7 @@ import com.programulsky.forgetmenot.domain.AiProviderChange
 import com.programulsky.forgetmenot.domain.AiRules
 import com.programulsky.forgetmenot.domain.AiState
 import com.programulsky.forgetmenot.domain.AiTestResult
+import com.programulsky.forgetmenot.domain.Release
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -18,6 +19,7 @@ import java.net.URI
 import java.net.URISyntaxException
 import java.net.URL
 import java.net.URLEncoder
+import java.security.MessageDigest
 import java.time.Instant
 
 /** Токен отозван или истёк — нужно войти заново. */
@@ -187,6 +189,54 @@ class Api {
                 connection.disconnect()
             }
         }
+
+    /** Последний выпуск приложения на своём сервере (0.9.0); выпусков нет — null. */
+    suspend fun latestRelease(account: AccountState): Release? {
+        val reply = call("GET", "${account.server}/api/v1/updates/android", account.token, body = null) ?: return null
+        return (reply as? JSONObject)?.let(Protocol::parseRelease) ?: throw ServerException(502, null)
+    }
+
+    /**
+     * Скачать выпуск в [target] потоком, попутно считая sha256. [onProgress] —
+     * сколько скачано и сколько всего (0 — сервер не сказал). Перенаправления не
+     * выполняются: токен уходит только туда, куда его отправили. Возвращает размер и sha256.
+     */
+    suspend fun downloadRelease(
+        account: AccountState,
+        url: String,
+        target: File,
+        onProgress: (Long, Long) -> Unit,
+    ): Pair<Long, String> = withContext(Dispatchers.IO) {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "GET"
+            connection.connectTimeout = CONNECT_TIMEOUT_MS
+            connection.readTimeout = TRANSFER_TIMEOUT_MS
+            connection.useCaches = false
+            connection.instanceFollowRedirects = false
+            connection.setRequestProperty("Authorization", "Bearer ${account.token}")
+            ensureOk(connection)
+            val total = connection.contentLengthLong.coerceAtLeast(0L)
+            val digest = MessageDigest.getInstance("SHA-256")
+            var received = 0L
+            connection.inputStream.use { input ->
+                target.outputStream().use { out ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        out.write(buffer, 0, n)
+                        digest.update(buffer, 0, n)
+                        received += n
+                        onProgress(received, total)
+                    }
+                }
+            }
+            received to digest.digest().joinToString("") { "%02x".format(it) }
+        } finally {
+            connection.disconnect()
+        }
+    }
 
     /** Ответ не 2xx — исключение с объяснением сервера. */
     private fun ensureOk(connection: HttpURLConnection) {

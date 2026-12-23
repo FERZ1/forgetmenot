@@ -48,6 +48,11 @@ fn conflicts(c: &Core) -> Vec<String> {
 }
 
 fn cli(args: &[&str]) {
+    cli_out(args);
+}
+
+/// Команда сервера; возвращает то, что она напечатала.
+fn cli_out(args: &[&str]) -> String {
     let env_file = std::env::var("FMN_E2E_ENV").expect("FMN_E2E_ENV");
     let mut cmd = std::process::Command::new("/tmp/claude-0/venv/bin/python");
     cmd.args(["-m", "fmn.cli"]).args(args).current_dir("/home/claude/fmn/server");
@@ -58,7 +63,12 @@ fn cli(args: &[&str]) {
     }
     let out = cmd.output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).into_owned()
 }
+
+/// Подпись обновления в том виде, в каком её кладёт рядом с установщиком tauri build:
+/// base64 от четырёх строк minisign (вид — настоящий, ключ — проверочный).
+const RELEASE_SIGNATURE: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWDVxWnZkUFNlcFBGMnpzanZQL0wvVFF0QkxSbldSdmFxKzRvbUsxVUV1Z3RRcC9VU3JHaUkxdjc2MnNEeTNpZDNhb3I3YlJDOUVUeWVvdDZsTUhIcldvWjVoalVNMVFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkxNjQ5MDUxCWZpbGU6Zm9yZ2V0bWVub3RfOTkuMC4wX3g2NC1zZXR1cC5leGUJdmVyc2lvbjo5OS4wLjAKRERxMkNMT0VsNWNRbUMyZUpSSGxuWlBWVmlPWnN1MUNqcFBLUW9laTRBL1hCZmtEcUdPMEIrUU1yY3JIZ0VRNXFWM21uZTc1dGRGV2hKcHFVWGg5QUE9PQo=";
 
 macro_rules! ok {
     ($cond:expr, $msg:expr) => {{
@@ -467,6 +477,39 @@ async fn two_devices_against_real_server() {
         "правка после перехода не сбросила глубокий анализ");
     ok!(get(&phone, &question.id).unwrap().content.ai.is_some_and(|a| a.mode == "deep"),
         "глубокий анализ вернулся на телефон");
+
+    // 10т. Обновление по кнопке (0.9.0): GitHub Actions выкладывает сборку с токеном
+    // выкладки, программа видит на сервере версию новее своей. Чужим токеном не выложить.
+    let printed = cli_out(&["release-token"]);
+    let release_token = printed
+        .lines()
+        .map(str::trim)
+        .find(|l| l.len() >= 40 && !l.contains(' '))
+        .expect("токен выкладки")
+        .to_string();
+    let upload = |token: String| {
+        let url = format!("{server}/api/v1/releases/windows?version=99.0.0&build=9999&notes=e2e");
+        async move {
+            reqwest::Client::new()
+                .put(url)
+                .bearer_auth(token)
+                .header("X-Fmn-Signature", RELEASE_SIGNATURE)
+                .body(b"MZ\x90\x00 e2e installer".to_vec())
+                .send()
+                .await
+                .unwrap()
+                .status()
+                .as_u16()
+        }
+    };
+    let device_token = pc.account.current().unwrap().token;
+    ok!(upload(device_token).await == 401, "токеном устройства сборку не выложить");
+    ok!(upload(release_token).await == 201, "сборка выложена с токеном выкладки");
+    let release = pc.sync.latest_release().await.unwrap().expect("выпуск");
+    ok!(release.version == "99.0.0" && release.build == 9999 && release.notes == "e2e"
+        && release.url.ends_with("/api/v1/updates/windows/9999"), "программа видит выпуск на сервере");
+    ok!(fmn_core::protocol::newer_version(env!("CARGO_PKG_VERSION"), &release.version), "и он новее этой версии");
+    cli(&["release-token", "--revoke"]);
 
     // 11. Компьютер отключили: «нужен вход», после входа всё на месте.
     let pc_device = pc.account.current().unwrap().state.device_id;

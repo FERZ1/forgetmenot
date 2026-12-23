@@ -18,6 +18,8 @@
     docker compose exec api python -m fmn.cli ai-enable ColdPipa   # ИИ из задач (этап 7)
     docker compose exec api python -m fmn.cli ai-disable незнакомец
     docker compose exec api python -m fmn.cli ai-status
+    docker compose exec api python -m fmn.cli release-token        # выкладка сборок из GitHub (0.9.0)
+    docker compose exec api python -m fmn.cli release-status
 
 Смена мастер-ключа описана в docs/security.md: она делается отдельным
 одноразовым контейнером, которому видны и старый, и новый ключ.
@@ -470,6 +472,49 @@ def ai_status(_: argparse.Namespace) -> None:
             print(f"  {row['provider']:<9} {row['error_code']:<16} {row['n']:>4}")
 
 
+def release_token(args: argparse.Namespace) -> None:
+    """Токен, с которым GitHub Actions выкладывает сборки на сервер (0.9.0).
+
+    Показывается один раз: в базе остаётся только его хеш. Новый токен сразу
+    отменяет прежний — тогда его нужно заменить и в секретах GitHub.
+    """
+    from . import releases
+
+    with db.connection() as conn:
+        if args.revoke:
+            done = releases.revoke_token(conn)
+            print("Токен выкладки отозван: GitHub больше не сможет выкладывать сборки."
+                  if done else "Токена выкладки и так не было.")
+            return
+        token = releases.new_token(conn)
+    print("Токен выкладки (показывается один раз, прежний больше не действует):")
+    print()
+    print(f"    {token}")
+    print()
+    print("Вставьте его на github.com: репозиторий → Settings → Secrets and variables → Actions →")
+    print("New repository secret, имя FMN_RELEASE_TOKEN. Больше нигде его не храните.")
+
+
+def release_status(_: argparse.Namespace) -> None:
+    """Что лежит в канале обновлений — без токенов."""
+    from . import releases
+
+    with db.connection() as conn:
+        token = conn.execute("select created_at from release_upload where id = 1").fetchone()
+        items = releases.all_of(conn)
+    if token is None:
+        print("Токен выкладки не задан: python -m fmn.cli release-token")
+    else:
+        print(f"Токен выкладки задан {token['created_at']:%d.%m.%Y %H:%M}.")
+    if not items:
+        print("Выпусков пока нет: их выкладывает GitHub Actions после сборки.")
+    for release in items:
+        exists = "" if release.path().is_file() else " — ФАЙЛА НЕТ НА ДИСКЕ"
+        signed = ", подпись есть" if release.signature else ""
+        print(f"{release.platform}: {release.version} (сборка {release.build}), "
+              f"{release.size / 1024 / 1024:.1f} МБ, {release.uploaded_at:%d.%m.%Y %H:%M}{signed}{exists}")
+
+
 def reset_sync(_: argparse.Namespace) -> None:
     """Новый отпечаток экземпляра базы.
 
@@ -544,6 +589,13 @@ def main(argv: list[str] | None = None) -> None:
 
     p = sub.add_parser("ai-status", help="Кому включён ИИ и что в очереди — без текстов")
     p.set_defaults(func=ai_status)
+
+    p = sub.add_parser("release-token", help="Токен выкладки сборок из GitHub Actions (показывается один раз)")
+    p.add_argument("--revoke", action="store_true", help="Отозвать токен: выкладка прекратится")
+    p.set_defaults(func=release_token)
+
+    p = sub.add_parser("release-status", help="Какие сборки лежат в канале обновлений")
+    p.set_defaults(func=release_status)
 
     p = sub.add_parser("reset-sync", help="После восстановления базы: устройства выгрузят свои данные заново")
     p.set_defaults(func=reset_sync)

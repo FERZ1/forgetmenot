@@ -12,6 +12,7 @@ mod sound;
 mod state;
 mod tokens;
 mod tray;
+mod update;
 mod zoom;
 
 use std::sync::{Arc, Mutex};
@@ -55,6 +56,9 @@ pub fn run() {
         )
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![AUTOSTART_ARG])))
         .plugin(tauri_plugin_dialog::init())
+        // Обновление по кнопке (0.9.0). Экранам его команды не открыты: проверку и
+        // установку ведут свои команды update_check и update_install.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             setup(app.handle())?;
             Ok(())
@@ -135,6 +139,8 @@ pub fn run() {
             commands::panel_touched,
             commands::ui_language,
             commands::hotkey_valid,
+            commands::update_check,
+            commands::update_install,
             commands::quit,
         ])
         .build(tauri::generate_context!())
@@ -170,6 +176,7 @@ fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(AppState {
         core,
         ringer,
+        updates: update::Updates::new(update::enabled(app)),
         panel: Arc::new(PanelState::default()),
         alarms_wake: Arc::new(Notify::new()),
         ui_dirty: Arc::new(Notify::new()),
@@ -193,6 +200,7 @@ fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     spawn_ui_emitter(app.clone());
     spawn_scheduler(app.clone());
     spawn_periodic_sync(app.clone());
+    update::spawn_checker(app.clone());
     panel::spawn_edge_watcher(app.clone());
 
     // Запуск при входе в Windows — сразу в трей; запуск вручную — показать панель.

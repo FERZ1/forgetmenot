@@ -425,6 +425,42 @@ button {
   background: color-mix(in srgb, var(--burning) 12%, transparent);
 }
 
+/* Обновление по кнопке (0.9.0) */
+.banner.info {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--ink);
+}
+
+.banner.info .dot {
+  background: var(--accent);
+}
+
+.banner .grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.update-bar {
+  display: block;
+  height: 4px;
+  margin-top: 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  overflow: hidden;
+}
+
+.update-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+.update-section {
+  margin-top: 8px;
+}
+
 /* ——— Кнопки и метки */
 .chip {
   display: inline-flex;

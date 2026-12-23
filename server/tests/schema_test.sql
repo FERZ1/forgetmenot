@@ -347,5 +347,55 @@ begin
         raise exception 'ПРОВАЛ: в очереди ИИ есть тексты';
     end if;
 
-    raise notice '=== все 19 проверок схемы пройдены ===';
+    -- 20 ---------------------------------------------------------------------
+    raise notice '20. Выпуски: токен выкладки один и только хешем; Windows — только с подписью';
+    insert into release_upload (token_hash) values ('hash-of-release-token');
+    raised := false;
+    begin
+        insert into release_upload (id, token_hash) values (2, 'second');
+    exception when check_violation then
+        raised := true;
+    end;
+    if not raised then
+        raise exception 'ПРОВАЛ: второй токен выкладки прошёл в базу';
+    end if;
+    select count(*) into n from information_schema.columns
+     where table_name = 'release_upload' and column_name = 'token';
+    if n <> 0 then
+        raise exception 'ПРОВАЛ: токен выкладки лежит открытым текстом';
+    end if;
+    insert into releases (platform, build, version, file_name, size_bytes, sha256)
+         values ('android', 412, '0.9.0', '412-0123456789abcdef.apk', 1000, repeat('a', 64));
+    raised := false;
+    begin
+        insert into releases (platform, build, version, file_name, size_bytes, sha256)
+             values ('windows', 415, '0.9.0', '415-0123456789abcdef.exe', 1000, repeat('b', 64));
+    exception when check_violation then
+        raised := true;
+    end;
+    if not raised then
+        raise exception 'ПРОВАЛ: обновление для Windows без подписи прошло в базу';
+    end if;
+    raised := false;
+    begin
+        insert into releases (platform, build, version, file_name, size_bytes, sha256)
+             values ('android', 413, '0.9.0', '../../etc/passwd', 1000, repeat('c', 64));
+    exception when check_violation then
+        raised := true;
+    end;
+    if not raised then
+        raise exception 'ПРОВАЛ: путь вместо имени файла выпуска прошёл в базу';
+    end if;
+    raised := false;
+    begin
+        insert into releases (platform, build, version, file_name, size_bytes, sha256)
+             values ('android', 414, '0.9', '414-0123456789abcdef.apk', 1000, repeat('d', 64));
+    exception when check_violation then
+        raised := true;
+    end;
+    if not raised then
+        raise exception 'ПРОВАЛ: версия не из трёх чисел прошла в базу';
+    end if;
+
+    raise notice '=== все 20 проверок схемы пройдены ===';
 end $$;

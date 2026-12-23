@@ -415,6 +415,32 @@ class ProtocolTest {
     }
 
     @Test
+    fun releaseFromTheUpdateChannel() {
+        // Образец ответа GET /api/v1/updates/android (server/fmn/releases.py: describe).
+        val sha = "ab".repeat(32)
+        val reply = JSONObject(
+            """{"platform": "android", "version": "0.9.1", "build": 512, "size": 15728640, "sha256": "$sha",
+               "notes": "0.9.1: правки", "pub_date": "2026-12-23T10:00:00Z",
+               "url": "https://forgetmenot.example.com/api/v1/updates/android/512"}""",
+        )
+        val release = Protocol.parseRelease(reply)!!
+        assertEquals("0.9.1", release.version)
+        assertEquals(512L, release.build)
+        assertEquals(15728640L, release.size)
+        assertEquals(sha, release.sha256)
+        assertEquals("0.9.1: правки", release.notes)
+        // Без версии из трёх чисел, сборки, sha256 или адреса — не выпуск.
+        for (broken in listOf(
+            """{"version": "0.9", "build": 1, "sha256": "$sha", "url": "https://x"}""",
+            """{"version": "0.9.1", "sha256": "$sha", "url": "https://x"}""",
+            """{"version": "0.9.1", "build": 1, "sha256": "abc", "url": "https://x"}""",
+            """{"version": "0.9.1", "build": 1, "sha256": "$sha", "url": "file:///sdcard/evil.apk"}""",
+        )) {
+            assertNull(broken, Protocol.parseRelease(JSONObject(broken)))
+        }
+    }
+
+    @Test
     fun deepAnalysisModeGoesBothWays() {
         val at = Instant.parse("2026-12-21T09:00:00Z")
         val request = AiRequest("План", "home", "r1", at, mode = AiRules.DEEP)

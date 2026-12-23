@@ -25,6 +25,7 @@ import com.programulsky.forgetmenot.sync.TelegramState
 import com.programulsky.forgetmenot.domain.AiProviderChange
 import com.programulsky.forgetmenot.domain.AiRules
 import com.programulsky.forgetmenot.domain.AiState
+import com.programulsky.forgetmenot.domain.UpdateState
 import com.programulsky.forgetmenot.domain.AiTestResult
 import com.programulsky.forgetmenot.domain.Alert
 import com.programulsky.forgetmenot.domain.Attachment
@@ -259,6 +260,26 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
+    // ------------------------------------------------ обновление по кнопке (0.9.0)
+
+    /** Есть ли на сервере версия новее и что с её установкой. */
+    val update: StateFlow<UpdateState> = c.updater.state
+
+    fun checkUpdate() {
+        c.appScope.launch { c.updater.check(manual = true) }
+    }
+
+    /** «Установить» — в фоне приложения: скачивание переживёт поворот экрана. */
+    fun installUpdate() {
+        c.appScope.launch { c.updater.install() }
+    }
+
+    /** Экран снова на виду: разрешение на установку могли дать в настройках Android. */
+    fun updateResumed() = c.updater.refreshPermission()
+
+    /** Экран Android «Установка неизвестных приложений» для forgetmenot. */
+    fun updatePermissionIntent(): android.content.Intent = c.updater.permissionIntent()
+
     fun keepMine(id: String) {
         c.appScope.launch { c.sync.keepMine(id) }
     }
@@ -275,6 +296,8 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
         c.sync.schedulePeriodic()
         // Файлы и содержимое записей, которых больше нет (вычищенная корзина, сбой посреди удаления).
         c.appScope.launch { runCatching { c.repository.cleanup() } }
+        // Обновление по кнопке (0.9.0): есть ли версия новее — не чаще раза в шесть часов.
+        c.appScope.launch { runCatching { c.updater.checkIfDue() } }
     }
 
     fun create(

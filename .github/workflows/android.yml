@@ -2,7 +2,9 @@ name: Android
 
 # Сборка приложения для телефона. На каждое изменение в android/ — проверки
 # и APK во вкладке Actions. На метку android-v* — ещё и выпуск (Releases)
-# с подписанным APK, который можно скачать прямо с телефона.
+# с подписанным APK, который можно скачать прямо с телефона. С 0.9.0 подписанный
+# APK из main ещё и выкладывается на свой сервер: телефоны сами предлагают
+# «Установить» (нужны секрет FMN_RELEASE_TOKEN и переменная FMN_SERVER).
 on:
   push:
     branches: [main]
@@ -36,6 +38,9 @@ jobs:
       # только отладочная версия — ставить её надолго нельзя: у каждой сборки
       # свой ключ, и обновление поверх не встанет.
       HAS_SIGNING_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+      # Обновление по кнопке (0.9.0): токен выкладки (fmn release-token на сервере)
+      # и адрес сервера. Без них сборка идёт как раньше, просто без выкладки.
+      HAS_RELEASE_CHANNEL: ${{ secrets.FMN_RELEASE_TOKEN != '' && vars.FMN_SERVER != '' }}
 
     steps:
       - uses: actions/checkout@v6
@@ -97,6 +102,33 @@ jobs:
       - name: Ключ подписи удаляется с машины сборки
         if: always()
         run: rm -f "$RUNNER_TEMP/release.jks"
+
+      # Только подписанный APK из main: телефон поставит его поверх установленного,
+      # потому что ключ подписи тот же. Отладочную сборку он бы не принял.
+      - name: Выкладка на свой сервер для обновления по кнопке
+        if: >-
+          github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+          env.HAS_SIGNING_KEY == 'true' && env.HAS_RELEASE_CHANNEL == 'true'
+        env:
+          FMN_RELEASE_TOKEN: ${{ secrets.FMN_RELEASE_TOKEN }}
+          FMN_SERVER: ${{ vars.FMN_SERVER }}
+        run: |
+          version=$(grep -m1 'versionName = ' app/build.gradle.kts | sed -E 's/.*"(.*)".*/\1/')
+          notes=$(git log -1 --format=%s)
+          # Токен — в файле заголовков, а не в строке команды.
+          printf 'Authorization: Bearer %s\n' "$FMN_RELEASE_TOKEN" > "$RUNNER_TEMP/release-headers"
+          curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors --max-time 600 \
+            -X PUT -H @"$RUNNER_TEMP/release-headers" \
+            -H "Content-Type: application/vnd.android.package-archive" \
+            --url-query "version=${version}" --url-query "build=${FMN_VERSION_CODE}" --url-query "notes=${notes}" \
+            --data-binary @"../dist/forgetmenot-${version}-${FMN_VERSION_CODE}.apk" \
+            "${FMN_SERVER%/}/api/v1/releases/android"
+          echo
+          echo "Выложено: ${version} (сборка ${FMN_VERSION_CODE})"
+
+      - name: Токен выкладки удаляется с машины сборки
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release-headers"
 
       - name: APK во вкладке Actions
         uses: actions/upload-artifact@v6

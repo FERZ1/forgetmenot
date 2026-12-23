@@ -246,6 +246,49 @@ pub fn parse_ai_state(o: &Value) -> AiState {
     }
 }
 
+/// Выпуск в канале обновлений (0.9.0): что лежит на сервере для этой программы.
+/// Подпись и сам файл берёт программа обновления Tauri — здесь только то, что
+/// нужно экрану: есть ли новая версия и что в ней.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseInfo {
+    pub version: String,
+    pub build: i64,
+    pub notes: String,
+    pub size: i64,
+    pub url: String,
+    pub published_at: Option<i64>,
+}
+
+/// Выпуск из ответа сервера. Версия не из трёх чисел или нет адреса — не выпуск.
+pub fn parse_release(o: &Value) -> Option<ReleaseInfo> {
+    let version = str_of(o, "version").filter(|v| version_parts(v).is_some())?;
+    Some(ReleaseInfo {
+        version,
+        build: o.get("build").and_then(Value::as_i64).filter(|b| *b > 0)?,
+        notes: str_of(o, "notes").unwrap_or_default().chars().take(2000).collect(),
+        size: o.get("size").and_then(Value::as_i64).unwrap_or(0).max(0),
+        url: str_of(o, "url").filter(|u| u.starts_with("https://") || u.starts_with("http://"))?,
+        published_at: moment(o, "pub_date").ok().flatten(),
+    })
+}
+
+/// Версия — три числа через точку: «0.9.0».
+fn version_parts(version: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = version.trim().split('.');
+    let mut next = || parts.next().and_then(|p| if p.is_empty() || p.len() > 6 { None } else { p.parse::<u64>().ok() });
+    let triple = (next()?, next()?, next()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(triple)
+}
+
+/// Новее ли выпуск, чем установленная версия, — по трём числам: 0.10.0 новее 0.9.9.
+pub fn newer_version(installed: &str, offered: &str) -> bool {
+    matches!((version_parts(installed), version_parts(offered)), (Some(a), Some(b)) if b > a)
+}
+
 /// Правка провайдера: что не передано — не меняется. Ключ: None — не трогать,
 /// Some("") — убрать, иначе — новый.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
@@ -980,5 +1023,38 @@ mod tests {
         assert!(AckState { status: Some(Status::Done), ..open.clone() }.answered_elsewhere(true));
         let gone = AckState { gone: true, status: None, deleted: false, acks: vec![] };
         assert!(gone.answered_elsewhere(true) && !gone.answered_elsewhere(false));
+    }
+
+    #[test]
+    fn release_from_the_update_channel() {
+        // Образец ответа GET /api/v1/updates/windows (server/fmn/releases.py: describe).
+        let reply = json!({
+            "platform": "windows", "version": "0.9.1", "build": 512, "size": 7340032,
+            "sha256": "ab".repeat(32), "notes": "0.9.1: правки", "pub_date": "2026-12-23T10:00:00Z",
+            "url": "https://forgetmenot.example.com/api/v1/updates/windows/512", "signature": "c2ln"
+        });
+        let release = parse_release(&reply).unwrap();
+        assert_eq!((release.version.as_str(), release.build, release.size), ("0.9.1", 512, 7340032));
+        assert_eq!(release.notes, "0.9.1: правки");
+        assert_eq!(release.published_at, time::parse_iso("2026-12-23T10:00:00Z"));
+        // Без версии из трёх чисел, без сборки или адреса — не выпуск.
+        for broken in [json!({"version": "0.9", "build": 1, "url": "https://x"}),
+                       json!({"version": "0.9.1", "url": "https://x"}),
+                       json!({"version": "0.9.1", "build": 1}),
+                       json!({"version": "0.9.1", "build": 1, "url": "file:///C:/evil.exe"})] {
+            assert!(parse_release(&broken).is_none(), "{broken}");
+        }
+    }
+
+    #[test]
+    fn newer_version_compares_numbers_not_text() {
+        assert!(newer_version("0.9.0", "0.9.1"));
+        assert!(newer_version("0.9.9", "0.10.0"));
+        assert!(newer_version("0.9.1", "1.0.0"));
+        assert!(!newer_version("0.9.1", "0.9.1"));
+        assert!(!newer_version("0.10.0", "0.9.9"));
+        assert!(!newer_version("0.9.0", "0.9"));
+        assert!(!newer_version("0.9.0", "0.9.1-beta"));
+        assert!(!newer_version("0.9.0", "0.9.1.2"));
     }
 }

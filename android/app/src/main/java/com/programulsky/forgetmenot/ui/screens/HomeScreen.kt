@@ -24,6 +24,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +54,7 @@ import com.programulsky.forgetmenot.ui.components.Segmented
 import com.programulsky.forgetmenot.ui.components.SyncIndicator
 import com.programulsky.forgetmenot.ui.components.Tab
 import com.programulsky.forgetmenot.ui.components.TaskRow
+import com.programulsky.forgetmenot.ui.components.UpdateBanner
 import com.programulsky.forgetmenot.ui.components.WarningBanner
 import com.programulsky.forgetmenot.ui.components.showUndo
 import com.programulsky.forgetmenot.ui.rememberResumeTick
@@ -69,6 +71,7 @@ fun HomeScreen(vm: MainViewModel, nav: Navigator) {
     val unsent by vm.unsent.collectAsStateWithLifecycle()
     val conflicts by vm.conflicts.collectAsStateWithLifecycle()
     val storageProblem by vm.storageProblem.collectAsStateWithLifecycle()
+    val update by vm.update.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val p = LocalPalette.current
     val snackbar = remember { SnackbarHostState() }
@@ -76,6 +79,7 @@ fun HomeScreen(vm: MainViewModel, nav: Navigator) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
 
     val resumeTick = rememberResumeTick()
+    LaunchedEffect(resumeTick) { vm.updateResumed() }
     val hasDeadlines = items?.any { it.isOpen && it.deadlineAt != null } == true
     val warn = remember(resumeTick, hasDeadlines) { hasDeadlines && Permissions.anyCriticalMissing(context) }
 
@@ -132,6 +136,11 @@ fun HomeScreen(vm: MainViewModel, nav: Navigator) {
             if (warn) {
                 WarningBanner(stringResource(R.string.banner_permissions), onClick = { nav.settings() })
             }
+            UpdateBanner(
+                update,
+                onInstall = { vm.installUpdate() },
+                onPermission = { runCatching { context.startActivity(vm.updatePermissionIntent()) } },
+            )
             ConflictsBanner(conflicts.size) { conflicts.firstOrNull()?.let { nav.open(it.id) } }
             when (storageProblem) {
                 "quota" -> WarningBanner(stringResource(R.string.storage_quota), onClick = {})

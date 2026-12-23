@@ -18,6 +18,7 @@ import type {
   Settings,
   Snapshot,
   TelegramState,
+  UpdateState,
 } from "./types";
 
 type Handler = (payload: unknown) => void;
@@ -309,6 +310,32 @@ let telegram: TelegramState = {
   settings: { payments: true, tasks: true, summary: true, summaryAt: "09:00", ai: true },
 };
 
+// Обновление по кнопке (0.9.0): ?mock=update — на сервере уже лежит версия новее.
+let update: UpdateState = {
+  stage: scenario === "update" ? "available" : "latest",
+  version: scenario === "update" ? "0.9.1" : null,
+  notes: scenario === "update" ? "0.9.1: правки календаря и карточек" : null,
+  size: 7 * 1024 * 1024,
+  received: 0,
+  total: null,
+  error: null,
+  checkedAt: now - 20 * MINUTE,
+};
+
+/** Скачивание и установка — как у настоящей программы, только понарошку. */
+function simulateInstall() {
+  const total = update.size;
+  update = { ...update, stage: "downloading", received: 0, total, error: null };
+  changed();
+  const step = () => {
+    const received = Math.min(total, update.received + total / 8);
+    update = { ...update, received, stage: received >= total ? "installing" : "downloading" };
+    changed();
+    if (received < total) setTimeout(step, 250);
+  };
+  setTimeout(step, 250);
+}
+
 function snapshot(): Snapshot {
   const conflictItem = items[1];
   return {
@@ -333,7 +360,9 @@ function snapshot(): Snapshot {
         ? [{ id: conflictItem.id, server: { item: { ...conflictItem, title: "Ответить клиенту по сборке на 4070 Super", updatedAt: now - 20 * MINUTE }, updatedBy: "Samsung SM-S916B" }, detail: "title" }]
         : [],
     unsent: scenario === "offline" ? 3 : 0,
-    version: "0.4.0",
+    version: "0.9.0",
+    build: "512",
+    update,
     pinned,
     autostartActive: settings.autostart,
     categories: [...categories].sort((a, b) => a.position - b.position),
@@ -481,6 +510,19 @@ export async function call<T>(cmd: string, args: Record<string, unknown> = {}): 
         changed();
         return true;
       }
+      case "update_check":
+        update = { ...update, stage: "checking", error: null };
+        changed();
+        return new Promise((resolve) =>
+          setTimeout(() => {
+            update = { ...update, stage: update.version ? "available" : "latest", checkedAt: Date.now() };
+            changed();
+            resolve(update);
+          }, 700),
+        );
+      case "update_install":
+        if (update.stage === "available" || update.stage === "error") simulateInstall();
+        return null;
       case "telegram_state":
         return telegram;
       case "telegram_connect":
