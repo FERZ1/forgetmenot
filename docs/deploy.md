@@ -590,23 +590,48 @@ Windows проверяет подпись обновления своим вст
 GitHub: тогда программа для Windows соберётся уже с ним. Токен выкладки — после
 обновления сервера: команда для него появляется в 0.9.0.
 
-**1. Ключ подписи обновлений Windows — на ПК** (PowerShell). Нужен Node.js; если
-его нет — `winget install OpenJS.NodeJS.LTS` и новое окно PowerShell. Затем:
+**1. Ключ подписи обновлений Windows — на ПК**, в PowerShell: правой кнопкой по
+«Пуску» → «Терминал». Папка любая, на сервере эту команду не запускайте.
+
+Нужен Node.js: `node -v` покажет его версию. Если PowerShell отвечает, что такой
+команды нет, — `winget install OpenJS.NodeJS.LTS` (на вопрос о соглашениях — `Y`),
+затем закройте терминал и откройте заново. Затем:
 
 ```powershell
-npx --yes @tauri-apps/cli@2.13.0 signer generate -w "$env:USERPROFILE\.tauri\forgetmenot-updater.key"
+npx.cmd --yes @tauri-apps/cli@2.13.0 signer generate -w "$env:USERPROFILE\.tauri\forgetmenot-updater.key"
 ```
 
-Команда спросит пароль (ввод скрытый) — придумайте длинный и сохраните в
-менеджере паролей. Появятся два файла: `forgetmenot-updater.key` — закрытый ключ
-и `forgetmenot-updater.key.pub` — открытый.
+Именно `npx.cmd`: просто `npx` в PowerShell упирается в запрет сценариев
+(«…выполнение сценариев отключено в этой системе»), а менять этот запрет не нужно.
+Строка в окне должна начинаться с `PS` — это PowerShell. В «Командной строке» (без
+`PS`) запись `$env:USERPROFILE` не превращается в путь к вашей папке, и в конце будет
+ошибка «Синтаксическая ошибка в имени файла… (os error 123)»: ключ при этом никуда
+не записан. Откройте PowerShell или напишите путь целиком —
+`"C:\Users\<имя папки>\.tauri\forgetmenot-updater.key"`; так работает в любом окне.
+
+Первый запуск минуту скачивает программу Tauri, потом дважды спрашивает пароль
+(`Password:` и `Password (one more time):`). Ввод скрытый: на экране ничего не
+появляется, так и должно быть. Удобнее создать пароль в менеджере паролей и оба
+раза вставить его (Ctrl+V, Enter) — вслепую легко набрать его в русской
+раскладке. `passwords don't match!` — пароли не совпали, запустите команду ещё раз.
+Готово, когда написано `Your keypair was generated successfully`: в папке
+`%USERPROFILE%\.tauri` появились `forgetmenot-updater.key` — закрытый ключ
+(зашифрован паролем) и `forgetmenot-updater.key.pub` — открытый. Повторный запуск
+готовый ключ не перезапишет (`already exists`).
 
 **2. Ключ — в GitHub:** репозиторий → **Settings** → **Secrets and variables** →
-**Actions**. На вкладке **Secrets** — кнопкой **New repository secret**:
+**Actions**. Файлы удобно открыть Блокнотом из того же окна:
+
+```powershell
+notepad "$env:USERPROFILE\.tauri\forgetmenot-updater.key"
+notepad "$env:USERPROFILE\.tauri\forgetmenot-updater.key.pub"
+```
+
+На вкладке **Secrets** — кнопкой **New repository secret**:
 
 | Имя | Значение |
 |---|---|
-| `TAURI_SIGNING_PRIVATE_KEY` | всё содержимое `forgetmenot-updater.key` (открыть Блокнотом) |
+| `TAURI_SIGNING_PRIVATE_KEY` | всё содержимое `forgetmenot-updater.key` |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | пароль из шага 1 |
 
 На вкладке **Variables** — кнопкой **New repository variable**:
