@@ -173,7 +173,13 @@ jobs:
           esac
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           setup=$(ls target/release/bundle/nsis/*-setup.exe | head -1)
-          notes=$(git log -1 --format=%s)
+          # «Что нового» — заголовок коммита этой версии («0.10.0: …»), а не последнего:
+          # правка одной сборки не должна подменять описание выпуска.
+          notes=$(git log -1 --format=%s --grep="^${version}:")
+          [ -n "$notes" ] || notes=$(git log -1 --format=%s)
+          # Описание — файлом, а не в строке команды: curl под Windows получает
+          # строку команды в кодировке ANSI, и кириллица в ней становится «?».
+          printf '%s' "$notes" > release-notes.txt
           # Токен и подпись — в файле заголовков, а не в строке команды.
           {
             printf 'Authorization: Bearer %s\n' "$FMN_RELEASE_TOKEN"
@@ -183,7 +189,7 @@ jobs:
           status=$(curl --silent --show-error --retry 3 --max-time 600 \
             --output release-response.txt --write-out '%{http_code}' \
             -X PUT -H @release-headers.txt -H "Content-Type: application/octet-stream" \
-            --url-query "version=${version}" --url-query "build=${FMN_BUILD}" --url-query "notes=${notes}" \
+            --url-query "version=${version}" --url-query "build=${FMN_BUILD}" --url-query "notes@release-notes.txt" \
             --data-binary @"${setup}" \
             "${FMN_SERVER%/}/api/v1/releases/windows") || status="нет ответа"
           cat release-response.txt 2>/dev/null || true
@@ -210,7 +216,7 @@ jobs:
 
       - name: Токен выкладки удаляется с машины сборки
         if: always()
-        run: rm -f release-headers.txt release-response.txt updater.ci.json key-probe.bin key-probe.bin.sig key-probe.log
+        run: rm -f release-headers.txt release-response.txt release-notes.txt updater.ci.json key-probe.bin key-probe.bin.sig key-probe.log
 
       - name: Выпуск на GitHub
         if: startsWith(github.ref, 'refs/tags/windows-v')
