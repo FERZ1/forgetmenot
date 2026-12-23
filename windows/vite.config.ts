@@ -26,6 +26,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["src/**/*.test.ts"],
+    // scripts — проверки для сборки в GitHub Actions (подпись обновления).
+    include: ["src/**/*.test.ts", "scripts/**/*.test.mjs"],
   },
 });

@@ -103,6 +103,14 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/release.jks"
 
+      # До выкладки: APK остаётся во вкладке Actions, даже если сервер недоступен.
+      - name: APK во вкладке Actions
+        uses: actions/upload-artifact@v6
+        with:
+          name: forgetmenot-android-${{ env.FMN_VERSION_CODE }}
+          path: dist/*.apk
+          if-no-files-found: error
+
       # Только подписанный APK из main: телефон поставит его поверх установленного,
       # потому что ключ подписи тот же. Отладочную сборку он бы не принял.
       - name: Выкладка на свой сервер для обновления по кнопке
@@ -113,6 +121,10 @@ jobs:
           FMN_RELEASE_TOKEN: ${{ secrets.FMN_RELEASE_TOKEN }}
           FMN_SERVER: ${{ vars.FMN_SERVER }}
         run: |
+          case "$FMN_SERVER" in
+            https://*) ;;
+            *) echo "::error::Переменная FMN_SERVER должна быть ровно адресом сервера, например https://forgetmenot.example.com — без пробелов и других знаков в начале."; exit 1 ;;
+          esac
           version=$(grep -m1 'versionName = ' app/build.gradle.kts | sed -E 's/.*"(.*)".*/\1/')
           notes=$(git log -1 --format=%s)
           # Токен — в файле заголовков, а не в строке команды.
@@ -126,16 +138,21 @@ jobs:
           echo
           echo "Выложено: ${version} (сборка ${FMN_VERSION_CODE})"
 
+      - name: Почему выкладка пропущена
+        if: >-
+          github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+          (env.HAS_SIGNING_KEY != 'true' || env.HAS_RELEASE_CHANNEL != 'true')
+        env:
+          FMN_RELEASE_TOKEN: ${{ secrets.FMN_RELEASE_TOKEN }}
+          FMN_SERVER: ${{ vars.FMN_SERVER }}
+        run: |
+          [ "$HAS_SIGNING_KEY" = "true" ] || echo "::warning::Выкладка пропущена: APK без подписи — нет секрета ANDROID_KEYSTORE_BASE64."
+          [ -n "$FMN_RELEASE_TOKEN" ] || echo "::warning::Выкладка пропущена: нет секрета FMN_RELEASE_TOKEN (вкладка Secrets)."
+          [ -n "$FMN_SERVER" ] || echo "::warning::Выкладка пропущена: нет переменной FMN_SERVER (вкладка Variables)."
+
       - name: Токен выкладки удаляется с машины сборки
         if: always()
         run: rm -f "$RUNNER_TEMP/release-headers"
-
-      - name: APK во вкладке Actions
-        uses: actions/upload-artifact@v6
-        with:
-          name: forgetmenot-android-${{ env.FMN_VERSION_CODE }}
-          path: dist/*.apk
-          if-no-files-found: error
 
       - name: Отчёт lint, если что-то не так
         if: failure()

@@ -75,6 +75,24 @@ jobs:
       - name: Зависимости интерфейса (строго по package-lock.json)
         run: npm ci
 
+      # До долгой сборки: закрытый ключ открывается паролем и подходит к открытому.
+      # Ошибку в секретах так видно за минуту, а не после сборки — и не при
+      # следующем выпуске, когда программа на компьютерах отвергла бы обновление.
+      - name: Ключи подписи обновлений — одна пара
+        if: env.HAS_UPDATER_KEY == 'true'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+        run: |
+          printf 'forgetmenot' > key-probe.bin
+          if ! npx tauri signer sign --app-version 0.0.0 key-probe.bin > /dev/null 2> key-probe.log; then
+            cat key-probe.log
+            echo "::error::Закрытый ключ не открывается: в секрете TAURI_SIGNING_PRIVATE_KEY не содержимое файла .key или в TAURI_SIGNING_PRIVATE_KEY_PASSWORD не тот пароль. Заведите ключ заново: docs/deploy.md, «Обновление приложений по кнопке»."
+            exit 1
+          fi
+          node scripts/check-update-signature.mjs key-probe.bin 0.0.0
+
       - name: Проверки интерфейса
         run: npm test
 
@@ -101,9 +119,21 @@ jobs:
             node -e 'process.stdout.write(JSON.stringify({bundle: {createUpdaterArtifacts: true}, plugins: {updater: {pubkey: process.env.TAURI_UPDATER_PUBKEY.trim()}}}))' > updater.ci.json
             npx tauri build --ci --config updater.ci.json -- --locked
           else
+            # Чего не хватает: секрет и переменная живут на разных вкладках.
+            [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] || echo "::warning::Нет секрета TAURI_SIGNING_PRIVATE_KEY (Settings → Secrets and variables → Actions, вкладка Secrets)."
+            [ -n "$TAURI_UPDATER_PUBKEY" ] || echo "::warning::Нет переменной TAURI_UPDATER_PUBKEY (там же, вкладка Variables — не Secrets)."
             echo "Ключа подписи обновлений нет — установщик без обновления по кнопке."
             npx tauri build --ci -- --locked
           fi
+
+      - name: Подпись установщика сходится с открытым ключом и версией
+        if: env.HAS_UPDATER_KEY == 'true'
+        env:
+          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          setup=$(ls target/release/bundle/nsis/*-setup.exe | head -1)
+          node scripts/check-update-signature.mjs "$setup" "$version"
 
       - name: Установщик рядом с номером сборки
         run: |
@@ -128,6 +158,10 @@ jobs:
           FMN_RELEASE_TOKEN: ${{ secrets.FMN_RELEASE_TOKEN }}
           FMN_SERVER: ${{ vars.FMN_SERVER }}
         run: |
+          case "$FMN_SERVER" in
+            https://*) ;;
+            *) echo "::error::Переменная FMN_SERVER должна быть ровно адресом сервера, например https://forgetmenot.example.com — без пробелов и других знаков в начале."; exit 1 ;;
+          esac
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           setup=$(ls target/release/bundle/nsis/*-setup.exe | head -1)
           notes=$(git log -1 --format=%s)
@@ -144,9 +178,21 @@ jobs:
           echo
           echo "Выложено: ${version} (сборка ${FMN_BUILD})"
 
+      - name: Почему выкладка пропущена
+        if: >-
+          github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+          (env.HAS_UPDATER_KEY != 'true' || env.HAS_RELEASE_CHANNEL != 'true')
+        env:
+          FMN_RELEASE_TOKEN: ${{ secrets.FMN_RELEASE_TOKEN }}
+          FMN_SERVER: ${{ vars.FMN_SERVER }}
+        run: |
+          [ "$HAS_UPDATER_KEY" = "true" ] || echo "::warning::Выкладка пропущена: установщик собран без ключа подписи обновлений (подробности — в шаге «Сборка установщика»)."
+          [ -n "$FMN_RELEASE_TOKEN" ] || echo "::warning::Выкладка пропущена: нет секрета FMN_RELEASE_TOKEN (вкладка Secrets)."
+          [ -n "$FMN_SERVER" ] || echo "::warning::Выкладка пропущена: нет переменной FMN_SERVER (вкладка Variables)."
+
       - name: Токен выкладки удаляется с машины сборки
         if: always()
-        run: rm -f release-headers.txt updater.ci.json
+        run: rm -f release-headers.txt updater.ci.json key-probe.bin key-probe.bin.sig key-probe.log
 
       - name: Выпуск на GitHub
         if: startsWith(github.ref, 'refs/tags/windows-v')
