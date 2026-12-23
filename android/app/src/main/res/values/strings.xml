@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">forgetmenot</string>
+    <string name="about_build">build %1$s</string>
     <string name="about_offline">Tasks live on this phone and work without internet. The server keeps them on all your devices.</string>
     <string name="about_timezone">All deadlines are in Moscow time.</string>
     <string name="about_version">Version %1$s (build %2$d)</string>
@@ -162,6 +163,8 @@
     <string name="channel_ring_fallback_description">Used only if the system did not let the app start ringing.</string>
     <string name="channel_silent">Silent reminders</string>
     <string name="channel_silent_description">Reminders during quiet hours and unanswered ringing.</string>
+    <string name="channel_updates_description">A note after the app has updated itself.</string>
+    <string name="channel_updates_name">Updates</string>
     <string name="checklist">Checklist</string>
     <string name="checklist_add">Add an item</string>
     <string name="checklist_progress">checklist %1$d/%2$d</string>
@@ -516,6 +519,37 @@
     <string name="unit_hours">%1$d h</string>
     <string name="unit_minutes">%1$d min</string>
     <string name="unit_seconds">%1$d s</string>
+    <string name="update_available">Update %1$s is available</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_check_failed">Could not check: %1$s</string>
+    <string name="update_checked_at">Checked %1$s</string>
+    <string name="update_checking">Checking…</string>
+    <string name="update_done_text">Tap to open</string>
+    <string name="update_done_title">forgetmenot updated to %1$s</string>
+    <string name="update_downloading">Downloading the update… %1$s</string>
+    <string name="update_err_declined">installation was cancelled</string>
+    <string name="update_err_download">the download broke off</string>
+    <string name="update_err_foreign">the server offered a file from another address — not downloaded</string>
+    <string name="update_err_install">the installer did not start</string>
+    <string name="update_err_needs_login">sign in to the server again</string>
+    <string name="update_err_offline">no connection to the server</string>
+    <string name="update_err_package">the downloaded file is not a newer forgetmenot</string>
+    <string name="update_err_server">the server did not give the update</string>
+    <string name="update_err_server_old">the server does not offer updates yet — update the server</string>
+    <string name="update_err_signature">the signature does not match — not installed</string>
+    <string name="update_err_signed_out">updates come from your server — sign in first</string>
+    <string name="update_err_space">not enough free space</string>
+    <string name="update_err_unknown">something went wrong</string>
+    <string name="update_failed">The update was not installed: %1$s</string>
+    <string name="update_hint">Updates come from your forgetmenot server and install over the current version: tasks and settings stay. Android checks that the update is signed with the same key as the installed app.</string>
+    <string name="update_install">Install</string>
+    <string name="update_installing">Installing…</string>
+    <string name="update_latest">This is the latest version</string>
+    <string name="update_notes">What\'s new: %1$s</string>
+    <string name="update_permission_open">Open settings</string>
+    <string name="update_permission_text">Android asks once. On the next screen turn on “Allow from this source” for forgetmenot, come back and tap Install again.</string>
+    <string name="update_permission_title">Allow installing updates</string>
+    <string name="update_retry">Try again</string>
     <string name="vibrate">Vibration</string>
     <string name="week_next">Next week</string>
     <string name="week_previous">Previous week</string>

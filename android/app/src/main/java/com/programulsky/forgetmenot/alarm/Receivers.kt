@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.programulsky.forgetmenot.domain.FireKind
+import com.programulsky.forgetmenot.update.Updater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -88,6 +89,10 @@ class BootReceiver : BroadcastReceiver() {
             Intent.ACTION_TIMEZONE_CHANGED,
             ACTION_EXACT_ALARM_PERMISSION_CHANGED,
             -> work { ReminderEngine.rescheduleAll(app, grace) }
+        }
+        // Обновились по кнопке (0.9.0) — сказать об этом: сам Android приложение не откроет.
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            runCatching { Updater.onReplaced(app) }
         }
     }
 

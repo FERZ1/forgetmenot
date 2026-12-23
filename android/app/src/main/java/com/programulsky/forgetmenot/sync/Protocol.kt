@@ -20,6 +20,7 @@ import com.programulsky.forgetmenot.domain.HistoryEntry
 import com.programulsky.forgetmenot.domain.Item
 import com.programulsky.forgetmenot.domain.Money
 import com.programulsky.forgetmenot.domain.Priority
+import com.programulsky.forgetmenot.domain.Release
 import com.programulsky.forgetmenot.domain.Reminders
 import com.programulsky.forgetmenot.domain.Repeat
 import com.programulsky.forgetmenot.domain.RepeatRules
@@ -366,6 +367,28 @@ object Protocol {
         change.key?.let { o.put("key", it) }
         return o
     }
+
+    /**
+     * Выпуск в канале обновлений (0.9.0), GET /api/v1/updates/android. Версия не из
+     * трёх чисел, нет сборки, sha256 или адреса — не выпуск.
+     */
+    fun parseRelease(o: JSONObject): Release? {
+        val version = o.str("version")?.takeIf { RELEASE_VERSION.matches(it) } ?: return null
+        val build = o.optLong("build", 0L).takeIf { it > 0 } ?: return null
+        val sha256 = o.str("sha256")?.lowercase()?.takeIf { SHA256.matches(it) } ?: return null
+        val url = o.str("url")?.takeIf { it.startsWith("https://") || it.startsWith("http://") } ?: return null
+        return Release(
+            version = version,
+            build = build,
+            notes = o.str("notes").orEmpty().take(2000),
+            size = o.optLong("size", 0L).coerceAtLeast(0L),
+            sha256 = sha256,
+            url = url,
+        )
+    }
+
+    private val RELEASE_VERSION = Regex("^[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,6}$")
+    private val SHA256 = Regex("^[0-9a-f]{64}$")
 
     fun parseAiTest(o: JSONObject): AiTestResult = AiTestResult(
         ok = o.optBoolean("ok", false),

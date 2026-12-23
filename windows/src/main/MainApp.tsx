@@ -12,7 +12,7 @@ import { categoryCounts } from "../lib/search";
 import { dayOf } from "../lib/time";
 import { isOpen } from "../lib/types";
 import { AppContext, routeItem, Screen, screenKey, useApp, useLook, useNow, useSnack, useSnapshot, useZoomKeys, type Ctx, type Route } from "../panel/App";
-import { Confirm, ConflictsBanner, StorageBanner, SyncIndicator } from "../panel/components";
+import { Confirm, ConflictsBanner, StorageBanner, SyncIndicator, UpdateBanner } from "../panel/components";
 import { DropOverlay, useFileDrop } from "../panel/content";
 import { IconEdit, IconFlower, IconGear, IconPlus, IconSearch, IconWinClose, IconWinMaximize, IconWinMinimize, IconWinRestore } from "../panel/icons";
 import { CategoryBody, sortedCategories } from "../panel/screens/Categories";
@@ -469,6 +469,7 @@ export function MainApp() {
               </label>
             </header>
             {quickAdd && <QuickAdd categoryId={view.kind === "category" ? view.id : undefined} />}
+            <UpdateBanner />
             <ConflictsBanner />
             <StorageBanner />
             <div className="content">{searching ? <SearchResults query={query} /> : <ViewBody view={view} />}</div>

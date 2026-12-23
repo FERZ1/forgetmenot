@@ -32,6 +32,8 @@ OVERRIDES = {
  "sync_not_connected_text": ("Tasks are only on this computer.", "Задачи только на этом компьютере."),
  "item_missing": ("This entry no longer exists.", "Этой записи больше нет."),
  "alert_quiet_hint": ("The reminder window shows up without sound.", "Окно напоминания появится без звука."),
+ "update_installing": ("Installing — the program will restart", "Устанавливаю — программа перезапустится"),
+ "update_hint": ("Updates come from your forgetmenot server and install over the current version: tasks and settings stay. The program checks the update's signature with its built-in key and installs nothing else.", "Обновления приходят с вашего сервера forgetmenot и ставятся поверх: задачи и настройки остаются. Программа проверяет подпись обновления встроенным ключом и ничего другого не ставит."),
 }
 DESKTOP = {
  # 0.5.1: своя полоса заголовка главного окна и масштаб программы
@@ -109,6 +111,7 @@ DESKTOP = {
  "import_need_both": ("Choose both files: payments-… and expenses-….", "Нужны оба файла: payments-… и expenses-…."),
  "import_too_big": ("The file is too big for a bot export.", "Файл слишком большой для выгрузки бота."),
  "import_unreadable": ("Could not read the file.", "Не удалось прочитать файл."),
+ "update_off": ("This build has no one-click updates: install new versions manually.", "В этой сборке нет обновления по кнопке — новые версии ставьте вручную."),
 }
 S.update(OVERRIDES)
 for k, v in DESKTOP.items():

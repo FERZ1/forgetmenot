@@ -297,6 +297,25 @@ export interface Conflict {
   detail: string | null;
 }
 
+/**
+ * Обновление по кнопке (0.9.0). off — сборка без ключа обновлений; idle — ещё не
+ * проверяли; latest — стоит последняя; available — есть новее; downloading;
+ * installing — установщик запущен, программа сейчас закроется; error.
+ */
+export type UpdateStage = "off" | "idle" | "checking" | "latest" | "available" | "downloading" | "installing" | "error";
+
+export interface UpdateState {
+  stage: UpdateStage;
+  version: string | null;
+  notes: string | null;
+  size: number;
+  received: number;
+  total: number | null;
+  /** notSignedIn, needsLogin, offline, notConfigured, server, foreign, signature, download, install, unknown. */
+  error: string | null;
+  checkedAt: number | null;
+}
+
 export interface Snapshot {
   items: Item[];
   settings: Settings;
@@ -310,6 +329,9 @@ export interface Snapshot {
   conflicts: Conflict[];
   unsent: number;
   version: string;
+  /** Номер сборки из GitHub Actions; у своей сборки — null. */
+  build: string | null;
+  update: UpdateState;
   pinned: boolean;
   autostartActive: boolean;
   categories: Category[];

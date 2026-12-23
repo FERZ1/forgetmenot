@@ -10,7 +10,8 @@
 
 {$DOMAIN} {
 	# Потолок размера запроса — первый рубеж, второй стоит в самом приложении.
-	# Больше — только у загрузки файла вложения (до 25 МБ), и только на её адресе.
+	# Больше — только у загрузки файла вложения (до 25 МБ) и у выкладки сборки
+	# приложения из GitHub Actions (до 200 МБ, 0.9.0), и только на их адресах.
 	@upload {
 		method PUT
 		path /api/v1/attachments/*
@@ -18,10 +19,17 @@
 	request_body @upload {
 		max_size 26MiB
 	}
+	@release {
+		method PUT
+		path /api/v1/releases/*
+	}
+	request_body @release {
+		max_size 201MiB
+	}
 	@other {
 		not {
 			method PUT
-			path /api/v1/attachments/*
+			path /api/v1/attachments/* /api/v1/releases/*
 		}
 	}
 	request_body @other {

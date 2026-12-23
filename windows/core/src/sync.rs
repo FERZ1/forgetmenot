@@ -469,6 +469,18 @@ impl SyncEngine {
         Ok(self.api.telegram_settings(&session, settings).await?)
     }
 
+    // -------------------------------------------- обновление по кнопке (0.9.0)
+
+    /// Что лежит на сервере для Windows. Сервер до 0.9.0 адреса не знает (404) —
+    /// «не настроено»: обновления по кнопке там просто ещё нет.
+    pub async fn latest_release(&self) -> Result<Option<protocol::ReleaseInfo>, ServiceError> {
+        let session = self.feed_session()?;
+        match self.api.latest_release(&session).await {
+            Err(ApiError::Server { code: 404, .. }) => Err(ServiceError::NotConfigured),
+            other => Ok(other?),
+        }
+    }
+
     // ---------------------------------------------------------------- ИИ (этап 7)
 
     pub async fn ai_state(&self) -> Result<protocol::AiState, ServiceError> {

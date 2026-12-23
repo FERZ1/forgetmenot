@@ -26,6 +26,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- Просьба не усыплять приложение (Samsung особенно усердно усыпляет). -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Обновление по кнопке (0.9.0): новую версию со своего сервера ставит системный
+         установщик. Разрешение «установка из этого источника» Android спрашивает у
+         человека один раз; ставится только APK, подписанный тем же ключом. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- На Android 12+ — обновлять само себя без лишнего окна подтверждения. -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <application
         android:name=".ForgetMeNotApp"
@@ -78,6 +84,12 @@
         <receiver
             android:name=".alarm.ActionReceiver"
             android:directBootAware="true"
+            android:exported="false" />
+
+        <!-- Итог установки обновления (0.9.0). Снаружи недоступен: намерение приходит
+             только из PendingIntent, который приложение само отдало установщику. -->
+        <receiver
+            android:name=".update.InstallReceiver"
             android:exported="false" />
 
         <!-- Открыть вложение в другом приложении: временная копия, доступ — только на чтение

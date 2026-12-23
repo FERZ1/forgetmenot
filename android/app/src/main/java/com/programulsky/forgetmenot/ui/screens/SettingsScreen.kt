@@ -101,6 +101,7 @@ import com.programulsky.forgetmenot.ui.MainViewModel
 import com.programulsky.forgetmenot.ui.Navigator
 import com.programulsky.forgetmenot.ui.Permissions
 import com.programulsky.forgetmenot.ui.components.Chip
+import com.programulsky.forgetmenot.ui.components.UpdateSettings
 import com.programulsky.forgetmenot.ui.components.serverHost
 import com.programulsky.forgetmenot.ui.components.syncStatusText
 import com.programulsky.forgetmenot.ui.rememberResumeTick
@@ -118,6 +119,9 @@ fun SettingsScreen(vm: MainViewModel, nav: Navigator) {
     val account by vm.account.collectAsStateWithLifecycle()
     val syncStatus by vm.syncStatus.collectAsStateWithLifecycle()
     val now by vm.now.collectAsStateWithLifecycle()
+    val update by vm.update.collectAsStateWithLifecycle()
+    val resumeTick = rememberResumeTick()
+    LaunchedEffect(resumeTick) { vm.updateResumed() }
     val context = LocalContext.current
     val p = LocalPalette.current
 
@@ -279,7 +283,14 @@ fun SettingsScreen(vm: MainViewModel, nav: Navigator) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = p.ink2,
             )
-            Spacer(Modifier.height(4.dp))
+            // Обновление по кнопке (0.9.0).
+            UpdateSettings(
+                update,
+                onCheck = { vm.checkUpdate() },
+                onInstall = { vm.installUpdate() },
+                onPermission = { runCatching { context.startActivity(vm.updatePermissionIntent()) } },
+            )
+            Spacer(Modifier.height(12.dp))
             Text(stringResource(R.string.about_timezone), style = MaterialTheme.typography.bodyMedium, color = p.ink2)
             Spacer(Modifier.height(4.dp))
             Text(stringResource(R.string.about_offline), style = MaterialTheme.typography.bodyMedium, color = p.ink2)

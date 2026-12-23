@@ -66,6 +66,11 @@ class Settings:
         default_factory=lambda: _env_int("ATTACHMENTS_QUOTA_MB", 4096) * 1024 * 1024
     )
 
+    # Выпуски приложений (0.9.0): APK и установщик для Windows, которые выкладывает
+    # GitHub Actions, а устройства ставят по кнопке «Установить».
+    releases_dir: str = field(default_factory=lambda: _env("RELEASES_DIR", "/data/releases"))
+    max_release_bytes: int = field(default_factory=lambda: _env_int("MAX_RELEASE_MB", 200) * 1024 * 1024)
+
     # Ограничение перебора пароля: неудачи по паре «логин + адрес» и по адресу вообще.
     login_window_minutes: int = field(default_factory=lambda: _env_int("LOGIN_WINDOW_MINUTES", 15))
     login_max_failures: int = field(default_factory=lambda: _env_int("LOGIN_MAX_FAILURES", 10))

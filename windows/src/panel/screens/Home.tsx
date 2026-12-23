@@ -9,7 +9,17 @@ import { serversVisible } from "../../lib/servers";
 import type { Item } from "../../lib/types";
 import { useApp } from "../App";
 import { call } from "../../lib/backend";
-import { ConflictsBanner, ItemRow, Menu, Section, SectionHeader, Segmented, StorageBanner, SyncIndicator } from "../components";
+import {
+  ConflictsBanner,
+  ItemRow,
+  Menu,
+  Section,
+  SectionHeader,
+  Segmented,
+  StorageBanner,
+  SyncIndicator,
+  UpdateBanner,
+} from "../components";
 import { IconCalendar, IconMore, IconPin, IconSearch } from "../icons";
 
 type When = "evening" | "morning" | "none";
@@ -218,6 +228,7 @@ export function Home() {
         </Menu>
       </div>
       <QuickAdd />
+      <UpdateBanner />
       <ConflictsBanner />
       <StorageBanner />
       <Segmented options={[t("tab_today"), t("tab_week"), t("tab_all")]} selected={tab} onSelect={setTab} />

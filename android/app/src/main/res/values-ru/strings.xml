@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="about_build">сборка %1$s</string>
     <string name="about_offline">Задачи хранятся на телефоне и работают без интернета. Сервер нужен, чтобы они были на всех ваших устройствах.</string>
     <string name="about_timezone">Все сроки — по московскому времени.</string>
     <string name="about_version">Версия %1$s (сборка %2$d)</string>
@@ -161,6 +162,8 @@
     <string name="channel_ring_fallback_description">Нужен, только если система не дала приложению запустить звонок.</string>
     <string name="channel_silent">Напоминания без звука</string>
     <string name="channel_silent_description">Напоминания в тихие часы и звонки, оставшиеся без ответа.</string>
+    <string name="channel_updates_description">Сообщение после того, как приложение обновилось.</string>
+    <string name="channel_updates_name">Обновления</string>
     <string name="checklist">Чек-лист</string>
     <string name="checklist_add">Добавить пункт</string>
     <string name="checklist_progress">чек-лист %1$d/%2$d</string>
@@ -515,6 +518,37 @@
     <string name="unit_hours">%1$d ч</string>
     <string name="unit_minutes">%1$d мин</string>
     <string name="unit_seconds">%1$d с</string>
+    <string name="update_available">Доступно обновление %1$s</string>
+    <string name="update_check">Проверить обновления</string>
+    <string name="update_check_failed">Не удалось проверить: %1$s</string>
+    <string name="update_checked_at">Проверено %1$s</string>
+    <string name="update_checking">Проверяю…</string>
+    <string name="update_done_text">Нажмите, чтобы открыть</string>
+    <string name="update_done_title">forgetmenot обновлён до %1$s</string>
+    <string name="update_downloading">Скачиваю обновление… %1$s</string>
+    <string name="update_err_declined">установку отменили</string>
+    <string name="update_err_download">скачивание оборвалось</string>
+    <string name="update_err_foreign">сервер предложил файл с другого адреса — не скачиваю</string>
+    <string name="update_err_install">установщик не запустился</string>
+    <string name="update_err_needs_login">войдите на сервер заново</string>
+    <string name="update_err_offline">нет связи с сервером</string>
+    <string name="update_err_package">скачанный файл — не более новый forgetmenot</string>
+    <string name="update_err_server">сервер не отдал обновление</string>
+    <string name="update_err_server_old">сервер ещё не раздаёт обновления — обновите сервер</string>
+    <string name="update_err_signature">подпись не сошлась — не ставлю</string>
+    <string name="update_err_signed_out">обновления приходят с вашего сервера — сначала войдите</string>
+    <string name="update_err_space">не хватает свободного места</string>
+    <string name="update_err_unknown">что-то пошло не так</string>
+    <string name="update_failed">Обновление не поставилось: %1$s</string>
+    <string name="update_hint">Обновления приходят с вашего сервера forgetmenot и ставятся поверх: задачи и настройки остаются. Android проверяет, что обновление подписано тем же ключом, что и установленное приложение.</string>
+    <string name="update_install">Установить</string>
+    <string name="update_installing">Устанавливаю…</string>
+    <string name="update_latest">Установлена последняя версия</string>
+    <string name="update_notes">Что нового: %1$s</string>
+    <string name="update_permission_open">Открыть настройки</string>
+    <string name="update_permission_text">Android спросит один раз. На следующем экране включите для forgetmenot «Разрешить установку из этого источника», вернитесь и снова нажмите «Установить».</string>
+    <string name="update_permission_title">Разрешите ставить обновления</string>
+    <string name="update_retry">Ещё раз</string>
     <string name="vibrate">Вибрация</string>
     <string name="week_next">Следующая неделя</string>
     <string name="week_previous">Предыдущая неделя</string>

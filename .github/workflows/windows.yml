@@ -2,7 +2,10 @@ name: Windows
 
 # Программа для компьютера. На каждое изменение в windows/ — проверки и
 # установщик во вкладке Actions. На метку windows-v* — ещё и выпуск (Releases)
-# с установщиком.
+# с установщиком. С 0.9.0 установщик из main подписывается ключом обновлений и
+# выкладывается на свой сервер: программа сама предлагает «Установить» (нужны
+# секреты TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD,
+# FMN_RELEASE_TOKEN и переменные TAURI_UPDATER_PUBKEY, FMN_SERVER).
 on:
   push:
     branches: [main]
@@ -31,6 +34,13 @@ jobs:
       run:
         working-directory: windows
         shell: bash
+
+    env:
+      # Ключ подписи обновлений (tauri signer generate) и его открытая половина.
+      # Без них собирается установщик без обновления по кнопке — как раньше.
+      HAS_UPDATER_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && vars.TAURI_UPDATER_PUBKEY != '' }}
+      # Токен выкладки (fmn release-token на сервере) и адрес сервера.
+      HAS_RELEASE_CHANNEL: ${{ secrets.FMN_RELEASE_TOKEN != '' && vars.FMN_SERVER != '' }}
 
     steps:
       - uses: actions/checkout@v6
@@ -78,8 +88,22 @@ jobs:
         run: cargo test -p fmn-core --locked
 
       - name: Сборка установщика
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
         # После «--» — для cargo: строго по Cargo.lock, без тихих обновлений.
-        run: npx tauri build --ci -- --locked
+        run: |
+          if [ "$HAS_UPDATER_KEY" = "true" ]; then
+            # Установщик подписывается ключом обновлений (рядом появится .sig), а
+            # открытый ключ зашивается в программу: она примет только то, что
+            # подписано этим ключом.
+            node -e 'process.stdout.write(JSON.stringify({bundle: {createUpdaterArtifacts: true}, plugins: {updater: {pubkey: process.env.TAURI_UPDATER_PUBKEY.trim()}}}))' > updater.ci.json
+            npx tauri build --ci --config updater.ci.json -- --locked
+          else
+            echo "Ключа подписи обновлений нет — установщик без обновления по кнопке."
+            npx tauri build --ci -- --locked
+          fi
 
       - name: Установщик рядом с номером сборки
         run: |
@@ -95,6 +119,34 @@ jobs:
           name: forgetmenot-windows-${{ env.FMN_BUILD }}
           path: dist/*.exe
           if-no-files-found: error
+
+      - name: Выкладка на свой сервер для обновления по кнопке
+        if: >-
+          github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+          env.HAS_UPDATER_KEY == 'true' && env.HAS_RELEASE_CHANNEL == 'true'
+        env:
+          FMN_RELEASE_TOKEN: ${{ secrets.FMN_RELEASE_TOKEN }}
+          FMN_SERVER: ${{ vars.FMN_SERVER }}
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          setup=$(ls target/release/bundle/nsis/*-setup.exe | head -1)
+          notes=$(git log -1 --format=%s)
+          # Токен и подпись — в файле заголовков, а не в строке команды.
+          {
+            printf 'Authorization: Bearer %s\n' "$FMN_RELEASE_TOKEN"
+            printf 'X-Fmn-Signature: %s\n' "$(tr -d '\r\n' < "${setup}.sig")"
+          } > release-headers.txt
+          curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors --max-time 600 \
+            -X PUT -H @release-headers.txt -H "Content-Type: application/octet-stream" \
+            --url-query "version=${version}" --url-query "build=${FMN_BUILD}" --url-query "notes=${notes}" \
+            --data-binary @"${setup}" \
+            "${FMN_SERVER%/}/api/v1/releases/windows"
+          echo
+          echo "Выложено: ${version} (сборка ${FMN_BUILD})"
+
+      - name: Токен выкладки удаляется с машины сборки
+        if: always()
+        run: rm -f release-headers.txt updater.ci.json
 
       - name: Выпуск на GitHub
         if: startsWith(github.ref, 'refs/tags/windows-v')

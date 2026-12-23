@@ -14,10 +14,13 @@ use serde::Serialize;
 use tokio::sync::Notify;
 
 use crate::ring::Ringer;
+use crate::update::{self, UpdateDto, Updates};
 
 pub struct AppState {
     pub core: Arc<Core>,
     pub ringer: Arc<Ringer>,
+    /// Обновление по кнопке (0.9.0).
+    pub updates: Arc<Updates>,
     pub panel: Arc<PanelState>,
     /// Разбудить проверку будильников: поменялись записи или тихие часы.
     pub alarms_wake: Arc<Notify>,
@@ -130,6 +133,10 @@ pub struct Snapshot {
     pub conflicts: Vec<ConflictDto>,
     pub unsent: i64,
     pub version: String,
+    /// Номер сборки из GitHub Actions; у своей сборки — нет.
+    pub build: Option<String>,
+    /// Есть ли версия новее и что с её установкой (0.9.0).
+    pub update: UpdateDto,
     pub pinned: bool,
     pub autostart_active: bool,
     pub categories: Vec<Category>,
@@ -190,6 +197,8 @@ pub fn snapshot(state: &AppState, autostart_active: bool) -> Snapshot {
         conflicts,
         unsent: core.unsent(),
         version: env!("CARGO_PKG_VERSION").to_string(),
+        build: update::BUILD.map(str::to_string),
+        update: state.updates.get(),
         pinned: state.panel.pinned.load(Ordering::SeqCst),
         autostart_active,
         categories: core.repo.categories().unwrap_or_default(),

@@ -17,6 +17,7 @@ import com.programulsky.forgetmenot.sync.Api
 import com.programulsky.forgetmenot.sync.SyncDao
 import com.programulsky.forgetmenot.sync.SyncDatabase
 import com.programulsky.forgetmenot.sync.SyncEngine
+import com.programulsky.forgetmenot.update.Updater
 import com.programulsky.forgetmenot.widget.UpcomingWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +68,9 @@ class AppContainer(app: Context) {
     private val syncDatabase: SyncDatabase by lazy { SyncDatabase.create(app) }
     val syncDao: SyncDao by lazy { syncDatabase.sync() }
     val sync: SyncEngine by lazy { SyncEngine(app, this) }
+
+    // Обновление по кнопке (0.9.0): новая версия — со своего сервера, тем же входом.
+    val updater: Updater by lazy { Updater(app, account, api) }
 
     /** Для работы, которая должна пережить закрытие экрана: нажатия на звонке и т. п. */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

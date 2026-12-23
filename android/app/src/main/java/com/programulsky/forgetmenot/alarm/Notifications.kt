@@ -29,6 +29,9 @@ object Notifications {
     const val CH_RING_FALLBACK = "ring_fallback"
     const val CH_SILENT = "silent"
 
+    /** «forgetmenot обновлён» — после обновления по кнопке (0.9.0). */
+    const val CH_UPDATES = "updates"
+
     /** Номер уведомления службы, пока звонит. Остальные уведомления — по задаче. */
     const val RING_ID = 1
 
@@ -67,7 +70,17 @@ object Notifications {
             enableVibration(false)
         }
 
-        nm.createNotificationChannels(listOf(ring, fallback, silent))
+        val updates = NotificationChannel(
+            CH_UPDATES,
+            context.getString(R.string.channel_updates_name),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = context.getString(R.string.channel_updates_description)
+            setSound(null, null)
+            enableVibration(false)
+        }
+
+        nm.createNotificationChannels(listOf(ring, fallback, silent, updates))
     }
 
     /** Уведомление службы, пока идёт звонок: с полноэкранным окном и тремя действиями. */
