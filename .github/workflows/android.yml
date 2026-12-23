@@ -129,14 +129,23 @@ jobs:
           notes=$(git log -1 --format=%s)
           # Токен — в файле заголовков, а не в строке команды.
           printf 'Authorization: Bearer %s\n' "$FMN_RELEASE_TOKEN" > "$RUNNER_TEMP/release-headers"
-          curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors --max-time 600 \
+          # Повтор — только при сбоях связи и 5xx; ответ сервера разбирается ниже.
+          status=$(curl --silent --show-error --retry 3 --max-time 600 \
+            --output "$RUNNER_TEMP/release-response" --write-out '%{http_code}' \
             -X PUT -H @"$RUNNER_TEMP/release-headers" \
             -H "Content-Type: application/vnd.android.package-archive" \
             --url-query "version=${version}" --url-query "build=${FMN_VERSION_CODE}" --url-query "notes=${notes}" \
             --data-binary @"../dist/forgetmenot-${version}-${FMN_VERSION_CODE}.apk" \
-            "${FMN_SERVER%/}/api/v1/releases/android"
+            "${FMN_SERVER%/}/api/v1/releases/android") || status="нет ответа"
+          cat "$RUNNER_TEMP/release-response" 2>/dev/null || true
           echo
-          echo "Выложено: ${version} (сборка ${FMN_VERSION_CODE})"
+          case "$status" in
+            201) echo "Выложено: ${version} (сборка ${FMN_VERSION_CODE})" ;;
+            401) echo "::error::Сервер не принял токен выкладки (401): в секрете FMN_RELEASE_TOKEN не последний токен из команды release-token."; exit 1 ;;
+            404) echo "::error::Сервер не знает адреса выкладки (404): на нём версия старше 0.9.0 или в FMN_SERVER не тот адрес."; exit 1 ;;
+            413) echo "::error::Сервер отказал: файл слишком большой (413). Если ответ выше пустой — это прокси со старыми настройками, на сервере: docker compose up -d --force-recreate --no-deps proxy"; exit 1 ;;
+            *) echo "::error::Выкладка не удалась, ответ сервера: ${status}."; exit 1 ;;
+          esac
 
       - name: Почему выкладка пропущена
         if: >-
@@ -152,7 +161,7 @@ jobs:
 
       - name: Токен выкладки удаляется с машины сборки
         if: always()
-        run: rm -f "$RUNNER_TEMP/release-headers"
+        run: rm -f "$RUNNER_TEMP/release-headers" "$RUNNER_TEMP/release-response"
 
       - name: Отчёт lint, если что-то не так
         if: failure()

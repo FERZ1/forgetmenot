@@ -170,13 +170,22 @@ jobs:
             printf 'Authorization: Bearer %s\n' "$FMN_RELEASE_TOKEN"
             printf 'X-Fmn-Signature: %s\n' "$(tr -d '\r\n' < "${setup}.sig")"
           } > release-headers.txt
-          curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors --max-time 600 \
+          # Повтор — только при сбоях связи и 5xx; ответ сервера разбирается ниже.
+          status=$(curl --silent --show-error --retry 3 --max-time 600 \
+            --output release-response.txt --write-out '%{http_code}' \
             -X PUT -H @release-headers.txt -H "Content-Type: application/octet-stream" \
             --url-query "version=${version}" --url-query "build=${FMN_BUILD}" --url-query "notes=${notes}" \
             --data-binary @"${setup}" \
-            "${FMN_SERVER%/}/api/v1/releases/windows"
+            "${FMN_SERVER%/}/api/v1/releases/windows") || status="нет ответа"
+          cat release-response.txt 2>/dev/null || true
           echo
-          echo "Выложено: ${version} (сборка ${FMN_BUILD})"
+          case "$status" in
+            201) echo "Выложено: ${version} (сборка ${FMN_BUILD})" ;;
+            401) echo "::error::Сервер не принял токен выкладки (401): в секрете FMN_RELEASE_TOKEN не последний токен из команды release-token."; exit 1 ;;
+            404) echo "::error::Сервер не знает адреса выкладки (404): на нём версия старше 0.9.0 или в FMN_SERVER не тот адрес."; exit 1 ;;
+            413) echo "::error::Сервер отказал: файл слишком большой (413). Если ответ выше пустой — это прокси со старыми настройками, на сервере: docker compose up -d --force-recreate --no-deps proxy"; exit 1 ;;
+            *) echo "::error::Выкладка не удалась, ответ сервера: ${status}."; exit 1 ;;
+          esac
 
       - name: Почему выкладка пропущена
         if: >-
@@ -192,7 +201,7 @@ jobs:
 
       - name: Токен выкладки удаляется с машины сборки
         if: always()
-        run: rm -f release-headers.txt updater.ci.json key-probe.bin key-probe.bin.sig key-probe.log
+        run: rm -f release-headers.txt release-response.txt updater.ci.json key-probe.bin key-probe.bin.sig key-probe.log
 
       - name: Выпуск на GitHub
         if: startsWith(github.ref, 'refs/tags/windows-v')
