@@ -97,7 +97,8 @@ pub fn refit(app: &AppHandle) {
 
 /// Цвет окна до отрисовки страницы — как у темы, чтобы тёмное окно не мелькало белым.
 fn background(app: &AppHandle) -> Color {
-    let dark = match app.state::<AppState>().core.settings.get().theme {
+    let settings = app.state::<AppState>().core.settings.get();
+    let dark = match settings.theme {
         Theme::Dark => true,
         Theme::Light => false,
         Theme::System => app
@@ -105,7 +106,8 @@ fn background(app: &AppHandle) -> Color {
             .and_then(|w| w.theme().ok())
             .is_some_and(|t| t == tauri::Theme::Dark),
     };
-    if dark { Color(0x0C, 0x11, 0x1A, 0xFF) } else { Color(0xF2, 0xF5, 0xFA, 0xFF) }
+    let (r, g, b) = if dark { settings.dark_theme.paper() } else { settings.light_theme.paper() };
+    Color(r, g, b, 0xFF)
 }
 
 /// Крестик своей полосы заголовка и Alt+F4: окно прячется, размер и место запоминаются.

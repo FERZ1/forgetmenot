@@ -117,9 +117,6 @@ class MergeTests(unittest.TestCase):
         self.assertIsNone(n["completed_at"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 # ------------------------------------------------------------------ этап 4
 
@@ -365,3 +362,48 @@ class MoneyMergeTests(unittest.TestCase):
     def test_expense_link_is_kept(self):
         paid = {**VPS, "of": "1b1e1c6a-2f33-4a0c-9d5f-9f43d1a0a111"}
         self.assertEqual(normalize(item(money=paid))["money"]["of"], paid["of"])
+
+
+class PinnedMergeTests(unittest.TestCase):
+    """Закрепление (0.10.0): поле записи, общее для всех устройств, без конфликтов."""
+
+    def test_pinned_on_one_device_stays_pinned(self):
+        base = item(pinned=False)
+        result = merge(base, item(pinned=True), item(pinned=False, title="Новое название"))
+        self.assertTrue(result.ok)
+        self.assertTrue(result.merged["pinned"])
+        self.assertEqual(result.merged["title"], "Новое название")
+
+    def test_unpinned_on_one_device_while_other_edits(self):
+        base = item(pinned=True)
+        result = merge(base, item(pinned=False), item(pinned=True, priority="high"))
+        self.assertTrue(result.ok)
+        self.assertFalse(result.merged["pinned"])
+
+    def test_device_did_not_touch_pin_keeps_server_value(self):
+        base = item(pinned=False)
+        result = merge(base, item(pinned=False, body="правка"), item(pinned=True))
+        self.assertTrue(result.ok)
+        self.assertTrue(result.merged["pinned"])
+
+    def test_without_base_pinned_wins_and_is_no_conflict(self):
+        result = merge(None, item(pinned=False), item(pinned=True))
+        self.assertNotIn("pinned", result.conflicts)
+        self.assertTrue(result.merged["pinned"])
+
+    def test_old_app_without_field_keeps_server_value(self):
+        # Приложение до 0.10.0 поля не присылает — закрепление остаётся каким было.
+        base = item()
+        result = merge(base, item(title="Правка со старого телефона"), item(pinned=True))
+        self.assertTrue(result.ok)
+        self.assertTrue(result.merged["pinned"])
+
+    def test_pinned_takes_part_in_same(self):
+        self.assertFalse(same(item(pinned=True), item(pinned=False)))
+        # Без поля — не закреплена, как было до 0.10.0.
+        self.assertTrue(same(item(), item(pinned=False)))
+        self.assertTrue(normalize(item(pinned=1))["pinned"] is True)
+
+
+if __name__ == "__main__":
+    unittest.main()

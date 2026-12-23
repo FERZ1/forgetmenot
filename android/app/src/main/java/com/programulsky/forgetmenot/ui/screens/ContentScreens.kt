@@ -84,9 +84,10 @@ import com.programulsky.forgetmenot.ui.components.TaskRow
 import com.programulsky.forgetmenot.ui.components.TextDialog
 import com.programulsky.forgetmenot.ui.components.colorOf
 import com.programulsky.forgetmenot.ui.components.showUndo
+import com.programulsky.forgetmenot.ui.components.withMenu
 import com.programulsky.forgetmenot.ui.theme.LocalPalette
-import kotlinx.coroutines.launch
 import java.time.Instant
+import kotlinx.coroutines.launch
 
 // ------------------------------------------------------------------ поиск
 
@@ -369,7 +370,7 @@ fun CategoryScreen(vm: MainViewModel, id: String, nav: Navigator) {
                 scope.launch { snackbar.showUndo(message, undo) { vm.put(item) } }
             }
         },
-    )
+    ).withMenu(vm, nav, context, scope, snackbar)
 
     Scaffold(
         topBar = {
@@ -403,10 +404,12 @@ fun CategoryScreen(vm: MainViewModel, id: String, nav: Navigator) {
         if (items != null && inCategory.isEmpty()) {
             Hint(stringResource(R.string.category_empty), padding)
         } else {
-            val state = Lists.byDays(inCategory, now)
+            // Закреплённые (0.10.0) — наверху, в остальных разделах их нет.
+            val state = Lists.byDays(Lists.unpinned(inCategory), now)
             val today = Lists.localDate(now)
             val closed = Lists.archive(inCategory)
             LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
+                rows("h-pinned", context.getString(R.string.section_pinned), Lists.pinned(inCategory), now, actions)
                 rows("h-overdue", context.getString(R.string.section_overdue), state.overdue, now, actions)
                 for (day in state.days) {
                     rows("h-${day.date}", Format.dayTitle(context, day.date, today), day.items, now, actions)

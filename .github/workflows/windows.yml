@@ -13,12 +13,14 @@ on:
     paths:
       - "windows/**"
       - "tools/strings/**"
+      - "tools/themes/**"
       - "tools/recurrence/**"
       - ".github/workflows/windows.yml"
   pull_request:
     paths:
       - "windows/**"
       - "tools/strings/**"
+      - "tools/themes/**"
       - "tools/recurrence/**"
       - ".github/workflows/windows.yml"
   workflow_dispatch:
@@ -70,6 +72,13 @@ jobs:
         run: python ../tools/strings/windows.py --check
         env:
           # Вывод по-русски: в Windows без этого Python пишет в кодировке cp1252 и падает.
+          PYTHONUTF8: "1"
+
+      # Палитры тем (0.10.0) общие с телефоном (tools/themes): сгенерированный
+      # файл должен совпадать с источником.
+      - name: Темы совпадают с общим источником
+        run: python ../tools/themes/gen.py --check
+        env:
           PYTHONUTF8: "1"
 
       - name: Зависимости интерфейса (строго по package-lock.json)

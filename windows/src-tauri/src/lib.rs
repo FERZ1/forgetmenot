@@ -111,6 +111,7 @@ pub fn run() {
             commands::postpone_day,
             commands::postpone_hours,
             commands::set_deadline,
+            commands::set_pinned,
             commands::trash,
             commands::restore,
             commands::delete_forever,

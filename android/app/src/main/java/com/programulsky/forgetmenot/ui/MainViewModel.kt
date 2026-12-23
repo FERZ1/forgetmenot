@@ -480,6 +480,11 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
         c.appScope.launch { c.repository.trash(id) }
     }
 
+    /** Закрепить наверху списков или открепить (0.10.0) — на всех устройствах. */
+    fun setPinned(id: String, pinned: Boolean) {
+        c.appScope.launch { c.repository.setPinned(id, pinned) }
+    }
+
     fun restore(id: String) {
         c.appScope.launch { c.repository.restore(id) }
     }

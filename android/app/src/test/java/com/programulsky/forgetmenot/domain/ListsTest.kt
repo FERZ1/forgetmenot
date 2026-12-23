@@ -183,3 +183,29 @@ class PostponeAndQuickWhenTest {
         assertEquals(msk("2026-12-14T18:00"), QuickWhen.todayEvening(msk("2026-12-14T17:45")))
     }
 }
+
+/** Закреплённые (0.10.0). Те же случаи — у компьютера (windows/src/lib/domain.test.ts). */
+class PinnedTest {
+    private val items = listOf(
+        task("заметка", null).copy(pinned = true),
+        task("позже", "2026-12-20T10:00").copy(pinned = true),
+        task("раньше", "2026-12-15T10:00").copy(pinned = true),
+        task("обычная", "2026-12-14T14:00"),
+        task("закрыто", "2026-12-14T10:00", status = Status.DONE).copy(pinned = true),
+        task("в корзине", "2026-12-14T15:00").copy(deletedAt = NOW, pinned = true),
+    )
+
+    @Test
+    fun pinnedAreOpenOnesByDeadlineNotesLast() {
+        assertEquals(listOf("раньше", "позже", "заметка"), Lists.pinned(items).map { it.id })
+    }
+
+    @Test
+    fun unpinnedKeepsEverythingElse() {
+        // Закрытые и удалённые остаются на своих местах — наверху только открытые.
+        assertEquals(listOf("обычная", "закрыто", "в корзине"), Lists.unpinned(items).map { it.id })
+        val state = Lists.today(Lists.unpinned(items), NOW)
+        assertEquals(listOf("обычная"), state.today.map { it.id })
+        assertEquals(0, state.notesTotal)
+    }
+}

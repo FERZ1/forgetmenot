@@ -1,6 +1,7 @@
 package com.programulsky.forgetmenot.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -62,6 +65,8 @@ import com.programulsky.forgetmenot.domain.Alert
 import com.programulsky.forgetmenot.domain.AppTime
 import com.programulsky.forgetmenot.domain.CalendarDays
 import com.programulsky.forgetmenot.domain.ContentRules
+import com.programulsky.forgetmenot.domain.EditorKind
+import com.programulsky.forgetmenot.domain.EditorRules
 import com.programulsky.forgetmenot.domain.Freq
 import com.programulsky.forgetmenot.domain.Item
 import com.programulsky.forgetmenot.domain.Money
@@ -78,6 +83,7 @@ import com.programulsky.forgetmenot.ui.Navigator
 import com.programulsky.forgetmenot.ui.components.AiEditorFields
 import com.programulsky.forgetmenot.ui.components.CategoryPicker
 import com.programulsky.forgetmenot.ui.components.Chip
+import com.programulsky.forgetmenot.ui.components.Segmented
 import com.programulsky.forgetmenot.ui.components.TagEditor
 import com.programulsky.forgetmenot.ui.components.TextDialog
 import com.programulsky.forgetmenot.ui.theme.LocalPalette
@@ -107,16 +113,17 @@ fun EditorScreen(
     categoryId: String? = null,
     day: LocalDate? = null,
     payment: Boolean = false,
+    note: Boolean = false,
 ) {
     val items by vm.items.collectAsStateWithLifecycle()
     val list = items
     Box(Modifier.fillMaxSize()) {
         when {
             list == null -> Unit
-            id == null -> EditorForm(vm, null, nav, categoryId, day, payment)
+            id == null -> EditorForm(vm, null, nav, categoryId, day, payment, note)
             else -> {
                 val existing = list.firstOrNull { it.id == id }
-                if (existing != null) EditorForm(vm, existing, nav, null, null, false)
+                if (existing != null) EditorForm(vm, existing, nav, null, null, false, false)
             }
         }
     }
@@ -132,6 +139,8 @@ private fun EditorForm(
     day: LocalDate?,
     /** Новый платёж (из раздела «Платежи»): завтра в 10:00, напоминания как в боте, тихо. */
     payment: Boolean,
+    /** Новая заметка (из раздела «Заметки»): без срока. */
+    note: Boolean,
 ) {
     val context = LocalContext.current
     val p = LocalPalette.current
@@ -149,6 +158,7 @@ private fun EditorForm(
             when {
                 // Из календаря — на выбранный день.
                 existing == null && payment -> QuickWhen.tomorrowMorning(openedAt).toEpochMilli()
+                existing == null && note -> NO_DEADLINE
                 existing == null && day != null -> CalendarDays.defaultOnDay(day, openedAt).toEpochMilli()
                 existing == null -> QuickWhen.default(openedAt).toEpochMilli()
                 else -> existing.deadlineAt?.toEpochMilli() ?: NO_DEADLINE
@@ -180,6 +190,13 @@ private fun EditorForm(
     var aiProvider by rememberSaveable { mutableStateOf(existing?.ai?.provider.orEmpty()) }
     // Глубокий анализ (0.8.1) — только для своей нейросети.
     var aiDeep by rememberSaveable { mutableStateOf(existing?.ai?.mode == AiRules.DEEP) }
+    // Вид записи (0.10.0): у каждого свои поля, остальное — в «Дополнительно».
+    var kindName by rememberSaveable { mutableStateOf(EditorKind.of(existing, payment, note).name) }
+    val kind = EditorKind.valueOf(kindName)
+    // Срок, который был до перехода в заметку, — вернётся, если передумали.
+    var lastDeadline by rememberSaveable { mutableLongStateOf(deadline) }
+    // «Дополнительно» открыто сразу, если там уже что-то задано.
+    var more by rememberSaveable { mutableStateOf(EditorRules.moreOpen(existing, EditorKind.of(existing, payment, note))) }
     var newCategory by remember { mutableStateOf(false) }
     var categoryError by remember { mutableStateOf<String?>(null) }
     var showIntro by remember { mutableStateOf(false) }
@@ -194,10 +211,38 @@ private fun EditorForm(
     val amount = MoneyRules.parse(amountText)
     val amountBad = amountText.isNotBlank() && amount == null
     val chosenAlert = Alert.fromWire(alert)
-    val canSave = title.isNotBlank() && !amountBad
+    // Платёж без суммы — не платёж: сохранить не даём, подсказка под полем.
+    val needsAmount = kind == EditorKind.PAYMENT && amount == null
+    val canSave = title.isNotBlank() && !amountBad && !needsAmount
+    // У заметки срока нет, даже если до этого его выбирали.
+    val deadlineToSave: Instant? = if (kind == EditorKind.NOTE) null else deadlineAt
 
     fun moneyToSave(): Money? =
-        amount?.let { (cents, _) -> Money(cents, currency, spendCategory, existing?.money?.of) }
+        if (kind != EditorKind.PAYMENT) null else amount?.let { (cents, _) -> Money(cents, currency, spendCategory, existing?.money?.of) }
+
+    /** Другой вид записи: заметка — без срока, задача и платёж — со сроком. */
+    fun switchKind(next: EditorKind) {
+        if (next == kind) return
+        if (next == EditorKind.NOTE) {
+            if (deadline != NO_DEADLINE) lastDeadline = deadline
+            deadline = NO_DEADLINE
+        } else if (deadline == NO_DEADLINE) {
+            deadline = when {
+                lastDeadline != NO_DEADLINE -> lastDeadline
+                next == EditorKind.PAYMENT -> QuickWhen.tomorrowMorning(openedAt).toEpochMilli()
+                else -> QuickWhen.default(Instant.now()).toEpochMilli()
+            }
+        }
+        // Новый платёж — как в боте: тихо и напоминания за 3 дня, за день и в день.
+        if (existing == null && next == EditorKind.PAYMENT) {
+            if (Reminders.clean(offsets) == Reminders.DEFAULT_OFFSETS) reminders = MoneyRules.PAYMENT_OFFSETS.joinToString(",")
+            alert = Alert.QUIET.wire
+        } else if (existing == null && kind == EditorKind.PAYMENT) {
+            if (Reminders.clean(offsets) == MoneyRules.PAYMENT_OFFSETS) reminders = Reminders.DEFAULT_OFFSETS.joinToString(",")
+            alert = Alert.RING.wire
+        }
+        kindName = next.name
+    }
 
     /** Сумма впервые появилась у новой записи — это платёж: тихо и напоминания как в боте. */
     fun onAmount(text: String) {
@@ -223,7 +268,7 @@ private fun EditorForm(
      * срока, а без правок остаётся прежним (с перенесённым разом — тоже).
      */
     fun repeatToSave(): Repeat? {
-        val due = deadlineAt ?: return null
+        val due = deadlineToSave ?: return null
         val draft = rule ?: return null
         val before = existing?.repeat
         if (before != null && RuleDraft(before.freq, before.every, before.days) == draft && due == existing?.deadlineAt) return before
@@ -254,7 +299,8 @@ private fun EditorForm(
         if (!canSave) return
         if (existing == null) {
             vm.create(
-                title, body, deadlineAt, chosenPriority, offsets, chosenCategories, chosenTags, repeatToSave(),
+                title, body, deadlineToSave, chosenPriority, if (deadlineToSave == null) emptyList() else offsets,
+                chosenCategories, chosenTags, repeatToSave(),
                 moneyToSave(), chosenAlert,
                 aiPrompt = aiPrompt.trim().ifEmpty { null },
                 aiProvider = aiProvider.ifEmpty { null },
@@ -273,9 +319,9 @@ private fun EditorForm(
                 existing.copy(
                     title = title.trim().take(Item.MAX_TITLE),
                     body = body.take(Item.MAX_BODY),
-                    deadlineAt = deadlineAt,
+                    deadlineAt = deadlineToSave,
                     priority = chosenPriority,
-                    reminders = if (deadlineAt == null) emptyList() else Reminders.clean(offsets),
+                    reminders = if (deadlineToSave == null) emptyList() else Reminders.clean(offsets),
                     categoryIds = chosenCategories,
                     tags = chosenTags,
                     repeat = repeatToSave(),
@@ -283,7 +329,7 @@ private fun EditorForm(
                     alert = chosenAlert,
                     ai = aiToSave(),
                     // Новый срок — новый отсчёт: прежний повтор звонка больше не к месту.
-                    snoozeAt = if (deadlineAt == existing.deadlineAt) existing.snoozeAt else null,
+                    snoozeAt = if (deadlineToSave == existing.deadlineAt) existing.snoozeAt else null,
                     updatedAt = Instant.now(),
                 ),
             )
@@ -299,7 +345,7 @@ private fun EditorForm(
                         stringResource(
                             when {
                                 existing != null -> R.string.editor_edit
-                                payment -> R.string.payments_new
+                                kind == EditorKind.PAYMENT -> R.string.payments_new
                                 else -> R.string.editor_new
                             },
                         ),
@@ -318,23 +364,7 @@ private fun EditorForm(
             )
         },
     ) { padding ->
-        Column(
-            Modifier
-                .padding(padding)
-                .fillMaxSize()
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-        ) {
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it.take(Item.MAX_TITLE) },
-                label = { Text(stringResource(R.string.field_title)) },
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                maxLines = 4,
-                modifier = Modifier.fillMaxWidth().focusRequester(focus),
-            )
-
+        val whenBlock: @Composable () -> Unit = {
             EditorSection(stringResource(R.string.field_when))
             val evening = QuickWhen.todayEvening(openedAt)
             val morning = QuickWhen.tomorrowMorning(openedAt)
@@ -361,13 +391,16 @@ private fun EditorForm(
                         }
                     },
                 )
-                Chip(
-                    stringResource(R.string.when_none),
-                    selected = deadlineAt == null,
-                    onClick = { deadline = NO_DEADLINE },
-                )
             }
-
+        }
+        // Повтор: вид — всегда, дни недели и «раз в N» — в «Дополнительно».
+        val repeatBlock: @Composable () -> Unit = {
+            if (deadlineAt != null) {
+                EditorSection(stringResource(R.string.field_repeat))
+                RepeatPicker(rule, deadlineAt, details = more) { ruleText = encodeRule(it) }
+            }
+        }
+        val amountBlock: @Composable () -> Unit = {
             EditorSection(stringResource(R.string.field_amount))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -385,31 +418,28 @@ private fun EditorForm(
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                stringResource(if (amountBad) R.string.amount_bad else R.string.amount_hint),
+                stringResource(
+                    when {
+                        amountBad -> R.string.amount_bad
+                        needsAmount && amountText.isBlank() -> R.string.editor_amount_needed
+                        else -> R.string.amount_hint_payment
+                    },
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = if (amountBad) p.burning else p.ink2,
             )
-            if (amount != null) {
-                EditorSection(stringResource(R.string.field_spend_category))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (code in MoneyRules.CATEGORIES) {
-                        Chip(
-                            "${MoneyRules.EMOJI[code].orEmpty()} ${Format.spend(context, code)}",
-                            selected = spendCategory == code,
-                            onClick = { spendCategory = code },
-                        )
-                    }
+            EditorSection(stringResource(R.string.field_spend_category))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (code in MoneyRules.CATEGORIES) {
+                    Chip(
+                        "${MoneyRules.EMOJI[code].orEmpty()} ${Format.spend(context, code)}",
+                        selected = spendCategory == code,
+                        onClick = { spendCategory = code },
+                    )
                 }
             }
-
-            if (deadlineAt != null) {
-                EditorSection(stringResource(R.string.field_repeat))
-                RepeatPicker(rule, deadlineAt) { ruleText = encodeRule(it) }
-            } else if (rule != null) {
-                Spacer(Modifier.height(8.dp))
-                Text(stringResource(R.string.repeat_needs_deadline), style = MaterialTheme.typography.bodySmall, color = p.ink2)
-            }
-
+        }
+        val categoriesBlock: @Composable () -> Unit = {
             EditorSection(stringResource(R.string.editor_categories))
             CategoryPicker(
                 categories = categories,
@@ -427,7 +457,8 @@ private fun EditorForm(
                 Spacer(Modifier.height(6.dp))
                 Text(it, style = MaterialTheme.typography.bodySmall, color = p.burning)
             }
-
+        }
+        val priorityBlock: @Composable () -> Unit = {
             EditorSection(stringResource(R.string.field_priority))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (option in Priority.entries) {
@@ -438,11 +469,13 @@ private fun EditorForm(
                     )
                 }
             }
-
+        }
+        val remindersBlock: @Composable () -> Unit = {
             if (deadlineAt != null) {
+                val payments = kind == EditorKind.PAYMENT
                 EditorSection(stringResource(R.string.field_reminders))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (offset in if (amount != null) MoneyRules.PAYMENT_CHOICES else Reminders.EDITOR_CHOICES) {
+                    for (offset in if (payments) MoneyRules.PAYMENT_CHOICES else Reminders.EDITOR_CHOICES) {
                         val on = offset in offsets
                         Chip(
                             Format.reminder(context, offset),
@@ -453,7 +486,7 @@ private fun EditorForm(
                             },
                         )
                     }
-                    val defaults = if (amount != null) MoneyRules.PAYMENT_OFFSETS else Reminders.DEFAULT_OFFSETS
+                    val defaults = EditorRules.defaultOffsets(kind)
                     Chip(
                         stringResource(R.string.reminders_default),
                         selected = Reminders.clean(offsets) == defaults,
@@ -486,19 +519,21 @@ private fun EditorForm(
                     Text(stringResource(R.string.hint_no_reminders), style = MaterialTheme.typography.bodySmall, color = p.ink2)
                 }
             }
-
-            EditorSection(stringResource(R.string.field_body))
+        }
+        val bodyBlock: @Composable () -> Unit = {
+            EditorSection(stringResource(if (kind == EditorKind.NOTE) R.string.field_note_text else R.string.field_description))
             OutlinedTextField(
                 value = body,
                 onValueChange = { body = it.take(Item.MAX_BODY) },
                 placeholder = { Text(stringResource(R.string.field_body_hint)) },
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                minLines = 4,
+                minLines = if (kind == EditorKind.NOTE) 8 else 4,
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(6.dp))
             Text(stringResource(R.string.markdown_hint), style = MaterialTheme.typography.bodySmall, color = p.ink2)
-
+        }
+        val aiBlock: @Composable () -> Unit = {
             AiEditorFields(
                 state = ai,
                 prompt = aiPrompt,
@@ -509,9 +544,109 @@ private fun EditorForm(
                 onProvider = { aiProvider = it },
                 onDeep = { aiDeep = it },
             )
-
+        }
+        val tagsBlock: @Composable () -> Unit = {
             EditorSection(stringResource(R.string.tags))
             TagEditor(chosenTags, suggestions) { next -> tags = joined(next) }
+        }
+
+        Column(
+            Modifier
+                .padding(padding)
+                .fillMaxSize()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+        ) {
+            // Задача | Заметка | Платёж (0.10.0).
+            Segmented(
+                options = EditorKind.entries.map { stringResource(kindLabel(it)) },
+                selected = EditorKind.entries.indexOf(kind),
+                onSelect = { switchKind(EditorKind.entries[it]) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(14.dp))
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it.take(Item.MAX_TITLE) },
+                label = {
+                    Text(
+                        stringResource(
+                            when (kind) {
+                                EditorKind.NOTE -> R.string.field_note_title
+                                EditorKind.PAYMENT -> R.string.field_payment_title
+                                EditorKind.TASK -> R.string.field_title
+                            },
+                        ),
+                    )
+                },
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            )
+
+            when (kind) {
+                EditorKind.TASK -> {
+                    whenBlock()
+                    repeatBlock()
+                    priorityBlock()
+                    categoriesBlock()
+                    bodyBlock()
+                }
+                EditorKind.NOTE -> {
+                    Spacer(Modifier.height(8.dp))
+                    Text(stringResource(R.string.editor_note_hint), style = MaterialTheme.typography.bodySmall, color = p.ink2)
+                    bodyBlock()
+                    categoriesBlock()
+                    tagsBlock()
+                }
+                EditorKind.PAYMENT -> {
+                    amountBlock()
+                    whenBlock()
+                    repeatBlock()
+                    categoriesBlock()
+                }
+            }
+
+            // Редкое — под «Дополнительно»: напоминания, звонок, ИИ, теги.
+            Spacer(Modifier.height(18.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { more = !more }
+                    .padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    stringResource(if (more) R.string.editor_less else R.string.editor_more),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = p.accent,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    if (more) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = p.accent,
+                )
+            }
+            if (more) {
+                when (kind) {
+                    EditorKind.TASK -> {
+                        remindersBlock()
+                        aiBlock()
+                        tagsBlock()
+                    }
+                    EditorKind.NOTE -> aiBlock()
+                    EditorKind.PAYMENT -> {
+                        remindersBlock()
+                        bodyBlock()
+                        priorityBlock()
+                        aiBlock()
+                        tagsBlock()
+                    }
+                }
+            }
             Spacer(Modifier.height(40.dp))
         }
     }
@@ -592,13 +727,13 @@ private fun decodeRule(text: String): RuleDraft? {
 }
 
 /**
- * Выбор повтора: никогда, каждый день, по будням, каждую неделю (по выбранным
- * дням), каждый месяц, каждый год — и шаг «раз в N». Время, число месяца и
- * первый раз берутся из срока.
+ * Выбор повтора: никогда, каждый день, по будням, каждую неделю, каждый месяц,
+ * каждый год. В «Дополнительно» ([details]) — ещё дни недели и шаг «раз в N».
+ * Время, число месяца и первый раз берутся из срока.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RepeatPicker(rule: RuleDraft?, deadline: Instant, onChange: (RuleDraft?) -> Unit) {
+private fun RepeatPicker(rule: RuleDraft?, deadline: Instant, details: Boolean, onChange: (RuleDraft?) -> Unit) {
     val context = LocalContext.current
     val p = LocalPalette.current
     val kind = kindOf(rule)
@@ -627,6 +762,16 @@ private fun RepeatPicker(rule: RuleDraft?, deadline: Instant, onChange: (RuleDra
         }
     }
     if (rule == null) return
+    if (!details) {
+        // Коротко — что выбрано; дни недели и «раз в N» — в «Дополнительно».
+        Spacer(Modifier.height(8.dp))
+        Text(
+            Format.repeatText(context, Repeat(rule.freq, rule.every, rule.days, deadline)),
+            style = MaterialTheme.typography.bodySmall,
+            color = p.ink2,
+        )
+        return
+    }
 
     if (rule.freq == Freq.WEEK) {
         Spacer(Modifier.height(12.dp))
@@ -694,4 +839,10 @@ private fun EditorSection(title: String) {
     Spacer(Modifier.height(22.dp))
     Text(title, style = MaterialTheme.typography.titleSmall, color = p.ink2)
     Spacer(Modifier.height(8.dp))
+}
+
+private fun kindLabel(kind: EditorKind): Int = when (kind) {
+    EditorKind.TASK -> R.string.kind_task
+    EditorKind.NOTE -> R.string.kind_note
+    EditorKind.PAYMENT -> R.string.kind_payment
 }

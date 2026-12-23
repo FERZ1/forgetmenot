@@ -93,11 +93,12 @@ import com.programulsky.forgetmenot.ui.components.SyncIndicator
 import com.programulsky.forgetmenot.ui.components.Tab
 import com.programulsky.forgetmenot.ui.components.showUndo
 import com.programulsky.forgetmenot.ui.theme.LocalPalette
-import kotlinx.coroutines.launch
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 /**
  * Календарь (этап 5): месяц, неделя и день — тот же экран, что у компьютера
@@ -363,13 +364,14 @@ private fun WeekdayNames() {
     val p = LocalPalette.current
     val names = remember(context) { Format.weekdayShort(context) }
     Row(Modifier.fillMaxWidth().padding(bottom = 2.dp)) {
-        for (name in names) {
+        names.forEachIndexed { index, name ->
             Text(
                 name,
                 modifier = Modifier.weight(1f),
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.labelSmall,
-                color = p.ink3,
+                // Суббота и воскресенье — чуть заметнее (0.10.0).
+                color = if (index >= 5) p.ink2 else p.ink3,
             )
         }
     }
@@ -467,9 +469,12 @@ private fun DayCell(
     DisposableEffect(drag, slot) {
         onDispose { drag.targets.remove(slot) }
     }
+    // 0.10.0: сегодня — кружком вокруг числа, выбранный день — мягким акцентом,
+    // выходные — оттенком.
+    val weekend = day.dayOfWeek == DayOfWeek.SATURDAY || day.dayOfWeek == DayOfWeek.SUNDAY
     val background = when {
-        today -> p.accent
         selected || over -> p.accentSoft
+        weekend -> p.surface2.copy(alpha = 0.6f)
         else -> Color.Transparent
     }
     Column(
@@ -485,13 +490,21 @@ private fun DayCell(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(
-            day.dayOfMonth.toString(),
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (today) onAccent else p.ink,
-            fontWeight = if (today || selected) FontWeight.SemiBold else FontWeight.Normal,
-        )
-        Spacer(Modifier.height(4.dp))
+        Box(
+            Modifier
+                .size(26.dp)
+                .clip(CircleShape)
+                .background(if (today) p.accent else Color.Transparent),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                day.dayOfMonth.toString(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (today) onAccent else p.ink,
+                fontWeight = if (today || selected) FontWeight.SemiBold else FontWeight.Normal,
+            )
+        }
+        Spacer(Modifier.height(2.dp))
         // Точки крупнее с 0.8.0: их видно без лупы. «+2» — сколько ещё не поместилось.
         Row(
             Modifier.height(10.dp),
@@ -500,7 +513,6 @@ private fun DayCell(
         ) {
             for (entry in entries.take(3)) {
                 val color = when {
-                    today -> onAccent
                     entry.future -> p.calm
                     else -> p.urgency(UrgencyScale.of(entry.item, now))
                 }
@@ -514,7 +526,7 @@ private fun DayCell(
                     fontSize = 10.sp,
                     lineHeight = 10.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (today) onAccent else p.ink2,
+                    color = p.ink2,
                 )
             }
         }

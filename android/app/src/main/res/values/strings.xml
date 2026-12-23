@@ -5,6 +5,12 @@
     <string name="about_offline">Tasks live on this phone and work without internet. The server keeps them on all your devices.</string>
     <string name="about_timezone">All deadlines are in Moscow time.</string>
     <string name="about_version">Version %1$s (build %2$d)</string>
+    <string name="accent_adjusted">On this theme the color is slightly adjusted so that it stays readable.</string>
+    <string name="accent_hex">Color code</string>
+    <string name="accent_hex_hint">For example #17654F.</string>
+    <string name="accent_own">My color</string>
+    <string name="accent_theme">From the theme</string>
+    <string name="accent_title">Accent color</string>
     <string name="account_bad_server">Check the server address: it must be an https:// address.</string>
     <string name="account_connected">%1$s on %2$s</string>
     <string name="account_device">Device name</string>
@@ -36,9 +42,11 @@
     <string name="account_title">Server</string>
     <string name="action_cancel_task">Cancel task</string>
     <string name="action_create">Create</string>
+    <string name="action_day_later">A day later</string>
     <string name="action_delete_forever">Delete forever</string>
     <string name="action_done">Done</string>
     <string name="action_done_card">Done</string>
+    <string name="action_edit">Edit</string>
     <string name="action_empty_trash">Empty</string>
     <string name="action_open">Open</string>
     <string name="action_open_task">Open task</string>
@@ -49,6 +57,7 @@
     <string name="action_save">Save</string>
     <string name="action_snooze_10">Snooze 10 min</string>
     <string name="action_take">Start working</string>
+    <string name="action_tomorrow">To tomorrow</string>
     <string name="action_trash">Move to trash</string>
     <string name="ai_address">API address</string>
     <string name="ai_address_hint">An OpenAI-compatible API, up to /v1 — without /chat/completions. Only https.</string>
@@ -109,6 +118,7 @@
     <string name="alert_ring">By ringing</string>
     <string name="amount_bad">Could not read the amount: digits, a comma for kopecks and, if needed, $ or €.</string>
     <string name="amount_hint">For example 590, 1 290,50 or $5.99. Empty — no amount.</string>
+    <string name="amount_hint_payment">For example: 590, 1 290.50 or $5.99.</string>
     <string name="attach_file">Attach a file</string>
     <string name="attachment_damaged">The file was damaged in transfer. Try again.</string>
     <string name="attachment_empty">The file is empty.</string>
@@ -133,6 +143,7 @@
     <string name="calendar_drag_hint">Drag a task onto another day to move its deadline.</string>
     <string name="calendar_empty_day">Nothing is due this day.</string>
     <string name="calendar_month">Month</string>
+    <string name="calendar_more">+ %1$d more</string>
     <string name="calendar_repeat_hint">A future time of a repeating task. It becomes a deadline when its turn comes.</string>
     <string name="calendar_today">Today</string>
     <string name="calendar_week">Week</string>
@@ -167,6 +178,7 @@
     <string name="channel_updates_name">Updates</string>
     <string name="checklist">Checklist</string>
     <string name="checklist_add">Add an item</string>
+    <string name="checklist_of">%1$d of %2$d</string>
     <string name="checklist_progress">checklist %1$d/%2$d</string>
     <string name="checklist_remove">Remove item</string>
     <string name="checklist_reorder">Drag to reorder</string>
@@ -205,9 +217,13 @@
     <string name="dur_hours_minutes">%1$d h %2$d min</string>
     <string name="dur_minutes">%1$d min</string>
     <string name="edit">Edit</string>
+    <string name="editor_amount_needed">Enter the amount — without it this is not a payment.</string>
     <string name="editor_categories">Categories</string>
     <string name="editor_edit">Edit entry</string>
+    <string name="editor_less">Hide extra options</string>
+    <string name="editor_more">More options</string>
     <string name="editor_new">New entry</string>
+    <string name="editor_note_hint">A note has no deadline and does not ring.</string>
     <string name="empty_archive">Done and cancelled tasks will appear here.</string>
     <string name="empty_day_subtitle">Time to get ready for what is coming</string>
     <string name="empty_day_title">No tasks today</string>
@@ -249,6 +265,10 @@
     <string name="field_amount">Amount</string>
     <string name="field_body">Note</string>
     <string name="field_body_hint">Details, links, what not to forget</string>
+    <string name="field_description">Description</string>
+    <string name="field_note_text">Text</string>
+    <string name="field_note_title">Title</string>
+    <string name="field_payment_title">What is it for</string>
     <string name="field_priority">Priority</string>
     <string name="field_reminders">Reminders</string>
     <string name="field_repeat">Repeat</string>
@@ -265,6 +285,11 @@
     <string name="intro_text">Reminders ring from the phone itself, even without internet. For that the system needs a few permissions:</string>
     <string name="intro_title">So the reminder really rings</string>
     <string name="item_missing">This entry no longer exists.</string>
+    <string name="item_pin">Pin to top</string>
+    <string name="item_unpin">Unpin</string>
+    <string name="kind_note">Note</string>
+    <string name="kind_payment">Payment</string>
+    <string name="kind_task">Task</string>
     <string name="language">Language</string>
     <string name="language_en">English</string>
     <string name="language_ru">Русский</string>
@@ -276,6 +301,9 @@
     <string name="login_server_error">The server returned an error. Try again later.</string>
     <string name="login_too_many">Too many failed attempts. Try again in 15 minutes.</string>
     <string name="login_wrong_password">Wrong login or password.</string>
+    <string name="look_device_hint">The theme and the color are set on each device separately.</string>
+    <string name="look_mode">Mode</string>
+    <string name="mark_done">Mark as done</string>
     <string name="markdown_hint">Formatting works: **bold**, *italic*, lists, links.</string>
     <string name="menu">Menu</string>
     <string name="month_next">Next month</string>
@@ -286,6 +314,7 @@
     <string name="nav_settings">Settings</string>
     <string name="nav_today">Today</string>
     <string name="nav_trash">Trash</string>
+    <string name="note_new">New note</string>
     <string name="payments_empty">No payments yet. Add a subscription, a bill or a service payment — you will be reminded in advance.</string>
     <string name="payments_later">Later</string>
     <string name="payments_monthly">Regular payments ≈ %1$s a month</string>
@@ -314,6 +343,7 @@
     <string name="perm_samsung_hint">Samsung: Settings → Battery → Background usage limits. Make sure forgetmenot is not among sleeping or deep sleeping apps.</string>
     <string name="perm_volume">Alarm volume</string>
     <string name="perm_volume_text">Ringing uses the alarm volume, not the ringtone volume.</string>
+    <string name="pinned_mark">Pinned</string>
     <string name="postpone_3_hours">By 3 hours</string>
     <string name="postpone_day">By a day, same time</string>
     <string name="postpone_hour">By an hour</string>
@@ -351,6 +381,7 @@
     <string name="repeat_mark">repeats</string>
     <string name="repeat_month_every">every month</string>
     <string name="repeat_monthly">Every month</string>
+    <string name="repeat_more">Another schedule…</string>
     <string name="repeat_needs_deadline">A repeat needs a deadline: it sets the time and the first date.</string>
     <string name="repeat_none">Does not repeat</string>
     <string name="repeat_on_date">%1$s, %2$s</string>
@@ -380,6 +411,7 @@
     <string name="search_placeholder">Search tasks and notes</string>
     <string name="section_notes">No deadline</string>
     <string name="section_overdue">Overdue</string>
+    <string name="section_pinned">Pinned</string>
     <string name="section_today">Today</string>
     <string name="section_upcoming">Coming up</string>
     <string name="server_copy_ip">Copy IP</string>
@@ -432,12 +464,21 @@
     <string name="servers_setting_kept">Stays on while the account has servers — on every device.</string>
     <string name="servers_title">Servers</string>
     <string name="settings_about">About</string>
+    <string name="settings_ai_hint">Models and keys</string>
     <string name="settings_appearance">Appearance</string>
+    <string name="settings_general">General</string>
+    <string name="settings_general_hint">Sections and language</string>
+    <string name="settings_integrations">Integrations</string>
+    <string name="settings_integrations_hint">Calendar feed</string>
+    <string name="settings_needs_account">Available after connecting to the server.</string>
+    <string name="settings_notifications">Notifications</string>
+    <string name="settings_notifications_hint">Sound, ringing, quiet hours and permissions</string>
     <string name="settings_permissions">Permissions</string>
     <string name="settings_quiet">Quiet hours</string>
     <string name="settings_ring">Ringing</string>
     <string name="settings_sections">Sections</string>
     <string name="settings_sync">Sync</string>
+    <string name="settings_tg_hint">Reminders and the summary in Telegram</string>
     <string name="sign_out_confirm">Sign out</string>
     <string name="sign_out_text">Tasks stay on the phone and keep ringing. Syncing stops until you sign in again.</string>
     <string name="sign_out_title">Sign out?</string>
@@ -449,7 +490,9 @@
     <string name="snack_expense">Expense recorded</string>
     <string name="snack_paid">Paid</string>
     <string name="snack_paid_repeat">Paid. Next time — %1$s</string>
+    <string name="snack_pinned">Pinned to the top of the lists</string>
     <string name="snack_postponed">Moved to %1$s</string>
+    <string name="snack_unpinned">Unpinned</string>
     <string name="snooze_minutes">%1$d min</string>
     <string name="snoozed_until">Will ring again at %1$s</string>
     <string name="sound_custom">Choose a melody…</string>
@@ -511,8 +554,18 @@
     <string name="tg_tasks">Task reminders</string>
     <string name="tg_title">Telegram</string>
     <string name="theme">Theme</string>
+    <string name="theme_blue">Original Blue</string>
+    <string name="theme_classic">Classic</string>
+    <string name="theme_coffee">Warm Coffee</string>
     <string name="theme_dark">Dark</string>
+    <string name="theme_dark_title">Dark theme</string>
+    <string name="theme_ivory">Ivory</string>
+    <string name="theme_lavender">Midnight Lavender</string>
     <string name="theme_light">Light</string>
+    <string name="theme_light_title">Light theme</string>
+    <string name="theme_mint">Graphite Mint</string>
+    <string name="theme_mode_hint">“System” follows the phone: the dark theme when the system is dark, the light one when it is light.</string>
+    <string name="theme_oled">OLED Black</string>
     <string name="theme_system">System</string>
     <string name="undo">Undo</string>
     <string name="unit_days">%1$d d</string>
@@ -607,5 +660,17 @@
     <plurals name="servers_count">
         <item quantity="one">%d server</item>
         <item quantity="other">%d servers</item>
+    </plurals>
+    <plurals name="summary_overdue">
+        <item quantity="one">%d overdue</item>
+        <item quantity="other">%d overdue</item>
+    </plurals>
+    <plurals name="summary_payments">
+        <item quantity="one">%d payment</item>
+        <item quantity="other">%d payments</item>
+    </plurals>
+    <plurals name="summary_tasks">
+        <item quantity="one">%d task</item>
+        <item quantity="other">%d tasks</item>
     </plurals>
 </resources>

@@ -9,10 +9,20 @@ import java.time.LocalTime
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
+/** Тёмная тема на выбор (0.10.0); ключи — как в tools/themes/themes.json. */
+enum class DarkThemeId(val key: String) { BLUE("blue"), MINT("mint"), LAVENDER("lavender"), OLED("oled"), COFFEE("coffee") }
+
+/** Светлая тема на выбор (0.10.0): нынешняя «Классическая» или Ivory. */
+enum class LightThemeId(val key: String) { CLASSIC("classic"), IVORY("ivory") }
+
 enum class SoundMode { DEFAULT, CUSTOM, VIBRATE_ONLY }
 
 data class SettingsState(
     val theme: ThemeMode = ThemeMode.SYSTEM,
+    /** Темы для тёмного и светлого режима и свой акцентный цвет (RGB) — у каждого устройства свои. */
+    val darkTheme: DarkThemeId = DarkThemeId.BLUE,
+    val lightTheme: LightThemeId = LightThemeId.CLASSIC,
+    val accent: Int? = null,
     val soundMode: SoundMode = SoundMode.DEFAULT,
     val soundUri: String? = null,
     val soundTitle: String? = null,
@@ -63,6 +73,9 @@ class AppSettings(context: Context) {
         val defaults = SettingsState()
         return SettingsState(
             theme = enumOr(prefs.getString(KEY_THEME, null), defaults.theme),
+            darkTheme = enumOr(prefs.getString(KEY_DARK_THEME, null), defaults.darkTheme),
+            lightTheme = enumOr(prefs.getString(KEY_LIGHT_THEME, null), defaults.lightTheme),
+            accent = if (prefs.contains(KEY_ACCENT)) prefs.getInt(KEY_ACCENT, 0) and 0xFFFFFF else null,
             soundMode = enumOr(prefs.getString(KEY_SOUND_MODE, null), defaults.soundMode),
             soundUri = prefs.getString(KEY_SOUND_URI, null),
             soundTitle = prefs.getString(KEY_SOUND_TITLE, null),
@@ -79,8 +92,12 @@ class AppSettings(context: Context) {
     }
 
     private fun write(s: SettingsState) {
-        prefs.edit()
+        val edit = prefs.edit()
+        if (s.accent == null) edit.remove(KEY_ACCENT) else edit.putInt(KEY_ACCENT, s.accent and 0xFFFFFF)
+        edit
             .putString(KEY_THEME, s.theme.name)
+            .putString(KEY_DARK_THEME, s.darkTheme.name)
+            .putString(KEY_LIGHT_THEME, s.lightTheme.name)
             .putString(KEY_SOUND_MODE, s.soundMode.name)
             .putString(KEY_SOUND_URI, s.soundUri)
             .putString(KEY_SOUND_TITLE, s.soundTitle)
@@ -96,6 +113,9 @@ class AppSettings(context: Context) {
 
     private companion object {
         const val KEY_THEME = "theme"
+        const val KEY_DARK_THEME = "dark_theme"
+        const val KEY_LIGHT_THEME = "light_theme"
+        const val KEY_ACCENT = "accent"
         const val KEY_SOUND_MODE = "sound_mode"
         const val KEY_SOUND_URI = "sound_uri"
         const val KEY_SOUND_TITLE = "sound_title"

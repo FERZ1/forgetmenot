@@ -37,6 +37,7 @@ import com.programulsky.forgetmenot.ui.screens.PaymentsScreen
 import com.programulsky.forgetmenot.ui.screens.SearchScreen
 import com.programulsky.forgetmenot.ui.screens.ServerEditorScreen
 import com.programulsky.forgetmenot.ui.screens.ServersScreen
+import com.programulsky.forgetmenot.ui.screens.SettingsPage
 import com.programulsky.forgetmenot.ui.screens.SettingsScreen
 import com.programulsky.forgetmenot.ui.screens.TrashScreen
 import com.programulsky.forgetmenot.ui.screens.WelcomeScreen
@@ -61,9 +62,16 @@ class Navigator(private val nav: NavHostController) {
 
     fun edit(id: String) = nav.navigate("edit/$id")
 
-    /** Новая запись; [categoryId] — сразу в этой категории, [day] — на этот день (из календаря). */
-    fun create(categoryId: String? = null, day: LocalDate? = null) {
-        val args = listOfNotNull(categoryId?.let { "category=$it" }, day?.let { "day=${it.toEpochDay()}" })
+    /**
+     * Новая запись; [categoryId] — сразу в этой категории, [day] — на этот день
+     * (из календаря), [note] — заметкой без срока (из «Заметок»).
+     */
+    fun create(categoryId: String? = null, day: LocalDate? = null, note: Boolean = false) {
+        val args = listOfNotNull(
+            categoryId?.let { "category=$it" },
+            day?.let { "day=${it.toEpochDay()}" },
+            "note=true".takeIf { note },
+        )
         nav.navigate(if (args.isEmpty()) "new" else "new?" + args.joinToString("&"))
     }
 
@@ -105,7 +113,9 @@ class Navigator(private val nav: NavHostController) {
 
     fun trash() = nav.navigate("trash")
 
-    fun settings() = nav.navigate("settings") { launchSingleTop = true }
+    /** Настройки: без раздела — список разделов (0.10.0). */
+    fun settings(page: SettingsPage? = null) =
+        if (page == null) nav.navigate("settings") { launchSingleTop = true } else nav.navigate("settings/${page.key}")
 
     fun account() = nav.navigate("account") { launchSingleTop = true }
 }
@@ -153,7 +163,7 @@ fun AppNav(vm: MainViewModel, openRequests: MutableStateFlow<OpenRequest?>) {
                 composable("item/{id}") { entry -> ItemScreen(vm, entry.arguments?.getString("id").orEmpty(), nav) }
                 composable("edit/{id}") { entry -> EditorScreen(vm, entry.arguments?.getString("id"), nav) }
                 composable(
-                    "new?category={category}&day={day}&payment={payment}",
+                    "new?category={category}&day={day}&payment={payment}&note={note}",
                     arguments = listOf(
                         navArgument("category") {
                             type = NavType.StringType
@@ -169,6 +179,10 @@ fun AppNav(vm: MainViewModel, openRequests: MutableStateFlow<OpenRequest?>) {
                             type = NavType.BoolType
                             defaultValue = false
                         },
+                        navArgument("note") {
+                            type = NavType.BoolType
+                            defaultValue = false
+                        },
                     ),
                 ) { entry ->
                     val day = entry.arguments?.getString("day")?.toLongOrNull()?.let { LocalDate.ofEpochDay(it) }
@@ -177,6 +191,7 @@ fun AppNav(vm: MainViewModel, openRequests: MutableStateFlow<OpenRequest?>) {
                         categoryId = entry.arguments?.getString("category"),
                         day = day,
                         payment = entry.arguments?.getBoolean("payment") ?: false,
+                        note = entry.arguments?.getBoolean("note") ?: false,
                     )
                 }
                 composable("payments") { PaymentsScreen(vm, nav) }
@@ -188,6 +203,7 @@ fun AppNav(vm: MainViewModel, openRequests: MutableStateFlow<OpenRequest?>) {
                 composable("archive") { ArchiveScreen(vm, nav) }
                 composable("trash") { TrashScreen(vm, nav) }
                 composable("settings") { SettingsScreen(vm, nav) }
+                composable("settings/{page}") { entry -> SettingsScreen(vm, nav, SettingsPage.of(entry.arguments?.getString("page"))) }
                 composable("account") { AccountScreen(vm, nav) }
                 composable("categories") { CategoriesScreen(vm, nav) }
                 composable("category/{id}") { entry -> CategoryScreen(vm, entry.arguments?.getString("id").orEmpty(), nav) }

@@ -17,6 +17,60 @@ pub enum Theme {
     Dark,
 }
 
+/// Тёмная тема на выбор (0.10.0); ключи — как в tools/themes/themes.json.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DarkTheme {
+    /// Original Blue — нынешняя тёмная.
+    #[default]
+    Blue,
+    Mint,
+    Lavender,
+    Oled,
+    Coffee,
+}
+
+/// Светлая тема на выбор (0.10.0): нынешняя «Классическая» или Ivory.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LightTheme {
+    #[default]
+    Classic,
+    Ivory,
+}
+
+impl DarkTheme {
+    pub const ALL: [DarkTheme; 5] = [DarkTheme::Blue, DarkTheme::Mint, DarkTheme::Lavender, DarkTheme::Oled, DarkTheme::Coffee];
+
+    /// Фон темы (paper) — окно до загрузки страницы не мелькает другим цветом.
+    pub fn paper(self) -> (u8, u8, u8) {
+        match self {
+            DarkTheme::Blue => (0x0B, 0x10, 0x18),
+            DarkTheme::Mint => (0x16, 0x18, 0x1B),
+            DarkTheme::Lavender => (0x1B, 0x17, 0x22),
+            DarkTheme::Oled => (0x00, 0x00, 0x00),
+            DarkTheme::Coffee => (0x1C, 0x19, 0x17),
+        }
+    }
+}
+
+impl LightTheme {
+    pub const ALL: [LightTheme; 2] = [LightTheme::Classic, LightTheme::Ivory];
+
+    pub fn paper(self) -> (u8, u8, u8) {
+        match self {
+            LightTheme::Classic => (0xF2, 0xF5, 0xFA),
+            LightTheme::Ivory => (0xF8, 0xF6, 0xF0),
+        }
+    }
+}
+
+/// «#17654f», « 17654F » → «#17654F»; не цвет — None.
+pub fn clean_accent(value: &str) -> Option<String> {
+    let v = value.trim().trim_start_matches('#').to_ascii_uppercase();
+    (v.len() == 6 && v.chars().all(|c| c.is_ascii_hexdigit())).then(|| format!("#{v}"))
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
@@ -61,6 +115,11 @@ pub const DEFAULT_HOTKEY: &str = "Ctrl+Alt+N";
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub theme: Theme,
+    /// Темы для тёмного и светлого режима и свой акцентный цвет (0.10.0) — свои у
+    /// каждого компьютера. Цвет — «#RRGGBB», нет — цвет темы.
+    pub dark_theme: DarkTheme,
+    pub light_theme: LightTheme,
+    pub accent: Option<String>,
     pub language: Language,
     pub sound_mode: SoundMode,
     pub sound_path: Option<String>,
@@ -86,6 +145,9 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             theme: Theme::System,
+            dark_theme: DarkTheme::Blue,
+            light_theme: LightTheme::Classic,
+            accent: None,
             language: Language::System,
             sound_mode: SoundMode::Default,
             sound_path: None,
@@ -130,6 +192,7 @@ impl Settings {
             self.sound_mode = SoundMode::Default;
         }
         self.hotkey = self.hotkey.trim().to_string();
+        self.accent = self.accent.as_deref().and_then(clean_accent);
         self.zoom = self.zoom.clamp(ZOOM_MIN, ZOOM_MAX);
         self
     }
@@ -184,6 +247,39 @@ impl SettingsStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn theme_choice_and_accent_are_kept_and_cleaned() {
+        let old: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+        assert_eq!((old.dark_theme, old.light_theme, old.accent.clone()), (DarkTheme::Blue, LightTheme::Classic, None));
+        let s: Settings =
+            serde_json::from_str(r#"{"darkTheme":"coffee","lightTheme":"ivory","accent":" 17654f "}"#).unwrap();
+        let s = s.sanitized();
+        assert_eq!((s.dark_theme, s.light_theme), (DarkTheme::Coffee, LightTheme::Ivory));
+        assert_eq!(s.accent.as_deref(), Some("#17654F"));
+        assert_eq!(Settings { accent: Some("синий".into()), ..Settings::default() }.sanitized().accent, None);
+        assert_eq!(Settings { accent: Some("#12345".into()), ..Settings::default() }.sanitized().accent, None);
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!((json["darkTheme"].as_str(), json["lightTheme"].as_str()), (Some("coffee"), Some("ivory")));
+    }
+
+    #[test]
+    fn window_background_matches_the_shared_palettes() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/themes/themes.json");
+        let themes: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let hex = |(r, g, b): (u8, u8, u8)| format!("#{r:02X}{g:02X}{b:02X}");
+        for t in DarkTheme::ALL {
+            let key = serde_json::to_value(t).unwrap();
+            assert_eq!(themes["dark"][key.as_str().unwrap()]["paper"], hex(t.paper()), "{key}");
+        }
+        for t in LightTheme::ALL {
+            let key = serde_json::to_value(t).unwrap();
+            assert_eq!(themes["light"][key.as_str().unwrap()]["paper"], hex(t.paper()), "{key}");
+        }
+        // И наоборот: в источнике нет тем, которых не знает программа.
+        assert_eq!(themes["dark"].as_object().unwrap().len(), DarkTheme::ALL.len());
+        assert_eq!(themes["light"].as_object().unwrap().len(), LightTheme::ALL.len());
+    }
 
     #[test]
     fn defaults_and_persistence() {

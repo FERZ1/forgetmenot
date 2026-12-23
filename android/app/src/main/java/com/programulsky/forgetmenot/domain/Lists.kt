@@ -107,6 +107,14 @@ object Lists {
 
     fun notes(items: List<Item>): List<Item> = openNotes(items)
 
+    /** Закреплённые открытые записи (0.10.0): по сроку, без срока — в конце, дальше по названию. */
+    fun pinned(items: List<Item>): List<Item> =
+        items.filter { it.pinned && it.isOpen }
+            .sortedWith(compareBy<Item, Instant?>(nullsLast<Instant>()) { it.deadlineAt }.thenBy { it.title })
+
+    /** Всё, кроме закреплённых открытых: они уже наверху. */
+    fun unpinned(items: List<Item>): List<Item> = items.filterNot { it.pinned && it.isOpen }
+
     /** Выполненные и отменённые: свежие сверху. Отключённые серверы — в своём разделе. */
     fun archive(items: List<Item>): List<Item> =
         items.filter { it.deletedAt == null && !it.status.isOpen && it.server == null }

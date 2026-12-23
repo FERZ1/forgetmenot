@@ -441,6 +441,8 @@ pub fn item_json(item: &Item) -> Value {
             "group": s.group, "hosting": s.hosting, "location": s.location, "ip": s.ip,
             "specs": s.specs, "panel": s.panel,
         })),
+        // 0.10.0: закреплена ли запись — общее для всех устройств.
+        "pinned": c.pinned,
     })
 }
 
@@ -608,6 +610,8 @@ pub fn parse_content(o: &Value) -> Content {
         ai: parse_ai(o),
         ai_result: parse_ai_result(o),
         server: parse_server(o),
+        // Нет поля — сервер до 0.10.0: не закреплена.
+        pinned: o.get("pinned").and_then(Value::as_bool).unwrap_or(false),
     }
 }
 
@@ -866,6 +870,17 @@ mod tests {
         let odd = parse_content(&json!({"money": {"amount": 100, "currency": "GBP", "category": "casino"}}));
         assert_eq!(odd.money.map(|m| (m.currency, m.category)), Some(("RUB".into(), "other".into())));
         assert!(parse_content(&json!({"money": {"amount": 0}})).money.is_none());
+    }
+
+    #[test]
+    fn pinned_goes_out_and_comes_back() {
+        let item = Item { content: Content { pinned: true, ..Content::default() }, ..sample_item() };
+        let v = item_json(&item);
+        assert_eq!(v["pinned"], true);
+        assert!(parse_content(&v).pinned);
+        assert_eq!(item_json(&sample_item())["pinned"], false);
+        // Сервер до 0.10.0 поля не присылает — не закреплена.
+        assert!(!parse_content(&json!({"title": "x"})).pinned);
     }
 
     #[test]

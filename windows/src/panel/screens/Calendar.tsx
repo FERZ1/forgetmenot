@@ -1,8 +1,11 @@
-// Календарь: месяц, неделя и день. Точка на дне — задача, её цвет —
-// срочность; кольцо — будущий раз повторяющейся задачи. Срок переносится
-// перетаскиванием задачи на другой день — мышью (lib/drag.ts): время суток
-// остаётся прежним. У повторяющейся задачи переносится только этот раз —
-// расписание идёт дальше как было.
+// Календарь: месяц, неделя и день. Цвет у дня — срочность задачи; кольцо —
+// будущий раз повторяющейся задачи. Срок переносится перетаскиванием задачи на
+// другой день — мышью (lib/drag.ts): время суток остаётся прежним. У
+// повторяющейся задачи переносится только этот раз — расписание идёт дальше.
+//
+// 0.10.0: в главном окне в клетках месяца — короткие названия со временем,
+// «+ ещё N», выходные оттенком, сегодняшнее число — кружком; список выбранного
+// дня — справа, вместо сводки. В узкой панели — точки и список под сеткой.
 
 import { useEffect, useMemo, useState } from "react";
 import { call } from "../../lib/backend";
@@ -13,7 +16,7 @@ import { plural, t } from "../../lib/i18n";
 import { mondayOf, monthStart, shiftMonth, visibleRange, weekTitle } from "../../lib/calendar";
 import { atLocal, dayAsDate, dayOf, timeOf } from "../../lib/time";
 import { isOpen, type Item, type RepeatTime } from "../../lib/types";
-import { useApp } from "../App";
+import { useApp, type Ctx } from "../App";
 import { ItemRow, Segmented, TopBar, urgencyColor } from "../components";
 import { IconPlus, IconRepeat } from "../icons";
 import { monthTitle } from "../picker";
@@ -21,8 +24,29 @@ import { monthTitle } from "../picker";
 import type { CalendarView as View } from "../../lib/calendar";
 const VIEWS: View[] = ["day", "week", "month"];
 
-// Вид и выбранный день переживают уход на карточку и обратно.
+/** Сколько названий помещается в клетку месяца в главном окне. */
+const CELL_LINES = 3;
+
+// Вид и выбранный день переживают уход на карточку и обратно и общие у сетки
+// и списка дня справа (главное окно).
 let remembered: { view: View; day: number | null } = { view: "month", day: null };
+const listeners = new Set<() => void>();
+
+function useRemembered(today: number): [View, number, (patch: Partial<typeof remembered>) => void] {
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    const listener = () => redraw((n) => n + 1);
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  }, []);
+  const set = (patch: Partial<typeof remembered>) => {
+    remembered = { ...remembered, ...patch };
+    for (const listener of listeners) listener();
+  };
+  return [remembered.view, remembered.day ?? today, set];
+}
 
 interface Entry {
   item: Item;
@@ -31,26 +55,9 @@ interface Entry {
   future: boolean;
 }
 
-export function CalendarScreen() {
-  return (
-    <>
-      <TopBar title={t("calendar")} />
-      <div className="content padded">
-        <CalendarBody />
-      </div>
-    </>
-  );
-}
-
-export function CalendarBody() {
-  const { snap, now, push, run, snack } = useApp();
-  const today = dayOf(now);
-  const [view, setView] = useState<View>(remembered.view);
-  const [selected, setSelected] = useState<number>(remembered.day ?? today);
-  remembered = { view, day: selected };
-  const { from, to } = visibleRange(view, selected);
-
-  // Следующие разы повторяющихся задач считает ядро — тем же расписанием, что и звонки.
+/** Записи по дням с from по to: сроки и будущие разы повторов (их считает ядро). */
+function useEntries(from: number, to: number): Map<number, Entry[]> {
+  const { snap } = useApp();
   const repeatKey = snap.items
     .filter((i) => i.repeat !== null && isOpen(i))
     .map((i) => `${i.id}:${i.deadlineAt}:${JSON.stringify(i.repeat)}`)
@@ -70,7 +77,7 @@ export function CalendarBody() {
     };
   }, [from, to, repeatKey]);
 
-  const byDay = useMemo(() => {
+  return useMemo(() => {
     const map = new Map<number, Entry[]>();
     const add = (entry: Entry) => {
       const day = dayOf(entry.at);
@@ -90,20 +97,45 @@ export function CalendarBody() {
     for (const list of map.values()) list.sort((a, b) => a.at - b.at || a.item.title.localeCompare(b.item.title));
     return map;
   }, [snap.items, repeats, from, to]);
+}
 
-  const moveTo = async (id: string, day: number) => {
-    const item = snap.items.find((i) => i.id === id);
-    if (!item || item.deadlineAt === null) return;
-    const { h, m } = timeOf(item.deadlineAt);
-    const next = atLocal(day, h, m);
-    if (next === item.deadlineAt) return;
-    const done = await run<null>("set_deadline", { id, deadlineAt: next });
-    if (done !== undefined) snack(t("snack_postponed", F.deadline(next, Date.now())), () => run("put_item", { item }));
-  };
+/** Перенести срок задачи на другой день — время суток то же. */
+async function moveTo({ snap, run, snack }: Ctx, id: string, day: number) {
+  const item = snap.items.find((i) => i.id === id);
+  if (!item || item.deadlineAt === null) return;
+  const { h, m } = timeOf(item.deadlineAt);
+  const next = atLocal(day, h, m);
+  if (next === item.deadlineAt) return;
+  const done = await run<null>("set_deadline", { id, deadlineAt: next });
+  if (done !== undefined) snack(t("snack_postponed", F.deadline(next, Date.now())), () => run("put_item", { item }));
+}
+
+export function CalendarScreen() {
+  return (
+    <>
+      <TopBar title={t("calendar")} />
+      <div className="content padded">
+        <CalendarBody />
+      </div>
+    </>
+  );
+}
+
+/** wide — главное окно: названия в клетках, список дня — справа. */
+export function CalendarBody({ wide }: { wide?: boolean }) {
+  const ctx = useApp();
+  const { now, push } = ctx;
+  const today = dayOf(now);
+  const [view, selected, remember] = useRemembered(today);
+  const setView = (v: View) => remember({ view: v });
+  const setSelected = (d: number) => remember({ day: d });
+  const { from, to } = visibleRange(view, selected);
+  const byDay = useEntries(from, to);
+  const onMove = (id: string, day: number) => moveTo(ctx, id, day);
 
   const go = (delta: number) => {
-    if (view === "month") setSelected((d) => shiftMonth(d, delta));
-    else setSelected((d) => d + delta * (view === "week" ? 7 : 1));
+    if (view === "month") setSelected(shiftMonth(selected, delta));
+    else setSelected(selected + delta * (view === "week" ? 7 : 1));
   };
   const showsToday = today >= from && today <= to && (view !== "month" || selected === today);
 
@@ -121,7 +153,7 @@ export function CalendarBody() {
   const newOnDay = (day: number) => push({ name: "edit", day });
 
   return (
-    <div className="cal">
+    <div className={wide ? "cal wide" : "cal"}>
       <div className="cal-head">
         <button className="icon-btn" onClick={() => go(-1)} title={prevLabel} aria-label={prevLabel}>
           ‹
@@ -143,8 +175,18 @@ export function CalendarBody() {
 
       {view === "month" && (
         <>
-          <MonthGrid from={from} to={to} selected={selected} today={today} byDay={byDay} now={now} onPick={setSelected} onOpenDay={(d) => (setSelected(d), setView("day"))} />
-          <DayEntries day={selected} today={today} entries={byDay.get(selected) ?? []} draggable onMove={moveTo} onNew={newOnDay} />
+          <MonthGrid
+            from={from}
+            to={to}
+            selected={selected}
+            today={today}
+            byDay={byDay}
+            wide={Boolean(wide)}
+            onPick={setSelected}
+            onOpenDay={(d) => remember({ day: d, view: "day" })}
+            onMove={onMove}
+          />
+          {!wide && <DayEntries day={selected} today={today} entries={byDay.get(selected) ?? []} draggable onMove={onMove} onNew={newOnDay} />}
         </>
       )}
       {view === "week" &&
@@ -156,17 +198,43 @@ export function CalendarBody() {
               entries={byDay.get(day) ?? []}
               draggable
               compact
-              onMove={moveTo}
-              onTitle={() => (setSelected(day), setView("day"))}
+              onMove={onMove}
+              onTitle={() => remember({ day, view: "day" })}
             />
           </div>
         ))}
-      {view === "day" && <DayEntries day={selected} today={today} entries={byDay.get(selected) ?? []} onMove={moveTo} onNew={newOnDay} />}
+      {view === "day" && <DayEntries day={selected} today={today} entries={byDay.get(selected) ?? []} onMove={onMove} onNew={newOnDay} />}
 
       {view !== "day" && <div className="hint">{t("calendar_drag_hint")}</div>}
     </div>
   );
 }
+
+/** Список выбранного дня справа от сетки (главное окно, 0.10.0). */
+export function CalendarDayPane() {
+  const ctx = useApp();
+  const today = dayOf(ctx.now);
+  const [view, selected] = useRemembered(today);
+  const entries = useEntries(selected, selected).get(selected) ?? [];
+  if (view !== "month") return <div className="pane-empty">{t("summary_hint")}</div>;
+  return (
+    <div className="cal-day-pane">
+      <DayEntries
+        day={selected}
+        today={today}
+        entries={entries}
+        draggable
+        onMove={(id, day) => moveTo(ctx, id, day)}
+        onNew={(day) => ctx.push({ name: "edit", day })}
+      />
+    </div>
+  );
+}
+
+const isWeekend = (day: number) => {
+  const wd = dayAsDate(day).getUTCDay();
+  return wd === 0 || wd === 6;
+};
 
 function MonthGrid({
   from,
@@ -174,25 +242,29 @@ function MonthGrid({
   selected,
   today,
   byDay,
-  now,
+  wide,
   onPick,
   onOpenDay,
+  onMove,
 }: {
   from: number;
   to: number;
   selected: number;
   today: number;
   byDay: Map<number, Entry[]>;
-  now: number;
+  wide: boolean;
   onPick: (day: number) => void;
   onOpenDay: (day: number) => void;
+  onMove: (id: string, day: number) => void;
 }) {
+  const { now, push } = useApp();
   const month = dayAsDate(selected).getUTCMonth();
   const days = Array.from({ length: to - from + 1 }, (_, i) => from + i);
+  const color = (e: Entry) => (e.future ? urgencyColor.calm : urgencyColor[urgencyOf(e.item, now)]);
   return (
-    <div className="cal-grid">
-      {F.weekdayShort().map((name) => (
-        <span key={name} className="cal-wd">
+    <div className={wide ? "cal-grid wide" : "cal-grid"}>
+      {F.weekdayShort().map((name, i) => (
+        <span key={name} className={i >= 5 ? "cal-wd weekend" : "cal-wd"}>
           {name}
         </span>
       ))}
@@ -201,29 +273,68 @@ function MonthGrid({
         const classes = [
           "cal-day",
           dayAsDate(day).getUTCMonth() !== month ? "out" : "",
+          isWeekend(day) ? "weekend" : "",
           day === today ? "today" : "",
           day === selected ? "on" : "",
           day < today ? "past" : "",
-        ];
+        ]
+          .filter(Boolean)
+          .join(" ");
+        const shown = wide ? entries.slice(0, entries.length > CELL_LINES ? CELL_LINES - 1 : CELL_LINES) : entries.slice(0, 3);
+        const hidden = entries.length - shown.length;
         return (
-          <button
+          <div
             key={day}
-            className={classes.join(" ").trim()}
+            className={classes}
             data-drop={day}
+            role="button"
+            tabIndex={0}
             aria-pressed={day === selected}
             aria-label={F.weekdayDate(day)}
             onClick={() => onPick(day)}
             onDoubleClick={() => onOpenDay(day)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onPick(day);
+              }
+            }}
           >
             <span className="num">{dayAsDate(day).getUTCDate()}</span>
-            <span className="cal-dots">
-              {entries.slice(0, 3).map((e, i) => {
-                const color = e.future ? urgencyColor.calm : urgencyColor[urgencyOf(e.item, now)];
-                return <i key={i} className={e.future ? "future" : ""} style={e.future ? { borderColor: color } : { background: color }} />;
-              })}
-              {entries.length > 3 && <b>+{entries.length - 3}</b>}
-            </span>
-          </button>
+            {wide ? (
+              <span className="cal-entries">
+                {shown.map((e) => (
+                  <span
+                    key={`${e.item.id}:${e.at}`}
+                    className={e.future ? "cal-entry future" : "cal-entry"}
+                    title={`${F.time(e.at)} ${e.item.title}`}
+                    onPointerDown={
+                      e.future
+                        ? undefined
+                        : (ev) => startDrag(ev, { payload: e.item.id, label: e.item.title, onDrop: (id, target) => onMove(id, Number(target.dataset.drop)) })
+                    }
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      onPick(day);
+                      push({ name: "item", id: e.item.id });
+                    }}
+                  >
+                    <i className={e.future ? "future" : ""} style={e.future ? { borderColor: color(e) } : { background: color(e) }} />
+                    <span className="at">{F.time(e.at)}</span>
+                    <span className="what">{e.item.title}</span>
+                  </span>
+                ))}
+                {hidden > 0 && <span className="cal-more">{t("calendar_more", hidden)}</span>}
+              </span>
+            ) : (
+              <span className="cal-dots">
+                {shown.map((e, i) => (
+                  <i key={i} className={e.future ? "future" : ""} style={e.future ? { borderColor: color(e) } : { background: color(e) }} />
+                ))}
+                {hidden > 0 && <b>+{hidden}</b>}
+              </span>
+            )}
+          </div>
         );
       })}
     </div>
@@ -293,6 +404,7 @@ function FutureRow({ entry }: { entry: Entry }) {
   return (
     <div className="row future" role="button" title={t("calendar_repeat_hint")} onClick={() => push({ name: "item", id: entry.item.id })}>
       <div className="stripe" />
+      <span className="row-check-space" />
       <div className="body">
         <div className="title">{entry.item.title}</div>
         <div className="meta">

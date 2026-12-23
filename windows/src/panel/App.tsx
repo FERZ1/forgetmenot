@@ -6,6 +6,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { call, errorText, on } from "../lib/backend";
 import { setLanguage, t } from "../lib/i18n";
 import type { Intent, Item, Snapshot } from "../lib/types";
+import { applyPalette, paletteFor } from "../lib/themes";
 import { nextZoom } from "../lib/zoom";
 import { DropOverlay, useFileDrop } from "./content";
 import { Account } from "./screens/Account";
@@ -18,13 +19,13 @@ import { ExpenseScreen, PaymentsScreen } from "./screens/Payments";
 import { ServerEditor, ServersScreen } from "./screens/Servers";
 import { CalendarScreen } from "./screens/Calendar";
 import { SearchScreen } from "./screens/Search";
-import { SettingsScreen } from "./screens/Settings";
+import { SettingsScreen, type SettingsSection } from "./screens/Settings";
 import { Welcome } from "./screens/Welcome";
 
 export type Route =
   | { name: "home" }
   | { name: "item"; id: string }
-  | { name: "edit"; id?: string; title?: string; categoryId?: string; day?: number; payment?: boolean }
+  | { name: "edit"; id?: string; title?: string; categoryId?: string; day?: number; payment?: boolean; note?: boolean }
   | { name: "payments" }
   | { name: "expense" }
   | { name: "servers" }
@@ -34,7 +35,8 @@ export type Route =
   | { name: "notes" }
   | { name: "archive" }
   | { name: "trash" }
-  | { name: "settings" }
+  /** Настройки: без раздела — список разделов (0.10.0). */
+  | { name: "settings"; section?: SettingsSection }
   | { name: "account" }
   | { name: "search" }
   | { name: "categories" }
@@ -94,18 +96,23 @@ export function useSnapshot(): Snapshot | null {
   return snap;
 }
 
-/** Тема и язык — по настройкам; «как в системе» следит за Windows. */
+/** Тема и язык — по настройкам; «как в системе» следит за Windows. Тёмная и
+ *  светлая тема и свой акцентный цвет (0.10.0) — палитрой из tools/themes. */
 export function useLook(snap: Snapshot | null) {
-  const theme = snap?.settings.theme;
-  const language = snap?.settings.language;
+  const s = snap?.settings;
+  const theme = s?.theme;
+  const darkTheme = s?.darkTheme;
+  const lightTheme = s?.lightTheme;
+  const accent = s?.accent ?? null;
+  const language = s?.language;
   useEffect(() => {
-    if (!theme) return;
-    applyTheme(theme);
+    if (!theme || !darkTheme || !lightTheme) return;
     const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const listener = () => applyTheme(theme);
-    media.addEventListener("change", listener);
-    return () => media.removeEventListener("change", listener);
-  }, [theme]);
+    const apply = () => applyPalette(paletteFor({ theme, darkTheme, lightTheme, accent }, media.matches));
+    apply();
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, [theme, darkTheme, lightTheme, accent]);
   const [, setLangTick] = useState(0);
   useEffect(() => {
     if (!language) return;
@@ -212,11 +219,6 @@ export function useNow(): [number, () => void] {
   return [now, () => setNow(Date.now())];
 }
 
-function applyTheme(theme: Snapshot["settings"]["theme"]) {
-  const dark = theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-  document.documentElement.dataset.theme = dark ? "dark" : "light";
-}
-
 export function App() {
   const snap = useSnapshot();
   const [stack, setStack] = useState<Route[]>([{ name: "home" }]);
@@ -308,7 +310,7 @@ export function App() {
 }
 
 export function screenKey(route: Route): string {
-  return route.name + ("id" in route && route.id ? `:${route.id}` : "");
+  return route.name + ("id" in route && route.id ? `:${route.id}` : "") + ("section" in route && route.section ? `:${route.section}` : "");
 }
 
 export function Screen({ route }: { route: Route }) {
@@ -318,7 +320,7 @@ export function Screen({ route }: { route: Route }) {
     case "item":
       return <ItemCard id={route.id} />;
     case "edit":
-      return <Editor id={route.id} title={route.title} categoryId={route.categoryId} day={route.day} payment={route.payment} />;
+      return <Editor id={route.id} title={route.title} categoryId={route.categoryId} day={route.day} payment={route.payment} note={route.note} />;
     case "payments":
       return <PaymentsScreen />;
     case "expense":
@@ -336,7 +338,7 @@ export function Screen({ route }: { route: Route }) {
     case "trash":
       return <TrashList />;
     case "settings":
-      return <SettingsScreen />;
+      return <SettingsScreen section={route.section} />;
     case "account":
       return <Account />;
     case "search":

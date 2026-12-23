@@ -44,6 +44,9 @@
 по-разному, остаётся запрос, заданный позже, — каждый новый вопрос получает
 свой id и время. Ответ ИИ пишет только сервер, и в слиянии он не участвует.
 
+Закрепление (0.10.0) тоже не конфликтует: поменяли на одном устройстве —
+остаётся правка; без базы и по-разному — запись остаётся закреплённой.
+
 Модуль держится на одной стандартной библиотеке: логику проверяют обычные
 юнит-тесты, без базы и сети.
 """
@@ -258,6 +261,8 @@ def normalize(item: dict[str, Any]) -> dict[str, Any]:
         out["ai"] = _ai(out["ai"])
     if out.get("server") is not None:
         out["server"] = _server(out["server"])
+    if out.get("pinned") is not None:
+        out["pinned"] = bool(out["pinned"])
     return out
 
 
@@ -284,13 +289,15 @@ def fill_missing(item: dict[str, Any], source: Optional[dict[str, Any]]) -> dict
         out["ai"] = _ai_mode_from(out["ai"], source)
     if out.get("server") is None:
         out["server"] = dict(source.get("server") or {}) if source is not None else {}
+    if out.get("pinned") is None:
+        out["pinned"] = bool(source.get("pinned")) if source is not None else False
     return out
 
 
 def same(a: dict[str, Any], b: dict[str, Any]) -> bool:
     """Совпадают ли две версии по всему, что синхронизируется."""
     a, b = normalize(fill_missing(a, None)), normalize(fill_missing(b, None))
-    return all(a.get(k) == b.get(k) for k in FIELDS + ("status",) + AUTO_FIELDS + ("history",))
+    return all(a.get(k) == b.get(k) for k in FIELDS + ("status", "pinned") + AUTO_FIELDS + ("history",))
 
 
 def _merge_set(base: list, mine: list, theirs: list, key=lambda v: v) -> list:
@@ -379,9 +386,20 @@ def _merge_history(base: list, mine: list, theirs: list) -> list[dict[str, Any]]
     return _history(list(result.values()))
 
 
+def _merge_pinned(base: Optional[dict[str, Any]], mine: dict[str, Any], theirs: dict[str, Any]) -> bool:
+    """Закрепление: устройство его не трогало — как на сервере, тронуло — как на
+    устройстве. Без базы и по-разному — закреплена: снять можно ещё раз, а
+    молча пропавшее закрепление никто не заметит."""
+    m, t = bool(mine.get("pinned")), bool(theirs.get("pinned"))
+    if base is None:
+        return m or t
+    return t if m == bool(base.get("pinned")) else m
+
+
 def _merge_auto(base: Optional[dict[str, Any]], mine: dict[str, Any], theirs: dict[str, Any]) -> dict[str, Any]:
     b = base or {}
     return {
+        "pinned": _merge_pinned(base, mine, theirs),
         "history": _merge_history(b.get("history") or [], mine["history"], theirs["history"]),
         "categories": sorted(_merge_set(b.get("categories") or [], mine["categories"], theirs["categories"])),
         "tags": _tags(_merge_set(b.get("tags") or [], mine["tags"], theirs["tags"], key=str.casefold)),

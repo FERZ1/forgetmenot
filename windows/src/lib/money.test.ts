@@ -38,6 +38,7 @@ function rec(id: string, extra: Partial<Item>): Item {
     ai: null,
     aiResult: null,
     server: null,
+    pinned: false,
     ...extra,
   };
 }

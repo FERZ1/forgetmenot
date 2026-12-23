@@ -199,3 +199,21 @@ export const EDITOR_CHOICES = [24 * 60, 3 * 60, 60, 30, 15, 5, 0];
 export function cleanOffsets(offsets: number[]): number[] {
   return [...new Set(offsets.filter((o) => o >= 0 && o <= 60 * 24 * 30))].sort((a, b) => b - a).slice(0, 10);
 }
+
+/** «На завтра» (0.10.0): завтрашний день — в то же время суток, что и срок. */
+export function toTomorrow(deadline: number, now: number): number {
+  const { h, m } = timeOf(deadline);
+  return atLocal(dayOf(now) + 1, h, m);
+}
+
+/** Закреплённые открытые записи (0.10.0): по сроку, без срока — в конце, дальше по названию. */
+export function pinnedOpen(items: Item[]): Item[] {
+  return items
+    .filter((i) => i.pinned && isOpen(i))
+    .sort((a, b) => (a.deadlineAt ?? Infinity) - (b.deadlineAt ?? Infinity) || a.title.localeCompare(b.title));
+}
+
+/** Всё, кроме закреплённых открытых: они уже наверху. */
+export function unpinned(items: Item[]): Item[] {
+  return items.filter((i) => !(i.pinned && isOpen(i)));
+}

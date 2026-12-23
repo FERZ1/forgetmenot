@@ -78,6 +78,7 @@ data class Category(
  * напоминания — этапа 6 (domain/Money.kt), запрос к ИИ и ответ на него — этапа 7
  * (domain/Ai.kt). Ответ ([aiResult]) пишет только сервер. [server] — сведения о
  * сервере (этап 8, domain/Servers.kt): запись-сервер — платёж с карточкой.
+ * [pinned] — закреплена наверху списков (0.10.0) на всех устройствах.
  */
 data class Item(
     val id: String,
@@ -103,6 +104,7 @@ data class Item(
     val ai: AiRequest? = null,
     val aiResult: AiResult? = null,
     val server: ServerInfo? = null,
+    val pinned: Boolean = false,
 ) {
     val isNote: Boolean get() = deadlineAt == null
     val inTrash: Boolean get() = deletedAt != null

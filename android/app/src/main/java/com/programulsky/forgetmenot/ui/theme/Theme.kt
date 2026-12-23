@@ -10,12 +10,19 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import com.programulsky.forgetmenot.data.DarkThemeId
+import com.programulsky.forgetmenot.data.LightThemeId
+import com.programulsky.forgetmenot.data.SettingsState
 import com.programulsky.forgetmenot.data.ThemeMode
 import com.programulsky.forgetmenot.domain.Urgency
 
-/** Цвета из макета «Экраны forgetmenot»: светлая и тёмная палитры. */
+/**
+ * Палитра темы (0.10.0): общие с компьютером цвета — Palettes.kt генерируется из
+ * tools/themes/themes.json. dark — тёмная ли тема; onAccent — текст на кнопке цвета акцента.
+ */
 @Immutable
 data class Palette(
+    val dark: Boolean,
     val paper: Color,
     val surface: Color,
     val surface2: Color,
@@ -25,6 +32,7 @@ data class Palette(
     val line: Color,
     val accent: Color,
     val accentSoft: Color,
+    val onAccent: Color,
     val calm: Color,
     val soon: Color,
     val pressing: Color,
@@ -43,49 +51,28 @@ data class Palette(
     }
 }
 
-val LightPalette = Palette(
-    paper = Color(0xFFF2F5FA),
-    surface = Color(0xFFFFFFFF),
-    surface2 = Color(0xFFE9EEF6),
-    ink = Color(0xFF121926),
-    ink2 = Color(0xFF4A5869),
-    ink3 = Color(0xFF7E8B9D),
-    line = Color(0xFFDCE3ED),
-    accent = Color(0xFF2F5FC4),
-    accentSoft = Color(0xFFDEE8FA),
-    calm = Color(0xFF8FB4E8),
-    soon = Color(0xFFD9A422),
-    pressing = Color(0xFFD97A1E),
-    burning = Color(0xFFC63B33),
-    overdue = Color(0xFF8E2B25),
-    ok = Color(0xFF2A8A5F),
-)
+/** Нынешние светлая и тёмная — «Классическая» и Original Blue (виджет берёт их цвета срочности). */
+val LightPalette: Palette = lightPalette(LightThemeId.CLASSIC)
+val DarkPalette: Palette = darkPalette(DarkThemeId.BLUE)
 
-val DarkPalette = Palette(
-    paper = Color(0xFF0C111A),
-    surface = Color(0xFF131B26),
-    surface2 = Color(0xFF1A2431),
-    ink = Color(0xFFE3E9F2),
-    ink2 = Color(0xFFA0AEC2),
-    ink3 = Color(0xFF74839A),
-    line = Color(0xFF242F3D),
-    accent = Color(0xFF77A5F2),
-    accentSoft = Color(0xFF1A2943),
-    calm = Color(0xFF5C86C9),
-    soon = Color(0xFFE3B848),
-    pressing = Color(0xFFE8923E),
-    burning = Color(0xFFE4675C),
-    overdue = Color(0xFFB4514A),
-    ok = Color(0xFF4FB585),
-)
+/** Палитра по настройкам: тёмная или светлая тема по режиму, свой цвет поверх. */
+fun paletteFor(settings: SettingsState, systemDark: Boolean): Palette {
+    val dark = when (settings.theme) {
+        ThemeMode.SYSTEM -> systemDark
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+    val base = if (dark) darkPalette(settings.darkTheme) else lightPalette(settings.lightTheme)
+    return base.withAccent(settings.accent)
+}
 
 val LocalPalette = staticCompositionLocalOf { LightPalette }
 
-private fun schemeOf(p: Palette, dark: Boolean): ColorScheme {
-    val base = if (dark) darkColorScheme() else lightColorScheme()
+private fun schemeOf(p: Palette): ColorScheme {
+    val base = if (p.dark) darkColorScheme() else lightColorScheme()
     return base.copy(
         primary = p.accent,
-        onPrimary = if (dark) Color(0xFF0C111A) else Color.White,
+        onPrimary = p.onAccent,
         primaryContainer = p.accentSoft,
         onPrimaryContainer = p.ink,
         secondary = p.ink2,
@@ -110,15 +97,10 @@ private fun schemeOf(p: Palette, dark: Boolean): ColorScheme {
 }
 
 @Composable
-fun ForgetMeNotTheme(mode: ThemeMode, content: @Composable () -> Unit) {
-    val dark = when (mode) {
-        ThemeMode.SYSTEM -> isSystemInDarkTheme()
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
-    }
-    val palette = if (dark) DarkPalette else LightPalette
+fun ForgetMeNotTheme(settings: SettingsState, content: @Composable () -> Unit) {
+    val palette = paletteFor(settings, isSystemInDarkTheme())
     CompositionLocalProvider(LocalPalette provides palette) {
-        MaterialTheme(colorScheme = schemeOf(palette, dark), content = content)
+        MaterialTheme(colorScheme = schemeOf(palette), content = content)
     }
 }
 
@@ -126,6 +108,6 @@ fun ForgetMeNotTheme(mode: ThemeMode, content: @Composable () -> Unit) {
 @Composable
 fun AlarmTheme(content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalPalette provides DarkPalette) {
-        MaterialTheme(colorScheme = schemeOf(DarkPalette, dark = true), content = content)
+        MaterialTheme(colorScheme = schemeOf(DarkPalette), content = content)
     }
 }

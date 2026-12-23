@@ -30,10 +30,11 @@ export function CategoryBody({ id }: { id: string }) {
   const { snap, now } = useApp();
   const items = useMemo(() => snap.items.filter((i) => i.deletedAt === null && i.categoryIds.includes(id)), [snap.items, id]);
   if (items.length === 0) return <div className="empty">{t("category_empty")}</div>;
-  const state = D.byDays(items, now);
+  const state = D.byDays(D.unpinned(items), now);
   const today = dayOf(now);
   return (
     <>
+      <Section title={t("section_pinned")} items={D.pinnedOpen(items)} />
       <Section title={t("section_overdue")} items={state.overdue} />
       {state.days.map((d) => (
         <Section key={d.day} title={F.dayTitle(d.day, today)} items={d.items} />

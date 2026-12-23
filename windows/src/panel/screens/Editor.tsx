@@ -14,7 +14,7 @@ import { knownTags } from "../../lib/search";
 import { useApp } from "../App";
 import { AiFields, useAiState } from "../ai";
 import * as A from "../../lib/ai";
-import { Chip, TopBar } from "../components";
+import { Chip, Segmented, TopBar } from "../components";
 import { CategoryPicker, TagInput } from "../content";
 import { PickDateTime } from "./ItemCard";
 
@@ -52,7 +52,7 @@ function MoneyFields({
           ))}
         </div>
       </div>
-      <div className={bad ? "hint error" : "hint"}>{bad ? t("amount_bad") : t("amount_hint")}</div>
+      <div className={bad ? "hint error" : "hint"}>{bad ? t("amount_bad") : t("amount_hint_payment")}</div>
       {text.trim() !== "" && !bad && (
         <>
           <div className="label">{t("field_spend_category")}</div>
@@ -83,8 +83,26 @@ const sameRule = (a: RuleDraft | null, b: RuleDraft | null) =>
 /** День недели срока: 1 — понедельник … 7 — воскресенье. */
 const weekdayOf = (ms: number) => ((dayAsDate(dayOf(ms)).getUTCDay() + 6) % 7) + 1;
 
-/** Повтор: вид, дни недели и шаг «раз в N». */
-function RepeatPicker({ rule, deadline, onChange }: { rule: RuleDraft | null; deadline: number; onChange: (r: RuleDraft | null) => void }) {
+/** Повтор «как обычно»: шаг 1, у недели — день срока или будни. Иное — «Дополнительно». */
+export function simpleRule(rule: RuleDraft | null, deadline: number | null): boolean {
+  if (rule === null) return true;
+  if (rule.every !== 1) return false;
+  if (rule.freq !== "week") return true;
+  return rule.days.join() === WEEKDAYS.join() || (deadline !== null && rule.days.join() === String(weekdayOf(deadline)));
+}
+
+/** Повтор: вид, а в «Дополнительно» (details) — дни недели и шаг «раз в N». */
+function RepeatPicker({
+  rule,
+  deadline,
+  details,
+  onChange,
+}: {
+  rule: RuleDraft | null;
+  deadline: number;
+  details: boolean;
+  onChange: (r: RuleDraft | null) => void;
+}) {
   const kind = kindOf(rule);
   const pick = (k: RepeatKind) => {
     if (k === "none") return onChange(null);
@@ -107,7 +125,7 @@ function RepeatPicker({ rule, deadline, onChange }: { rule: RuleDraft | null; de
           <Chip key={k} label={label} on={kind === k} onClick={() => pick(k)} />
         ))}
       </div>
-      {rule !== null && rule.freq === "week" && (
+      {details && rule !== null && rule.freq === "week" && (
         <div className="weekday-toggles" role="group" aria-label={t("field_repeat")}>
           {names.map((name, i) => {
             const day = i + 1;
@@ -126,7 +144,8 @@ function RepeatPicker({ rule, deadline, onChange }: { rule: RuleDraft | null; de
           })}
         </div>
       )}
-      {rule !== null && (
+      {!details && rule !== null && <div className="hint">{F.repeatText({ ...rule, anchor: deadline })}</div>}
+      {details && rule !== null && (
         <div className="repeat-step">
           <button className="icon-btn small" disabled={rule.every <= 1} onClick={() => onChange({ ...rule, every: rule.every - 1 })} title={t("repeat_step_more")} aria-label={t("repeat_step_more")}>
             −
@@ -137,11 +156,24 @@ function RepeatPicker({ rule, deadline, onChange }: { rule: RuleDraft | null; de
           </button>
         </div>
       )}
-      {rule !== null && rule.freq === "month" && dayAsDate(dayOf(deadline)).getUTCDate() > 28 && <div className="hint">{t("repeat_short_month_hint")}</div>}
-      {rule !== null && <div className="hint">{t("repeat_done_hint")}</div>}
+      {details && rule !== null && rule.freq === "month" && dayAsDate(dayOf(deadline)).getUTCDate() > 28 && (
+        <div className="hint">{t("repeat_short_month_hint")}</div>
+      )}
+      {details && rule !== null && <div className="hint">{t("repeat_done_hint")}</div>}
     </>
   );
 }
+
+/** Вид записи в редакторе (0.10.0): у каждого — свои поля, остальное — в «Дополнительно». */
+export type EditorKind = "task" | "note" | "payment";
+
+/** Каким видом открыть запись: с суммой — платёж, без срока — заметка. */
+export function editorKindOf(item: Item | undefined, payment?: boolean, note?: boolean): EditorKind {
+  if (item) return item.money ? "payment" : item.deadlineAt === null ? "note" : "task";
+  return payment ? "payment" : note ? "note" : "task";
+}
+
+const KINDS: EditorKind[] = ["task", "note", "payment"];
 
 export function Editor({
   id,
@@ -149,6 +181,7 @@ export function Editor({
   categoryId,
   day,
   payment,
+  note,
 }: {
   id?: string;
   title?: string;
@@ -156,34 +189,41 @@ export function Editor({
   day?: number;
   /** Новый платёж (из раздела «Платежи»): завтра в 10:00, напоминания как в боте, тихо. */
   payment?: boolean;
+  /** Новая заметка (из раздела «Заметки»): без срока. */
+  note?: boolean;
 }) {
   const { snap, back, run, afterCreate, setDirty } = useApp();
   const existing = id ? snap.items.find((i) => i.id === id) : undefined;
   const openedAt = useMemo(() => Date.now(), []);
-  const newPayment = !existing && Boolean(payment);
+  const [kind, setKind] = useState<EditorKind>(() => editorKindOf(existing, payment, note));
+  const newPayment = !existing && kind === "payment";
 
   const [title, setTitle] = useState(existing?.title ?? initialTitle ?? "");
   const [body, setBody] = useState(existing?.body ?? "");
   const [deadline, setDeadline] = useState<number | null>(
     existing
       ? existing.deadlineAt
-      : newPayment
+      : payment
         ? D.tomorrowMorning(openedAt)
-        : day !== undefined
-          ? defaultOnDay(day, openedAt, D.defaultWhen(openedAt))
-          : D.defaultWhen(openedAt),
+        : note
+          ? null
+          : day !== undefined
+            ? defaultOnDay(day, openedAt, D.defaultWhen(openedAt))
+            : D.defaultWhen(openedAt),
   );
+  // Срок, который был до перехода в заметку, — вернётся, если передумали.
+  const lastDeadline = useRef<number | null>(deadline);
   const [rule, setRule] = useState<RuleDraft | null>(
     existing?.repeat ? { freq: existing.repeat.freq, every: existing.repeat.every, days: existing.repeat.days } : null,
   );
   const [priority, setPriority] = useState<Priority>(existing?.priority ?? "normal");
   const [offsets, setOffsets] = useState<number[]>(
-    existing && existing.reminders.length > 0 ? existing.reminders : newPayment ? M.PAYMENT_OFFSETS : D.DEFAULT_OFFSETS,
+    existing && existing.reminders.length > 0 ? existing.reminders : payment ? M.PAYMENT_OFFSETS : D.DEFAULT_OFFSETS,
   );
   const [amountText, setAmountText] = useState(existing?.money ? M.amountInput(existing.money.amount) : "");
   const [currency, setCurrency] = useState<Currency>(existing?.money?.currency ?? "RUB");
   const [spendCategory, setSpendCategory] = useState<SpendCategory>(existing?.money?.category ?? "other");
-  const [alert, setAlert] = useState<Alert>(existing?.alert ?? (newPayment ? "quiet" : "ring"));
+  const [alert, setAlert] = useState<Alert>(existing?.alert ?? (payment ? "quiet" : "ring"));
   const amount = M.parseAmount(amountText);
   const amountBad = amountText.trim() !== "" && amount === null;
   const [categoryIds, setCategoryIds] = useState<string[]>(existing?.categoryIds ?? (categoryId ? [categoryId] : []));
@@ -197,17 +237,32 @@ export function Editor({
   const [silentHint, setSilentHint] = useState(false);
   const titleRef = useRef<HTMLTextAreaElement>(null);
 
+  // «Дополнительно» открыто сразу, если там уже что-то задано.
+  const [more, setMore] = useState(() => {
+    const k = editorKindOf(existing, payment, note);
+    const ai = Boolean(existing?.ai?.prompt);
+    const ownTags = (existing?.tags.length ?? 0) > 0;
+    if (k === "note") return ai;
+    const defaults = k === "payment" ? M.PAYMENT_OFFSETS : D.DEFAULT_OFFSETS;
+    const ownOffsets = existing !== undefined && existing.reminders.length > 0 && D.cleanOffsets(existing.reminders).join() !== defaults.join();
+    const ownAlert = existing !== undefined && existing.alert !== (k === "payment" ? "quiet" : "ring");
+    const ownRule = !simpleRule(rule, deadline);
+    const paymentExtras = k === "payment" && ((existing?.body ?? "") !== "" || (existing?.priority ?? "normal") !== "normal");
+    return ai || ownTags || ownOffsets || ownAlert || ownRule || paymentExtras;
+  });
+
   // Есть ли несохранённое: главное окно спросит, прежде чем открыть другую запись.
   const signature = JSON.stringify([
+    kind,
     title,
     body,
-    deadline,
+    kind === "note" ? null : deadline,
     priority,
     offsets,
     categoryIds,
     tags,
     rule,
-    amountText,
+    kind === "payment" ? amountText : "",
     currency,
     spendCategory,
     alert,
@@ -238,7 +293,28 @@ export function Editor({
   const evening = D.todayEvening(openedAt);
   const morning = D.tomorrowMorning(openedAt);
   const custom = deadline !== null && deadline !== evening && deadline !== morning;
-  const canSave = title.trim().length > 0 && !amountBad;
+  const needsAmount = kind === "payment" && amount === null;
+  const canSave = title.trim().length > 0 && !amountBad && !needsAmount;
+
+  /** Другой вид записи: заметка — без срока, задача и платёж — со сроком. */
+  const switchKind = (next: EditorKind) => {
+    if (next === kind) return;
+    if (next === "note") {
+      if (deadline !== null) lastDeadline.current = deadline;
+      setDeadline(null);
+    } else if (deadline === null) {
+      setDeadline(lastDeadline.current ?? (next === "payment" ? morning : D.defaultWhen(Date.now())));
+    }
+    // Новый платёж — как в боте: тихо и напоминания за 3 дня, за день и в день.
+    if (!existing && next === "payment") {
+      if (D.cleanOffsets(offsets).join() === D.DEFAULT_OFFSETS.join()) setOffsets(M.PAYMENT_OFFSETS);
+      setAlert("quiet");
+    } else if (!existing && kind === "payment") {
+      if (D.cleanOffsets(offsets).join() === M.PAYMENT_OFFSETS.join()) setOffsets(D.DEFAULT_OFFSETS);
+      setAlert("ring");
+    }
+    setKind(next);
+  };
 
   /** Сумма впервые появилась у новой записи — это платёж: тихо и напоминания как в боте. */
   const onAmountText = (text: string) => {
@@ -253,15 +329,16 @@ export function Editor({
   };
 
   const moneyToSave = (): Money | null =>
-    amount === null ? null : { amount: amount.amount, currency, category: spendCategory, of: existing?.money?.of ?? null };
+    kind !== "payment" || amount === null ? null : { amount: amount.amount, currency, category: spendCategory, of: existing?.money?.of ?? null };
+  const deadlineToSave = kind === "note" ? null : deadline;
 
   /** Правило с якорем: новое правило или новый срок — расписание начинается от срока,
    *  а без правок оно остаётся прежним (с перенесённым разом — тоже). */
   const repeatToSave = (): Repeat | null => {
-    if (deadline === null || rule === null) return null;
+    if (deadlineToSave === null || rule === null) return null;
     const before = existing?.repeat ?? null;
-    if (before !== null && sameRule(before, rule) && deadline === existing?.deadlineAt) return before;
-    return { ...rule, anchor: deadline };
+    if (before !== null && sameRule(before, rule) && deadlineToSave === existing?.deadlineAt) return before;
+    return { ...rule, anchor: deadlineToSave };
   };
 
   /** Запрос к ИИ: пустой текст — запроса нет. id и время даёт ядро: тот же текст и
@@ -280,13 +357,13 @@ export function Editor({
 
   const save = async () => {
     if (!canSave) return;
-    const reminders = deadline === null ? [] : D.cleanOffsets(offsets);
+    const reminders = deadlineToSave === null ? [] : D.cleanOffsets(offsets);
     const repeat = repeatToSave();
     if (!existing) {
       const created = await run<Item>("create_item", {
         title,
         body,
-        deadlineAt: deadline,
+        deadlineAt: deadlineToSave,
         priority,
         reminders,
         content: { categoryIds, tags, checklist: [], attachments: [], repeat, history: [], money: moneyToSave(), alert, ai: aiToSave() },
@@ -301,7 +378,7 @@ export function Editor({
       ...existing,
       title: title.trim().slice(0, MAX_TITLE),
       body: body.slice(0, MAX_BODY),
-      deadlineAt: deadline,
+      deadlineAt: deadlineToSave,
       priority,
       reminders,
       categoryIds,
@@ -311,7 +388,7 @@ export function Editor({
       alert,
       ai: aiToSave(),
       // Новый срок — новый отсчёт: прежний повтор звонка больше не к месту.
-      snoozeAt: deadline === existing.deadlineAt ? existing.snoozeAt : null,
+      snoozeAt: deadlineToSave === existing.deadlineAt ? existing.snoozeAt : null,
       updatedAt: Date.now(),
     };
     // Ошибку покажет run; закрыть редактор можно только после записи.
@@ -335,6 +412,94 @@ export function Editor({
     );
   }
 
+  const whenChips = (
+    <>
+      <div className="label">{t("field_when")}</div>
+      <div className="chips">
+        {evening !== null && <Chip label={t("when_today_at", F.time(evening))} on={deadline === evening} onClick={() => setDeadline(evening)} />}
+        <Chip label={t("when_tomorrow_at", F.time(morning))} on={deadline === morning} onClick={() => setDeadline(morning)} />
+        <Chip label={custom && deadline !== null ? F.deadline(deadline, openedAt) : t("when_pick")} on={custom} onClick={() => setPicking(true)} />
+      </div>
+    </>
+  );
+  const repeatBlock = (details: boolean) =>
+    deadline !== null && (
+      <>
+        <div className="label">{t("field_repeat")}</div>
+        <RepeatPicker rule={rule} deadline={deadline} details={details} onChange={setRule} />
+      </>
+    );
+  const categoriesBlock = (
+    <>
+      <div className="label">{t("editor_categories")}</div>
+      <CategoryPicker selected={categoryIds} onChange={setCategoryIds} />
+    </>
+  );
+  const priorityBlock = (
+    <>
+      <div className="label">{t("field_priority")}</div>
+      <div className="chips">
+        {PRIORITIES.map((p) => (
+          <Chip key={p} label={F.priority(p)} on={p === priority} onClick={() => setPriority(p)} />
+        ))}
+      </div>
+    </>
+  );
+  const bodyBlock = (
+    <>
+      <div className="label">{kind === "note" ? t("field_note_text") : t("field_description")}</div>
+      <textarea
+        className="field"
+        rows={kind === "note" ? 10 : 5}
+        value={body}
+        maxLength={MAX_BODY}
+        placeholder={t("field_body_hint")}
+        onChange={(e) => setBody(e.target.value)}
+      />
+      <div className="hint">{t("markdown_hint")}</div>
+    </>
+  );
+  const remindersBlock = deadline !== null && (
+    <>
+      <div className="label">{t("field_reminders")}</div>
+      <div className="chips">
+        {(kind === "payment" ? M.PAYMENT_CHOICES : D.EDITOR_CHOICES).map((offset) => {
+          const on = offsets.includes(offset);
+          return (
+            <Chip
+              key={offset}
+              label={F.reminder(offset)}
+              on={on}
+              onClick={() => setOffsets(D.cleanOffsets(on ? offsets.filter((o) => o !== offset) : [...offsets, offset]))}
+            />
+          );
+        })}
+        <Chip
+          label={t("reminders_default")}
+          on={D.cleanOffsets(offsets).join(",") === (kind === "payment" ? M.PAYMENT_OFFSETS : D.DEFAULT_OFFSETS).join(",")}
+          onClick={() => setOffsets(kind === "payment" ? M.PAYMENT_OFFSETS : D.DEFAULT_OFFSETS)}
+        />
+      </div>
+      <div className="label">{t("field_alert")}</div>
+      <div className="chips">
+        <Chip label={t("alert_ring")} on={alert === "ring"} onClick={() => setAlert("ring")} />
+        <Chip label={t("alert_quiet")} on={alert === "quiet"} onClick={() => setAlert("quiet")} />
+      </div>
+      {alert === "quiet" && <div className="hint">{t("alert_quiet_hint")}</div>}
+      {silentHint && <div className="hint">{t("hint_quiet_hours", snap.settings.quiet.from, snap.settings.quiet.to)}</div>}
+      {offsets.length === 0 && <div className="hint">{t("hint_no_reminders")}</div>}
+    </>
+  );
+  const aiBlock = (
+    <AiFields prompt={aiPrompt} provider={aiProvider} deep={aiDeep} had={Boolean(existing?.ai)} onPrompt={setAiPrompt} onProvider={setAiProvider} onDeep={setAiDeep} />
+  );
+  const tagsBlock = (
+    <>
+      <div className="label">{t("tags")}</div>
+      <TagInput tags={tags} onChange={setTags} suggestions={suggestions} />
+    </>
+  );
+
   return (
     <>
       <TopBar title={newPayment ? t("payments_new") : t(existing ? "editor_edit" : "editor_new")}>
@@ -343,8 +508,10 @@ export function Editor({
         </button>
       </TopBar>
       <div className="content padded" onKeyDown={onKeyDown}>
+        <Segmented options={KINDS.map((k) => t(`kind_${k}` as const))} selected={KINDS.indexOf(kind)} onSelect={(i) => switchKind(KINDS[i])} />
+
         <label className="field-label" htmlFor="title">
-          {t("field_title")}
+          {kind === "note" ? t("field_note_title") : kind === "payment" ? t("field_payment_title") : t("field_title")}
         </label>
         <textarea
           id="title"
@@ -360,101 +527,60 @@ export function Editor({
           }}
         />
 
-        <div className="label">{t("field_when")}</div>
-        <div className="chips">
-          {evening !== null && <Chip label={t("when_today_at", F.time(evening))} on={deadline === evening} onClick={() => setDeadline(evening)} />}
-          <Chip label={t("when_tomorrow_at", F.time(morning))} on={deadline === morning} onClick={() => setDeadline(morning)} />
-          <Chip
-            label={custom && deadline !== null ? F.deadline(deadline, openedAt) : t("when_pick")}
-            on={custom}
-            onClick={() => setPicking(true)}
-          />
-          <Chip label={t("when_none")} on={deadline === null} onClick={() => setDeadline(null)} />
-        </div>
-
-        <MoneyFields
-          text={amountText}
-          currency={currency}
-          category={spendCategory}
-          onText={onAmountText}
-          onCurrency={setCurrency}
-          onCategory={setSpendCategory}
-        />
-
-        {deadline !== null ? (
+        {kind === "task" && (
           <>
-            <div className="label">{t("field_repeat")}</div>
-            <RepeatPicker rule={rule} deadline={deadline} onChange={setRule} />
+            {whenChips}
+            {repeatBlock(more)}
+            {priorityBlock}
+            {categoriesBlock}
+            {bodyBlock}
           </>
-        ) : (
-          rule !== null && <div className="hint">{t("repeat_needs_deadline")}</div>
         )}
-
-        <div className="label">{t("editor_categories")}</div>
-        <CategoryPicker selected={categoryIds} onChange={setCategoryIds} />
-
-        <div className="label">{t("field_priority")}</div>
-        <div className="chips">
-          {PRIORITIES.map((p) => (
-            <Chip key={p} label={F.priority(p)} on={p === priority} onClick={() => setPriority(p)} />
-          ))}
-        </div>
-
-        {deadline !== null && (
+        {kind === "note" && (
           <>
-            <div className="label">{t("field_reminders")}</div>
-            <div className="chips">
-              {(amount !== null ? M.PAYMENT_CHOICES : D.EDITOR_CHOICES).map((offset) => {
-                const on = offsets.includes(offset);
-                return (
-                  <Chip
-                    key={offset}
-                    label={F.reminder(offset)}
-                    on={on}
-                    onClick={() => setOffsets(D.cleanOffsets(on ? offsets.filter((o) => o !== offset) : [...offsets, offset]))}
-                  />
-                );
-              })}
-              <Chip
-                label={t("reminders_default")}
-                on={D.cleanOffsets(offsets).join(",") === (amount !== null ? M.PAYMENT_OFFSETS : D.DEFAULT_OFFSETS).join(",")}
-                onClick={() => setOffsets(amount !== null ? M.PAYMENT_OFFSETS : D.DEFAULT_OFFSETS)}
-              />
-            </div>
-            <div className="label">{t("field_alert")}</div>
-            <div className="chips">
-              <Chip label={t("alert_ring")} on={alert === "ring"} onClick={() => setAlert("ring")} />
-              <Chip label={t("alert_quiet")} on={alert === "quiet"} onClick={() => setAlert("quiet")} />
-            </div>
-            {alert === "quiet" && <div className="hint">{t("alert_quiet_hint")}</div>}
-            {silentHint && <div className="hint">{t("hint_quiet_hours", snap.settings.quiet.from, snap.settings.quiet.to)}</div>}
-            {offsets.length === 0 && <div className="hint">{t("hint_no_reminders")}</div>}
+            <div className="hint">{t("editor_note_hint")}</div>
+            {bodyBlock}
+            {categoriesBlock}
+            {tagsBlock}
+          </>
+        )}
+        {kind === "payment" && (
+          <>
+            <MoneyFields text={amountText} currency={currency} category={spendCategory} onText={onAmountText} onCurrency={setCurrency} onCategory={setSpendCategory} />
+            {needsAmount && amountText.trim() === "" && <div className="hint">{t("editor_amount_needed")}</div>}
+            {whenChips}
+            {repeatBlock(more)}
+            {categoriesBlock}
           </>
         )}
 
-        <div className="label">{t("field_body")}</div>
-        <textarea
-          className="field"
-          rows={6}
-          value={body}
-          maxLength={MAX_BODY}
-          placeholder={t("field_body_hint")}
-          onChange={(e) => setBody(e.target.value)}
-        />
-        <div className="hint">{t("markdown_hint")}</div>
-
-        <AiFields
-          prompt={aiPrompt}
-          provider={aiProvider}
-          deep={aiDeep}
-          had={Boolean(existing?.ai)}
-          onPrompt={setAiPrompt}
-          onProvider={setAiProvider}
-          onDeep={setAiDeep}
-        />
-
-        <div className="label">{t("tags")}</div>
-        <TagInput tags={tags} onChange={setTags} suggestions={suggestions} />
+        <button className="more-toggle" onClick={() => setMore((m) => !m)} aria-expanded={more}>
+          <span>{more ? t("editor_less") : t("editor_more")}</span>
+          <span className={more ? "chev up" : "chev"} aria-hidden>
+            ›
+          </span>
+        </button>
+        {more && (
+          <div className="more-block">
+            {kind === "task" && (
+              <>
+                {remindersBlock}
+                {aiBlock}
+                {tagsBlock}
+              </>
+            )}
+            {kind === "note" && aiBlock}
+            {kind === "payment" && (
+              <>
+                {remindersBlock}
+                {bodyBlock}
+                {priorityBlock}
+                {aiBlock}
+                {tagsBlock}
+              </>
+            )}
+          </div>
+        )}
         <div className="hint">{t("keyboard_hint")}</div>
       </div>
 

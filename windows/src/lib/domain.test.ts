@@ -43,6 +43,7 @@ function task(id: string, deadline: string | null, extra: Partial<Item> = {}): I
     ai: null,
     aiResult: null,
     server: null,
+    pinned: false,
     ...extra,
   };
 }
@@ -277,5 +278,34 @@ describe("подписи", () => {
     expect(F.deadline(msk("2026-12-15T09:30"), NOW)).toBe("tomorrow 09:30");
     expect(F.deadline(msk("2026-12-17T12:00"), NOW)).toBe("17 Dec · 12:00");
     setLanguage("ru");
+  });
+});
+
+describe("закреплённые (0.10.0)", () => {
+  // Те же случаи — у телефона (ListsTest.kt, PinnedTest).
+  const items = [
+    task("заметка", null, { pinned: true }),
+    task("позже", "2026-12-20T10:00", { pinned: true }),
+    task("раньше", "2026-12-15T10:00", { pinned: true }),
+    task("обычная", "2026-12-14T14:00"),
+    task("закрыто", "2026-12-14T10:00", { pinned: true, status: "done" }),
+    task("в корзине", "2026-12-14T15:00", { pinned: true, deletedAt: NOW }),
+  ];
+
+  it("наверху — открытые, по сроку, без срока — в конце", () => {
+    expect(ids(D.pinnedOpen(items))).toEqual(["раньше", "позже", "заметка"]);
+  });
+
+  it("остальное — на своих местах", () => {
+    expect(ids(D.unpinned(items))).toEqual(["обычная", "закрыто", "в корзине"]);
+    const state = D.today(D.unpinned(items), NOW);
+    expect(ids(state.today)).toEqual(["обычная"]);
+    expect(state.notesTotal).toBe(0);
+  });
+
+  it("«На завтра» — тот же час завтрашнего дня", () => {
+    expect(D.toTomorrow(msk("2026-12-14T16:30"), NOW)).toBe(msk("2026-12-15T16:30"));
+    // Просроченная вчерашняя — тоже на завтра, а не на сегодня.
+    expect(D.toTomorrow(msk("2026-12-13T18:00"), NOW)).toBe(msk("2026-12-15T18:00"));
   });
 });

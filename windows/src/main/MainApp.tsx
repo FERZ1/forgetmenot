@@ -18,13 +18,14 @@ import { IconEdit, IconFlower, IconGear, IconPlus, IconSearch, IconWinClose, Ico
 import { CategoryBody, sortedCategories } from "../panel/screens/Categories";
 import { DaysList, QuickAdd, TodayList } from "../panel/screens/Home";
 import { ArchiveBody, EmptyTrashButton, NotesBody, TrashBody } from "../panel/screens/Lists";
-import { CalendarBody } from "../panel/screens/Calendar";
+import { CalendarBody, CalendarDayPane } from "../panel/screens/Calendar";
 import { PaymentsBody } from "../panel/screens/Payments";
 import { ServersBody } from "../panel/screens/Servers";
 import { isActiveServer, serversVisible } from "../lib/servers";
 import { overview } from "../lib/money";
 import { SearchResults } from "../panel/screens/Search";
 import { Welcome } from "../panel/screens/Welcome";
+import { Summary } from "./Summary";
 
 type View =
   | { kind: "today" }
@@ -220,7 +221,7 @@ function ViewBody({ view }: { view: View }) {
     case "calendar":
       return (
         <div className="main-calendar">
-          <CalendarBody />
+          <CalendarBody wide />
         </div>
       );
     case "all":
@@ -315,8 +316,12 @@ export function MainApp() {
   const push = useCallback(
     (r: Route) => {
       switch (r.name) {
-        case "item":
         case "settings":
+          // Раздел настроек открывается поверх их списка — «назад» ведёт к списку.
+          if (r.section && paneRef.current[paneRef.current.length - 1]?.name === "settings") setPane((p) => [...p, r]);
+          else guard(() => setPane([r]));
+          break;
+        case "item":
         case "categories":
         case "expense":
           guard(() => setPane([r]));
@@ -364,7 +369,12 @@ export function MainApp() {
   const newEntry = useCallback(() => {
     const v = viewRef.current;
     if (v.kind === "servers") return push({ name: "server-edit" });
-    push({ name: "edit", categoryId: v.kind === "category" ? v.id : undefined, payment: v.kind === "payments" || undefined });
+    push({
+      name: "edit",
+      categoryId: v.kind === "category" ? v.id : undefined,
+      payment: v.kind === "payments" || undefined,
+      note: v.kind === "notes" || undefined,
+    });
   }, [push]);
 
   const selectView = useCallback((v: View) => {
@@ -439,7 +449,7 @@ export function MainApp() {
     <AppContext.Provider value={ctx}>
       <div className="main-shell">
         <TitleBar plain={false} />
-        <div className="main-window">
+        <div className={view.kind === "calendar" && !searching ? "main-window calendar" : "main-window"}>
           <Sidebar view={view} counts={counts} onView={selectView} onNew={newEntry} />
 
           <section className="center">
@@ -481,8 +491,10 @@ export function MainApp() {
               <div className="pane-screen" key={screenKey(top)}>
                 <Screen route={top} />
               </div>
+            ) : view.kind === "calendar" && !searching ? (
+              <CalendarDayPane />
             ) : (
-              <div className="pane-empty">{t("select_item")}</div>
+              <Summary onOverdue={() => selectView({ kind: "today" })} />
             )}
           </section>
 

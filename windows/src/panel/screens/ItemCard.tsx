@@ -11,8 +11,8 @@ import { inTrash, isOpen } from "../../lib/types";
 import { useApp } from "../App";
 import { AiBlock } from "../ai";
 import { approxMonthly, priceText, ServerBlock } from "../servers";
-import { ConflictBlock, Confirm, markDone, Menu, PriorityLabel, TopBar, urgencyColor } from "../components";
-import { IconEdit, IconMore } from "../icons";
+import { ConflictBlock, Confirm, markDone, Menu, PriorityLabel, togglePinned, TopBar, urgencyColor } from "../components";
+import { IconEdit, IconMore, IconPinItem } from "../icons";
 import { AttachmentsBlock, ChecklistBlock, ContentPills, MarkdownView, RepeatBlock } from "../content";
 import { DateTimeFields } from "../picker";
 
@@ -148,6 +148,17 @@ export function ItemCard({ id }: { id: string }) {
       <TopBar title="">
         {!inTrash(item) && (
           <>
+            {open && (
+              <button
+                className={item.pinned ? "icon-btn on" : "icon-btn"}
+                onClick={() => togglePinned(item, run, snack)}
+                title={item.pinned ? t("item_unpin") : t("item_pin")}
+                aria-label={item.pinned ? t("item_unpin") : t("item_pin")}
+                aria-pressed={item.pinned}
+              >
+                <IconPinItem filled={item.pinned} />
+              </button>
+            )}
             <button
               className="icon-btn"
               onClick={() => push({ name: server ? "server-edit" : "edit", id: item.id })}

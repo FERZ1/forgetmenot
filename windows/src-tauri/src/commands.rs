@@ -544,6 +544,13 @@ pub fn set_deadline(state: State<'_, AppState>, id: String, deadline_at: i64) ->
     Ok(())
 }
 
+/// Закрепить наверху списков или открепить (0.10.0).
+#[tauri::command]
+pub fn set_pinned(state: State<'_, AppState>, id: String, pinned: bool) -> R<()> {
+    state.core.repo.set_pinned(&id, pinned, now_ms()).map_err(err)?;
+    Ok(())
+}
+
 /// Возвращает прежнюю версию — для «Отменить».
 #[tauri::command]
 pub fn trash(state: State<'_, AppState>, id: String) -> R<Option<Item>> {

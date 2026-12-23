@@ -4,6 +4,12 @@
     <string name="about_offline">Задачи хранятся на телефоне и работают без интернета. Сервер нужен, чтобы они были на всех ваших устройствах.</string>
     <string name="about_timezone">Все сроки — по московскому времени.</string>
     <string name="about_version">Версия %1$s (сборка %2$d)</string>
+    <string name="accent_adjusted">На этой теме цвет немного подправлен, чтобы его было видно.</string>
+    <string name="accent_hex">Код цвета</string>
+    <string name="accent_hex_hint">Например, #17654F.</string>
+    <string name="accent_own">Свой</string>
+    <string name="accent_theme">Из темы</string>
+    <string name="accent_title">Акцентный цвет</string>
     <string name="account_bad_server">Проверьте адрес сервера: нужен адрес вида https://…</string>
     <string name="account_connected">%1$s на %2$s</string>
     <string name="account_device">Имя устройства</string>
@@ -35,9 +41,11 @@
     <string name="account_title">Сервер</string>
     <string name="action_cancel_task">Отменить задачу</string>
     <string name="action_create">Создать</string>
+    <string name="action_day_later">На день позже</string>
     <string name="action_delete_forever">Удалить навсегда</string>
     <string name="action_done">Сделал</string>
     <string name="action_done_card">Готово</string>
+    <string name="action_edit">Изменить</string>
     <string name="action_empty_trash">Очистить</string>
     <string name="action_open">Открыть</string>
     <string name="action_open_task">Открыть задачу</string>
@@ -48,6 +56,7 @@
     <string name="action_save">Сохранить</string>
     <string name="action_snooze_10">Отложить 10 мин</string>
     <string name="action_take">Взять в работу</string>
+    <string name="action_tomorrow">На завтра</string>
     <string name="action_trash">В корзину</string>
     <string name="ai_address">Адрес API</string>
     <string name="ai_address_hint">API, совместимый с OpenAI, до /v1 — без /chat/completions. Только https.</string>
@@ -108,6 +117,7 @@
     <string name="alert_ring">Звонком</string>
     <string name="amount_bad">Не понял сумму: цифры, запятая для копеек, при нужде — $ или €.</string>
     <string name="amount_hint">Например: 590, 1 290,50 или $5.99. Пусто — без суммы.</string>
+    <string name="amount_hint_payment">Например: 590, 1 290,50 или $5.99.</string>
     <string name="attach_file">Прикрепить файл</string>
     <string name="attachment_damaged">Файл повредился по дороге. Попробуйте ещё раз.</string>
     <string name="attachment_empty">Файл пустой.</string>
@@ -132,6 +142,7 @@
     <string name="calendar_drag_hint">Перетащите задачу на другой день — срок переедет.</string>
     <string name="calendar_empty_day">На этот день ничего нет.</string>
     <string name="calendar_month">Месяц</string>
+    <string name="calendar_more">+ ещё %1$d</string>
     <string name="calendar_repeat_hint">Будущий раз повторяющейся задачи. Сроком он станет, когда до него дойдёт очередь.</string>
     <string name="calendar_today">Сегодня</string>
     <string name="calendar_week">Неделя</string>
@@ -166,6 +177,7 @@
     <string name="channel_updates_name">Обновления</string>
     <string name="checklist">Чек-лист</string>
     <string name="checklist_add">Добавить пункт</string>
+    <string name="checklist_of">%1$d из %2$d</string>
     <string name="checklist_progress">чек-лист %1$d/%2$d</string>
     <string name="checklist_remove">Убрать пункт</string>
     <string name="checklist_reorder">Перетащите, чтобы поменять порядок</string>
@@ -204,9 +216,13 @@
     <string name="dur_hours_minutes">%1$d ч %2$d мин</string>
     <string name="dur_minutes">%1$d мин</string>
     <string name="edit">Изменить</string>
+    <string name="editor_amount_needed">Укажите сумму — без неё это не платёж.</string>
     <string name="editor_categories">Категории</string>
     <string name="editor_edit">Изменить запись</string>
+    <string name="editor_less">Скрыть дополнительное</string>
+    <string name="editor_more">Дополнительно</string>
     <string name="editor_new">Новая запись</string>
+    <string name="editor_note_hint">У заметки нет срока, она не звонит.</string>
     <string name="empty_archive">Здесь появятся выполненные и отменённые задачи.</string>
     <string name="empty_day_subtitle">Пора начать готовиться к будущим задачам</string>
     <string name="empty_day_title">Сегодня задач нет</string>
@@ -248,6 +264,10 @@
     <string name="field_amount">Сумма</string>
     <string name="field_body">Заметка</string>
     <string name="field_body_hint">Подробности, ссылки, что не забыть</string>
+    <string name="field_description">Описание</string>
+    <string name="field_note_text">Текст</string>
+    <string name="field_note_title">Заголовок</string>
+    <string name="field_payment_title">За что платим</string>
     <string name="field_priority">Приоритет</string>
     <string name="field_reminders">Напоминания</string>
     <string name="field_repeat">Повтор</string>
@@ -264,6 +284,11 @@
     <string name="intro_text">Напоминания звонят с самого телефона, даже без интернета. Для этого системе нужно несколько разрешений:</string>
     <string name="intro_title">Чтобы напоминание точно зазвонило</string>
     <string name="item_missing">Этой записи больше нет.</string>
+    <string name="item_pin">Закрепить</string>
+    <string name="item_unpin">Открепить</string>
+    <string name="kind_note">Заметка</string>
+    <string name="kind_payment">Платёж</string>
+    <string name="kind_task">Задача</string>
     <string name="language">Язык</string>
     <string name="language_en">English</string>
     <string name="language_ru">Русский</string>
@@ -275,6 +300,9 @@
     <string name="login_server_error">Сервер ответил ошибкой. Попробуйте позже.</string>
     <string name="login_too_many">Слишком много неудачных попыток. Попробуйте через 15 минут.</string>
     <string name="login_wrong_password">Неверный логин или пароль.</string>
+    <string name="look_device_hint">Тема и цвет — свои на каждом устройстве.</string>
+    <string name="look_mode">Режим</string>
+    <string name="mark_done">Отметить выполненной</string>
     <string name="markdown_hint">Работает разметка: **жирный**, *курсив*, списки, ссылки.</string>
     <string name="menu">Меню</string>
     <string name="month_next">Следующий месяц</string>
@@ -285,6 +313,7 @@
     <string name="nav_settings">Настройки</string>
     <string name="nav_today">Сегодня</string>
     <string name="nav_trash">Корзина</string>
+    <string name="note_new">Новая заметка</string>
     <string name="payments_empty">Платежей пока нет. Впишите подписку, счёт или оплату сервиса — напомню заранее.</string>
     <string name="payments_later">Позже</string>
     <string name="payments_monthly">Регулярно в месяц ≈ %1$s</string>
@@ -313,6 +342,7 @@
     <string name="perm_samsung_hint">Samsung: Настройки → Батарея → Ограничения фоновой работы. Проверьте, что forgetmenot нет среди «спящих» и «глубоко спящих» приложений.</string>
     <string name="perm_volume">Громкость будильника</string>
     <string name="perm_volume_text">Звонок идёт на громкости будильника, а не звонка.</string>
+    <string name="pinned_mark">Закреплена</string>
     <string name="postpone_3_hours">На 3 часа</string>
     <string name="postpone_day">На день, в то же время</string>
     <string name="postpone_hour">На час</string>
@@ -350,6 +380,7 @@
     <string name="repeat_mark">повтор</string>
     <string name="repeat_month_every">каждый месяц</string>
     <string name="repeat_monthly">Каждый месяц</string>
+    <string name="repeat_more">Другое расписание…</string>
     <string name="repeat_needs_deadline">Повтору нужен срок: от него — время и первый раз.</string>
     <string name="repeat_none">Не повторяется</string>
     <string name="repeat_on_date">%1$s, %2$s</string>
@@ -379,6 +410,7 @@
     <string name="search_placeholder">Поиск по задачам и заметкам</string>
     <string name="section_notes">Без срока</string>
     <string name="section_overdue">Просрочено</string>
+    <string name="section_pinned">Закреплённые</string>
     <string name="section_today">Сегодня</string>
     <string name="section_upcoming">Ближайшее</string>
     <string name="server_copy_ip">Скопировать IP</string>
@@ -431,12 +463,21 @@
     <string name="servers_setting_kept">Включён, пока в учётной записи есть серверы, — на всех устройствах.</string>
     <string name="servers_title">Серверы</string>
     <string name="settings_about">О приложении</string>
+    <string name="settings_ai_hint">Модели и ключи</string>
     <string name="settings_appearance">Оформление</string>
+    <string name="settings_general">Общие</string>
+    <string name="settings_general_hint">Разделы и язык</string>
+    <string name="settings_integrations">Интеграции</string>
+    <string name="settings_integrations_hint">Лента календаря</string>
+    <string name="settings_needs_account">Доступно после подключения к серверу.</string>
+    <string name="settings_notifications">Уведомления</string>
+    <string name="settings_notifications_hint">Звук, звонок, тихие часы и разрешения</string>
     <string name="settings_permissions">Разрешения</string>
     <string name="settings_quiet">Тихие часы</string>
     <string name="settings_ring">Звонок</string>
     <string name="settings_sections">Разделы</string>
     <string name="settings_sync">Синхронизация</string>
+    <string name="settings_tg_hint">Напоминания и сводка в Telegram</string>
     <string name="sign_out_confirm">Выйти</string>
     <string name="sign_out_text">Задачи останутся на телефоне и будут звонить. Синхронизация остановится, пока вы снова не войдёте.</string>
     <string name="sign_out_title">Выйти?</string>
@@ -448,7 +489,9 @@
     <string name="snack_expense">Трата записана</string>
     <string name="snack_paid">Оплачено</string>
     <string name="snack_paid_repeat">Оплачено. Следующий раз — %1$s</string>
+    <string name="snack_pinned">Закреплено наверху списков</string>
     <string name="snack_postponed">Перенесено: %1$s</string>
+    <string name="snack_unpinned">Откреплено</string>
     <string name="snooze_minutes">%1$d мин</string>
     <string name="snoozed_until">Повтор звонка в %1$s</string>
     <string name="sound_custom">Выбрать мелодию…</string>
@@ -510,8 +553,18 @@
     <string name="tg_tasks">Напоминания задач</string>
     <string name="tg_title">Telegram</string>
     <string name="theme">Тема</string>
+    <string name="theme_blue">Original Blue</string>
+    <string name="theme_classic">Классическая</string>
+    <string name="theme_coffee">Warm Coffee</string>
     <string name="theme_dark">Тёмная</string>
+    <string name="theme_dark_title">Тёмная тема</string>
+    <string name="theme_ivory">Ivory</string>
+    <string name="theme_lavender">Midnight Lavender</string>
     <string name="theme_light">Светлая</string>
+    <string name="theme_light_title">Светлая тема</string>
+    <string name="theme_mint">Graphite Mint</string>
+    <string name="theme_mode_hint">«Как в системе» — вслед за телефоном: тёмная тема, когда в системе тёмная, и светлая — когда светлая.</string>
+    <string name="theme_oled">OLED Black</string>
     <string name="theme_system">Как в системе</string>
     <string name="undo">Отменить</string>
     <string name="unit_days">%1$d дн</string>
@@ -626,5 +679,23 @@
         <item quantity="few">%d сервера</item>
         <item quantity="many">%d серверов</item>
         <item quantity="other">%d сервера</item>
+    </plurals>
+    <plurals name="summary_overdue">
+        <item quantity="one">%d просроченная</item>
+        <item quantity="few">%d просроченные</item>
+        <item quantity="many">%d просроченных</item>
+        <item quantity="other">%d просроченной</item>
+    </plurals>
+    <plurals name="summary_payments">
+        <item quantity="one">%d платёж</item>
+        <item quantity="few">%d платежа</item>
+        <item quantity="many">%d платежей</item>
+        <item quantity="other">%d платежа</item>
+    </plurals>
+    <plurals name="summary_tasks">
+        <item quantity="one">%d задача</item>
+        <item quantity="few">%d задачи</item>
+        <item quantity="many">%d задач</item>
+        <item quantity="other">%d задачи</item>
     </plurals>
 </resources>
