@@ -221,6 +221,9 @@ const sameRule = (a: Pick<Repeat, "freq" | "every" | "days">, b: Pick<Repeat, "f
  * делают сервером (тогда его сумма, срок и напоминания уже заполнены).
  * Пустая стоимость — сервер без оплаты: без срока и напоминаний.
  */
+/** Подсказки в пустых полях характеристик — как у типичного VPS. */
+const SPEC_PLACEHOLDER: Record<"cpu" | "ram" | "ssd", string> = { cpu: "2", ram: "4", ssd: "60" };
+
 export function ServerEditor({ id }: { id?: string }) {
   const { snap, back, run, afterCreate, setDirty } = useApp();
   const existing = id ? snap.items.find((i) => i.id === id) : undefined;
@@ -228,6 +231,11 @@ export function ServerEditor({ id }: { id?: string }) {
 
   const [title, setTitle] = useState(existing?.title ?? "");
   const [info, setInfo] = useState<ServerInfo>(existing?.server ?? S.EMPTY_SERVER);
+  // Характеристики — полями (0.10.1); в записи — прежней одной строкой.
+  const initialSpecs = useMemo(() => S.splitSpecs(existing?.server?.specs ?? ""), []);
+  const [specs, setSpecs] = useState<S.Specs>(initialSpecs);
+  // «Другое» — только если до 0.10.1 записано так, что по полям не разобрать.
+  const showRest = initialSpecs.rest !== "";
   const [amountText, setAmountText] = useState(existing?.money ? M.amountInput(existing.money.amount) : "");
   const [currency, setCurrency] = useState<Currency>(existing?.money?.currency ?? "RUB");
   const [period, setPeriod] = useState<S.Period | "custom" | null>(existing ? S.periodOf(existing.repeat) : "month");
@@ -248,7 +256,7 @@ export function ServerEditor({ id }: { id?: string }) {
   );
 
   // Несохранённое: главное окно спросит, прежде чем открыть другое.
-  const signature = JSON.stringify([title, info, amountText, currency, period, deadline, offsets, alert, body]);
+  const signature = JSON.stringify([title, info, specs, amountText, currency, period, deadline, offsets, alert, body]);
   const initial = useRef(signature);
   const dirty = signature !== initial.current;
   useEffect(() => {
@@ -293,7 +301,9 @@ export function ServerEditor({ id }: { id?: string }) {
     const deadlineAt = money ? deadline : null;
     const repeat = money ? repeatToSave() : null;
     const reminders = money ? D.cleanOffsets(offsets) : [];
-    const server: ServerInfo = { ...info, panel: info.panel.trim() };
+    // Поля не трогали — строка остаётся как была записана («1/1/30» не переписывается).
+    const sameSpecs = JSON.stringify(specs) === JSON.stringify(initialSpecs);
+    const server: ServerInfo = { ...info, specs: sameSpecs ? info.specs : S.joinSpecs(specs), panel: info.panel.trim() };
     if (!existing) {
       const created = await run<Item>("create_item", {
         title,
@@ -416,14 +426,43 @@ export function ServerEditor({ id }: { id?: string }) {
             />
           </div>
         </div>
-        <InfoField
-          field="specs"
-          label={t("server_specs")}
-          placeholder={t("server_specs_placeholder")}
-          value={info.specs}
-          max={MAX_SERVER_LINE}
-          onChange={set("specs")}
-        />
+        <div className="server-specs" role="group" aria-label={t("server_specs")}>
+          {S.SPEC_SLOTS.map((slot) => (
+            <div key={slot}>
+              <label className="field-label" htmlFor={`server-spec-${slot}`}>
+                {t(`server_${slot}` as const)}
+              </label>
+              <input
+                id={`server-spec-${slot}`}
+                className="field"
+                value={specs[slot]}
+                maxLength={S.MAX_SPEC[slot]}
+                placeholder={slot === "gpu" ? t("server_gpu_placeholder") : SPEC_PLACEHOLDER[slot]}
+                spellCheck={false}
+                autoComplete="off"
+                // «/» — разделитель частей строки, в самом значении его не бывает.
+                onChange={(e) => setSpecs((x) => ({ ...x, [slot]: e.target.value.replace(/\//g, " ") }))}
+              />
+            </div>
+          ))}
+        </div>
+        {showRest && (
+          <>
+            <label className="field-label" htmlFor="server-spec-rest">
+              {t("server_specs_other")}
+            </label>
+            <input
+              id="server-spec-rest"
+              className="field"
+              value={specs.rest}
+              maxLength={Math.max(S.MAX_SPEC.rest, initialSpecs.rest.length)}
+              spellCheck={false}
+              autoComplete="off"
+              onChange={(e) => setSpecs((x) => ({ ...x, rest: e.target.value }))}
+            />
+          </>
+        )}
+        <div className="hint">{t("server_specs_hint")}</div>
         <InfoField field="panel" label={t("server_panel")} placeholder="https://" value={info.panel} max={MAX_SERVER_LINK} onChange={set("panel")} />
         {panelBad && <div className="hint error">{t("server_panel_bad")}</div>}
         <div className="hint">{t("server_secrets_hint")}</div>

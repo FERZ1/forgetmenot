@@ -138,3 +138,52 @@ class ServersTest {
         assertEquals("", ServerRules.firstIp(""))
     }
 }
+
+/** Характеристики полями (0.10.1). Те же случаи — у компьютера (windows/src/lib/servers.test.ts). */
+class SpecsTest {
+    private fun specs(cpu: String = "", ram: String = "", ssd: String = "", gpu: String = "", rest: String = "") =
+        ServerSpecs(cpu, ram, ssd, gpu, rest)
+
+    @Test
+    fun plainNumbersGoInOrder() {
+        assertEquals(specs("1", "1", "30"), Specs.split("1/1/30"))
+        assertEquals(specs("8", "32", "500", "RTX 4090"), Specs.split("8 / 32 / 500 / RTX 4090"))
+        assertEquals(specs(), Specs.split(""))
+    }
+
+    @Test
+    fun labelsSendPartsToTheirFieldsInAnyOrder() {
+        assertEquals(specs("2", "4", "60"), Specs.split("2 CPU / 4 RAM / 60 SSD"))
+        assertEquals(specs("2 vCPU", "4 GB DDR4", "60"), Specs.split("60 SSD / 2 vCPU / 4 GB DDR4"))
+        assertEquals(specs("4", "", "", "A100"), Specs.split("CPU 4 / GPU A100"))
+        assertEquals(specs("2 ядра", "2 ГБ ОЗУ", "40 ГБ NVMe"), Specs.split("2 ядра / 2 ГБ ОЗУ / 40 ГБ NVMe"))
+    }
+
+    @Test
+    fun unclearPartsAreKeptInOther() {
+        assertEquals(specs(rest = "Ryzen 9 7950X, 128 GB ECC, 2x NVMe 2TB"), Specs.split("Ryzen 9 7950X, 128 GB ECC, 2x NVMe 2TB"))
+        assertEquals(specs("1", "2", "3", "4", "5"), Specs.split("1/2/3/4/5"))
+        assertEquals(specs("2", rest = "4 CPU"), Specs.split("2 CPU / 4 CPU"))
+    }
+
+    @Test
+    fun labelIsAddedOnlyWhenMissing() {
+        assertEquals("1 CPU / 1 RAM / 30 SSD", Specs.join(specs("1", "1", "30")))
+        assertEquals("2 vCPU / 4 GB DDR4 / 60 NVMe / RTX 4090", Specs.join(specs("2 vCPU", "4 GB DDR4", "60 NVMe", "RTX 4090")))
+        assertEquals("4 CPU / A100 GPU", Specs.join(specs("4", gpu = "A100")))
+        assertEquals("2 4 CPU / ещё что-то", Specs.join(specs(" 2 / 4 ", rest = "ещё что-то")))
+        assertEquals("", Specs.join(specs()))
+    }
+
+    @Test
+    fun roundTripKeepsTheFields() {
+        for (s in listOf(specs("1", "1", "30"), specs("2 vCPU", "4 GB DDR4", "60 NVMe", "RTX 4090"), specs("4", gpu = "A100"), specs(ram = "8"))) {
+            assertEquals(s, Specs.split(Specs.join(s)))
+        }
+        val longest = specs(
+            "1".repeat(SpecSlot.CPU.max), "2".repeat(SpecSlot.RAM.max), "3".repeat(SpecSlot.SSD.max),
+            "4".repeat(SpecSlot.GPU.max), "5".repeat(Specs.MAX_REST),
+        )
+        assertTrue(Specs.join(longest).length <= ServerRules.MAX_LINE)
+    }
+}

@@ -416,9 +416,12 @@
     <string name="server_copy_ip">Скопировать IP</string>
     <string name="server_cost">Стоимость</string>
     <string name="server_cost_hint">Пусто — сервер без оплаты.</string>
+    <string name="server_cpu">CPU</string>
     <string name="server_disable">Отключить сервер</string>
     <string name="server_disabled">Сервер отключён — напоминаний об оплате больше не будет</string>
     <string name="server_enable">Снова в работе</string>
+    <string name="server_gpu">GPU</string>
+    <string name="server_gpu_placeholder">если есть</string>
     <string name="server_group">Назначение</string>
     <string name="server_group_placeholder">ВПН, боты, сайты…</string>
     <string name="server_hosting">Хостинг</string>
@@ -441,9 +444,12 @@
     <string name="server_payment">Оплата</string>
     <string name="server_period">Период оплаты</string>
     <string name="server_period_none">Без повтора цена не входит в сумму за месяц.</string>
+    <string name="server_ram">RAM</string>
     <string name="server_secrets_hint">Пароли, SSH-ключи и токены сюда не пишите — им место в менеджере паролей.</string>
     <string name="server_specs">Характеристики</string>
-    <string name="server_specs_placeholder">2 CPU / 4 RAM / 60 SSD</string>
+    <string name="server_specs_hint">Можно просто числами — подпись (CPU, RAM, SSD) добавится сама.</string>
+    <string name="server_specs_other">Другое</string>
+    <string name="server_ssd">SSD</string>
     <string name="server_title">Сервер</string>
     <string name="server_unmade">Убрано из серверов</string>
     <string name="server_unmake">Это не сервер</string>

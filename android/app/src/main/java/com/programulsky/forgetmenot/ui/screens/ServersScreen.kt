@@ -64,6 +64,9 @@ import com.programulsky.forgetmenot.domain.ServerField
 import com.programulsky.forgetmenot.domain.ServerGrouping
 import com.programulsky.forgetmenot.domain.ServerInfo
 import com.programulsky.forgetmenot.domain.ServerRules
+import com.programulsky.forgetmenot.domain.ServerSpecs
+import com.programulsky.forgetmenot.domain.SpecSlot
+import com.programulsky.forgetmenot.domain.Specs
 import com.programulsky.forgetmenot.ui.Format
 import com.programulsky.forgetmenot.ui.MainViewModel
 import com.programulsky.forgetmenot.ui.Navigator
@@ -257,7 +260,13 @@ private fun ServerForm(vm: MainViewModel, existing: Item?, nav: Navigator) {
     var hosting by rememberSaveable { mutableStateOf(info.hosting) }
     var location by rememberSaveable { mutableStateOf(info.location) }
     var ip by rememberSaveable { mutableStateOf(info.ip) }
-    var specs by rememberSaveable { mutableStateOf(info.specs) }
+    // Характеристики — полями (0.10.1); в записи — прежней одной строкой.
+    val initialSpecs = remember { Specs.split(info.specs) }
+    var cpu by rememberSaveable { mutableStateOf(initialSpecs.cpu) }
+    var ram by rememberSaveable { mutableStateOf(initialSpecs.ram) }
+    var ssd by rememberSaveable { mutableStateOf(initialSpecs.ssd) }
+    var gpu by rememberSaveable { mutableStateOf(initialSpecs.gpu) }
+    var specsRest by rememberSaveable { mutableStateOf(initialSpecs.rest) }
     var panel by rememberSaveable { mutableStateOf(info.panel) }
     var amountText by rememberSaveable { mutableStateOf(existing?.money?.let { MoneyRules.input(it.amount) }.orEmpty()) }
     var currency by rememberSaveable { mutableStateOf(existing?.money?.currency ?: "RUB") }
@@ -326,7 +335,10 @@ private fun ServerForm(vm: MainViewModel, existing: Item?, nav: Navigator) {
         }
         val due = if (money != null) deadlineAt else null
         val repeat = if (money != null) repeatToSave() else null
-        val server = ServerInfo(group, hosting, location, ip, specs, panel.trim())
+        val specs = ServerSpecs(cpu, ram, ssd, gpu, specsRest)
+        // Поля не трогали — строка остаётся как была записана («1/1/30» не переписывается).
+        val specsText = if (specs == initialSpecs) info.specs else Specs.join(specs)
+        val server = ServerInfo(group, hosting, location, ip, specsText, panel.trim())
         val chosenOffsets = if (money != null) Reminders.clean(offsets) else emptyList()
         if (existing == null) {
             vm.create(
@@ -405,7 +417,34 @@ private fun ServerForm(vm: MainViewModel, existing: Item?, nav: Navigator) {
             InfoField(stringResource(R.string.server_hosting), stringResource(R.string.server_hosting_placeholder), hosting, ServerRules.MAX_NAME, known.second) { hosting = it }
             InfoField(stringResource(R.string.server_location), stringResource(R.string.server_location_placeholder), location, ServerRules.MAX_NAME, known.third) { location = it }
             InfoField(stringResource(R.string.server_ip), stringResource(R.string.server_ip_placeholder), ip, ServerRules.MAX_LINE, emptyList(), KeyboardType.Uri) { ip = it }
-            InfoField(stringResource(R.string.server_specs), stringResource(R.string.server_specs_placeholder), specs, ServerRules.MAX_LINE, emptyList()) { specs = it }
+            // Характеристики полями (0.10.1): CPU и RAM, SSD и GPU — по два в ряд.
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SpecField(stringResource(R.string.server_cpu), "2", cpu, SpecSlot.CPU.max, Modifier.weight(1f)) { cpu = it }
+                SpecField(stringResource(R.string.server_ram), "4", ram, SpecSlot.RAM.max, Modifier.weight(1f)) { ram = it }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SpecField(stringResource(R.string.server_ssd), "60", ssd, SpecSlot.SSD.max, Modifier.weight(1f)) { ssd = it }
+                SpecField(
+                    stringResource(R.string.server_gpu),
+                    stringResource(R.string.server_gpu_placeholder),
+                    gpu,
+                    SpecSlot.GPU.max,
+                    Modifier.weight(1f),
+                ) { gpu = it }
+            }
+            // «Другое» — только если до 0.10.1 записано так, что по полям не разобрать.
+            if (initialSpecs.rest.isNotEmpty()) {
+                InfoField(
+                    stringResource(R.string.server_specs_other),
+                    "",
+                    specsRest,
+                    maxOf(Specs.MAX_REST, initialSpecs.rest.length),
+                    emptyList(),
+                ) { specsRest = it }
+            }
+            ServerHint(stringResource(R.string.server_specs_hint))
             InfoField(stringResource(R.string.server_panel), "https://", panel, ServerRules.MAX_LINK, emptyList(), KeyboardType.Uri, isError = panelBad) { panel = it }
             if (panelBad) ServerHint(stringResource(R.string.server_panel_bad), error = true)
             ServerHint(stringResource(R.string.server_secrets_hint))
@@ -512,6 +551,20 @@ private fun periodLabel(period: Period): String = stringResource(
 )
 
 /** Поле сведений о сервере; под ним — то, что уже вписано у других серверов (частое сначала). */
+/** Поле характеристик: короткое, без заглавной буквы; «/» — разделитель строки, в значении его нет. */
+@Composable
+private fun SpecField(label: String, placeholder: String, value: String, max: Int, modifier: Modifier, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { onChange(it.replace('/', ' ').take(max)) },
+        label = { Text(label) },
+        placeholder = { Text(placeholder) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, capitalization = KeyboardCapitalization.None),
+        modifier = modifier,
+    )
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InfoField(

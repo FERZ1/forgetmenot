@@ -132,3 +132,44 @@ describe("раздел и поля", () => {
     expect(S.firstIp("")).toBe("");
   });
 });
+
+describe("характеристики полями (0.10.1)", () => {
+  // Те же случаи — у телефона (ServersTest.kt, SpecsTest).
+  const specs = (cpu = "", ram = "", ssd = "", gpu = "", rest = ""): S.Specs => ({ cpu, ram, ssd, gpu, rest });
+
+  it("«1/1/30» — по порядку: CPU, RAM, SSD", () => {
+    expect(S.splitSpecs("1/1/30")).toEqual(specs("1", "1", "30"));
+    expect(S.splitSpecs("8 / 32 / 500 / RTX 4090")).toEqual(specs("8", "32", "500", "RTX 4090"));
+    expect(S.splitSpecs("")).toEqual(specs());
+  });
+
+  it("подписи разводят части по своим полям, в любом порядке", () => {
+    expect(S.splitSpecs("2 CPU / 4 RAM / 60 SSD")).toEqual(specs("2", "4", "60"));
+    expect(S.splitSpecs("60 SSD / 2 vCPU / 4 GB DDR4")).toEqual(specs("2 vCPU", "4 GB DDR4", "60"));
+    expect(S.splitSpecs("CPU 4 / GPU A100")).toEqual(specs("4", "", "", "A100"));
+    expect(S.splitSpecs("2 ядра / 2 ГБ ОЗУ / 40 ГБ NVMe")).toEqual(specs("2 ядра", "2 ГБ ОЗУ", "40 ГБ NVMe"));
+  });
+
+  it("неразборчивое не теряется — уходит в «Другое»", () => {
+    expect(S.splitSpecs("Ryzen 9 7950X, 128 GB ECC, 2x NVMe 2TB")).toEqual(specs("", "", "", "", "Ryzen 9 7950X, 128 GB ECC, 2x NVMe 2TB"));
+    expect(S.splitSpecs("1/2/3/4/5")).toEqual(specs("1", "2", "3", "4", "5"));
+    expect(S.splitSpecs("2 CPU / 4 CPU")).toEqual(specs("2", "", "", "", "4 CPU"));
+  });
+
+  it("поля → строка: подпись добавляется, только если её нет", () => {
+    expect(S.joinSpecs(specs("1", "1", "30"))).toBe("1 CPU / 1 RAM / 30 SSD");
+    expect(S.joinSpecs(specs("2 vCPU", "4 GB DDR4", "60 NVMe", "RTX 4090"))).toBe("2 vCPU / 4 GB DDR4 / 60 NVMe / RTX 4090");
+    expect(S.joinSpecs(specs("4", "", "", "A100"))).toBe("4 CPU / A100 GPU");
+    expect(S.joinSpecs(specs(" 2 / 4 ", "", "", "", "ещё что-то"))).toBe("2 4 CPU / ещё что-то");
+    expect(S.joinSpecs(specs())).toBe("");
+  });
+
+  it("туда и обратно — те же поля", () => {
+    for (const s of [specs("1", "1", "30"), specs("2 vCPU", "4 GB DDR4", "60 NVMe", "RTX 4090"), specs("4", "", "", "A100"), specs("", "8", "", "")]) {
+      expect(S.splitSpecs(S.joinSpecs(s))).toEqual(s);
+    }
+    // Самые длинные поля помещаются в строку сервера (300 знаков).
+    const longest = specs("1".repeat(S.MAX_SPEC.cpu), "2".repeat(S.MAX_SPEC.ram), "3".repeat(S.MAX_SPEC.ssd), "4".repeat(S.MAX_SPEC.gpu), "5".repeat(S.MAX_SPEC.rest));
+    expect(S.joinSpecs(longest).length).toBeLessThanOrEqual(300);
+  });
+});

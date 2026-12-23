@@ -220,3 +220,113 @@ object ServerRules {
     /** Первый адрес из поля IP — его и копирует кнопка. */
     fun firstIp(ip: String): String = ip.trim().split(Regex("[\\s,;]+")).firstOrNull().orEmpty()
 }
+
+// ------------------------------------------------------- характеристики полями
+
+/** Поле характеристик: подпись в строке, предел длины и слова, по которым его узнать. */
+enum class SpecSlot(val label: String, val max: Int, private val words: Regex) {
+    CPU("CPU", 40, Regex("^(v?cpu|ядр|core|vcore|xeon|epyc|ryzen)")),
+    RAM("RAM", 40, Regex("^(ram|озу|ddr)")),
+    SSD("SSD", 40, Regex("^(ssd|nvme|hdd|диск|disk|storage)")),
+    GPU("GPU", 60, Regex("^(gpu|rtx|gtx|radeon|rx\\d|видео|vram)")),
+    ;
+
+    fun matches(word: String): Boolean = words.containsMatchIn(word)
+}
+
+/**
+ * Характеристики полями (0.10.1): CPU, RAM, SSD, GPU. В записи они по-прежнему
+ * одной строкой — «2 CPU / 4 RAM / 60 SSD / RTX 4090», её видят и прежние версии,
+ * а сервер ничего не меняет. [rest] — то, что записано до 0.10.1 по-своему и по
+ * полям не разбирается: не теряется, а показывается полем «Другое».
+ */
+data class ServerSpecs(
+    val cpu: String = "",
+    val ram: String = "",
+    val ssd: String = "",
+    val gpu: String = "",
+    val rest: String = "",
+) {
+    fun get(slot: SpecSlot): String = when (slot) {
+        SpecSlot.CPU -> cpu
+        SpecSlot.RAM -> ram
+        SpecSlot.SSD -> ssd
+        SpecSlot.GPU -> gpu
+    }
+
+    fun with(slot: SpecSlot, value: String): ServerSpecs = when (slot) {
+        SpecSlot.CPU -> copy(cpu = value)
+        SpecSlot.RAM -> copy(ram = value)
+        SpecSlot.SSD -> copy(ssd = value)
+        SpecSlot.GPU -> copy(gpu = value)
+    }
+}
+
+/** Строка характеристик ⇄ поля. Те же правила — на компьютере (windows/src/lib/servers.ts). */
+object Specs {
+    /** Предел «Другого»: вместе с полями, подписями и « / » — не больше 300 знаков строки. */
+    const val MAX_REST = 80
+
+    private val WORDS = Regex("[\\s,;:()]+")
+    private val SPACES = Regex("\\s+")
+
+    /** К каким полям относится часть: по словам-подписям. */
+    private fun slotsOf(part: String): List<SpecSlot> {
+        val words = part.lowercase().split(WORDS).filter { it.isNotEmpty() }
+        return SpecSlot.entries.filter { slot -> words.any { slot.matches(it) } }
+    }
+
+    /** «2 CPU» → «2», «CPU 2» → «2»; «2 vCPU» остаётся как есть. */
+    private fun valueOf(part: String, slot: SpecSlot): String {
+        val label = slot.label.lowercase()
+        val lower = part.lowercase()
+        return when {
+            lower.endsWith(" $label") -> part.dropLast(label.length + 1).trim()
+            lower.startsWith("$label ") -> part.drop(label.length + 1).trim()
+            else -> part
+        }
+    }
+
+    /**
+     * Строка → поля. Части через «/»: с подписью (CPU, RAM, SSD, NVMe, RTX…) — в
+     * своё поле, без подписи — по порядку в первое пустое: «1/1/30» — это 1 CPU,
+     * 1 RAM, 30 SSD. Остальное — в rest.
+     */
+    fun split(text: String): ServerSpecs {
+        var out = ServerSpecs()
+        val rest = mutableListOf<String>()
+        for (raw in text.split("/")) {
+            val part = raw.trim()
+            if (part.isEmpty()) continue
+            val found = slotsOf(part)
+            if (found.size > 1) {
+                rest += part
+                continue
+            }
+            val slot = found.firstOrNull() ?: SpecSlot.entries.firstOrNull { out.get(it).isEmpty() }
+            if (slot == null || out.get(slot).isNotEmpty()) {
+                rest += part
+                continue
+            }
+            out = out.with(slot, if (found.size == 1) valueOf(part, slot) else part)
+        }
+        return out.copy(rest = rest.joinToString(" / "))
+    }
+
+    /** Значение поля без «/» (это разделитель) и лишних пробелов. */
+    fun clean(value: String): String = value.replace("/", " ").replace(SPACES, " ").trim()
+
+    /** Поля → строка: подпись добавляется, если её ещё нет («4» → «4 RAM», «4 GB DDR4» — как есть). */
+    fun join(specs: ServerSpecs): String {
+        val parts = mutableListOf<String>()
+        for (slot in SpecSlot.entries) {
+            val value = clean(specs.get(slot))
+            if (value.isEmpty()) continue
+            val found = slotsOf(value)
+            parts += if (found.size == 1 && found[0] == slot) value else "$value ${slot.label}"
+        }
+        val rest = specs.rest.replace(SPACES, " ").trim()
+        if (rest.isNotEmpty()) parts += rest
+        return parts.joinToString(" / ")
+    }
+}

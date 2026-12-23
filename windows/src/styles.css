@@ -3051,6 +3051,13 @@ body.dragging * {
   column-gap: 12px;
 }
 
+/* Характеристики (0.10.1): CPU, RAM, SSD — узкие, GPU — шире, под название карты. */
+.server-specs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr);
+  column-gap: 8px;
+}
+
 .server-payment-title {
   margin-top: 26px;
   padding-top: 14px;

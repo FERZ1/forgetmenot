@@ -417,9 +417,12 @@
     <string name="server_copy_ip">Copy IP</string>
     <string name="server_cost">Price</string>
     <string name="server_cost_hint">Leave it empty for a server without payment.</string>
+    <string name="server_cpu">CPU</string>
     <string name="server_disable">Switch off the server</string>
     <string name="server_disabled">The server is switched off — no more payment reminders</string>
     <string name="server_enable">Back in service</string>
+    <string name="server_gpu">GPU</string>
+    <string name="server_gpu_placeholder">if any</string>
     <string name="server_group">Purpose</string>
     <string name="server_group_placeholder">VPN, bots, sites…</string>
     <string name="server_hosting">Hosting</string>
@@ -442,9 +445,12 @@
     <string name="server_payment">Payment</string>
     <string name="server_period">Billing period</string>
     <string name="server_period_none">Without a repeat the price is not counted in the monthly sum.</string>
+    <string name="server_ram">RAM</string>
     <string name="server_secrets_hint">Do not keep passwords, SSH keys or tokens here — they belong in a password manager.</string>
     <string name="server_specs">Specs</string>
-    <string name="server_specs_placeholder">2 CPU / 4 GB RAM / 60 GB SSD</string>
+    <string name="server_specs_hint">Plain numbers are fine — the label (CPU, RAM, SSD) is added automatically.</string>
+    <string name="server_specs_other">Other specs</string>
+    <string name="server_ssd">SSD</string>
     <string name="server_title">Server</string>
     <string name="server_unmade">Removed from servers</string>
     <string name="server_unmake">Not a server</string>

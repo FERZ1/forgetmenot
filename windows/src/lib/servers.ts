@@ -16,6 +16,94 @@ export const PERIODS: Period[] = ["month", "quarter", "half", "year"];
 
 export const EMPTY_SERVER: ServerInfo = { group: "", hosting: "", location: "", ip: "", specs: "", panel: "" };
 
+// ------------------------------------------------------- характеристики полями
+
+/**
+ * Характеристики полями (0.10.1): CPU, RAM, SSD, GPU. В записи они по-прежнему
+ * одной строкой — «2 CPU / 4 RAM / 60 SSD / RTX 4090», её видят и прежние версии,
+ * а сервер ничего не меняет. rest — то, что записано до 0.10.1 по-своему и по
+ * полям не разбирается: не теряется, а показывается полем «Другое».
+ */
+export interface Specs {
+  cpu: string;
+  ram: string;
+  ssd: string;
+  gpu: string;
+  rest: string;
+}
+export type SpecSlot = "cpu" | "ram" | "ssd" | "gpu";
+export const SPEC_SLOTS: SpecSlot[] = ["cpu", "ram", "ssd", "gpu"];
+export const EMPTY_SPECS: Specs = { cpu: "", ram: "", ssd: "", gpu: "", rest: "" };
+/** Пределы полей: вместе с подписями и « / » — не больше 300 знаков строки. */
+export const MAX_SPEC: Record<SpecSlot | "rest", number> = { cpu: 40, ram: 40, ssd: 40, gpu: 60, rest: 80 };
+const SPEC_LABEL: Record<SpecSlot, string> = { cpu: "CPU", ram: "RAM", ssd: "SSD", gpu: "GPU" };
+/** Слова, по которым видно, что это за часть (начало слова, без регистра). */
+const SPEC_WORDS: Record<SpecSlot, RegExp> = {
+  cpu: /^(v?cpu|ядр|core|vcore|xeon|epyc|ryzen)/,
+  ram: /^(ram|озу|ddr)/,
+  ssd: /^(ssd|nvme|hdd|диск|disk|storage)/,
+  gpu: /^(gpu|rtx|gtx|radeon|rx\d|видео|vram)/,
+};
+
+/** К чему относится часть: одно поле — его имя; ни одного или несколько — null. */
+function slotsOf(part: string): SpecSlot[] {
+  const words = part.toLowerCase().split(/[\s,;:()]+/).filter(Boolean);
+  return SPEC_SLOTS.filter((slot) => words.some((w) => SPEC_WORDS[slot].test(w)));
+}
+
+/** «2 CPU» → «2», «CPU 2» → «2»; «2 vCPU» остаётся как есть. */
+function specValue(part: string, slot: SpecSlot): string {
+  const label = SPEC_LABEL[slot].toLowerCase();
+  const lower = part.toLowerCase();
+  if (lower.endsWith(" " + label)) return part.slice(0, -(label.length + 1)).trim();
+  if (lower.startsWith(label + " ")) return part.slice(label.length + 1).trim();
+  return part;
+}
+
+/**
+ * Строка характеристик → поля. Части через «/»: с подписью (CPU, RAM, SSD, NVMe,
+ * RTX…) — в своё поле, без подписи — по порядку в первое пустое: «1/1/30» —
+ * это 1 CPU, 1 RAM, 30 SSD. Остальное — в rest.
+ */
+export function splitSpecs(text: string): Specs {
+  const out: Specs = { ...EMPTY_SPECS };
+  const rest: string[] = [];
+  for (const raw of text.split("/")) {
+    const part = raw.trim();
+    if (!part) continue;
+    const found = slotsOf(part);
+    if (found.length > 1) {
+      rest.push(part);
+      continue;
+    }
+    const slot = found[0] ?? SPEC_SLOTS.find((s) => out[s] === "");
+    if (slot === undefined || out[slot] !== "") {
+      rest.push(part);
+      continue;
+    }
+    out[slot] = found.length === 1 ? specValue(part, slot) : part;
+  }
+  out.rest = rest.join(" / ");
+  return out;
+}
+
+/** Значение поля без «/» (это разделитель) и лишних пробелов. */
+export const cleanSpec = (value: string) => value.replace(/\//g, " ").replace(/\s+/g, " ").trim();
+
+/** Поля → строка характеристик: подпись добавляется, если её ещё нет («4» → «4 RAM», «4 GB DDR4» — как есть). */
+export function joinSpecs(specs: Specs): string {
+  const parts: string[] = [];
+  for (const slot of SPEC_SLOTS) {
+    const value = cleanSpec(specs[slot]);
+    if (!value) continue;
+    const found = slotsOf(value);
+    parts.push(found.length === 1 && found[0] === slot ? value : `${value} ${SPEC_LABEL[slot]}`);
+  }
+  const rest = specs.rest.replace(/\s+/g, " ").trim();
+  if (rest) parts.push(rest);
+  return parts.join(" / ");
+}
+
 export const isServer = (i: Item) => i.server !== null && i.deletedAt === null;
 /** Сервер в работе; отключённый — отменённый или закрытый. */
 export const isActiveServer = (i: Item) => isServer(i) && isOpen(i);
