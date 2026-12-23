@@ -20,6 +20,7 @@ import androidx.annotation.RequiresApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -125,6 +126,8 @@ import com.programulsky.forgetmenot.ui.theme.ACCENT_PRESETS
 import com.programulsky.forgetmenot.ui.theme.Accent
 import com.programulsky.forgetmenot.ui.theme.LocalPalette
 import com.programulsky.forgetmenot.ui.theme.Palette
+import com.programulsky.forgetmenot.ui.theme.ThemeCardState
+import com.programulsky.forgetmenot.ui.theme.ThemeChoice
 import com.programulsky.forgetmenot.ui.theme.colorOf
 import com.programulsky.forgetmenot.ui.theme.darkPalette
 import com.programulsky.forgetmenot.ui.theme.lightPalette
@@ -337,15 +340,31 @@ private fun GeneralPage(vm: MainViewModel) {
     }
 }
 
-/** Карточка темы: фон, строка и акцент — как они будут выглядеть, со своим цветом поверх. */
+/**
+ * Карточка темы: фон, строка и акцент — как они будут выглядеть, со своим цветом
+ * поверх. На экране — рамка цвета акцента; запасная («Как в системе») — серая
+ * рамка и подпись, когда она включится.
+ */
 @Composable
-private fun ThemeCard(palette: Palette, name: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun ThemeCard(
+    palette: Palette,
+    name: String,
+    state: ThemeCardState,
+    note: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val p = LocalPalette.current
     val shape = RoundedCornerShape(12.dp)
+    val (width, color) = when (state) {
+        ThemeCardState.ACTIVE -> 2.dp to p.accent
+        ThemeCardState.STANDBY -> 1.5.dp to p.ink3
+        ThemeCardState.NONE -> 1.dp to p.line
+    }
     Column(
         modifier
             .clip(shape)
-            .border(if (selected) 2.dp else 1.dp, if (selected) p.accent else p.line, shape)
+            .border(width, color, shape)
             .background(p.surface)
             .clickable(onClick = onClick)
             .padding(6.dp),
@@ -374,6 +393,9 @@ private fun ThemeCard(palette: Palette, name: String, selected: Boolean, onClick
         }
         Spacer(Modifier.height(6.dp))
         Text(name, style = MaterialTheme.typography.labelLarge, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (note != null) {
+            Text(note, style = MaterialTheme.typography.labelSmall, color = p.ink3, maxLines = 2)
+        }
     }
 }
 
@@ -393,15 +415,31 @@ private fun LookPage(vm: MainViewModel) {
     Spacer(Modifier.height(6.dp))
     Text(stringResource(R.string.theme_mode_hint), style = MaterialTheme.typography.bodySmall, color = p.ink2)
 
+    // Нажатие сразу включает тему (0.10.1): если на экране светлая — режим станет «Тёмная».
+    val systemDark = isSystemInDarkTheme()
     SettingsSection(stringResource(R.string.theme_dark_title))
-    ThemeGrid(DarkThemeId.entries.map { id -> Triple(darkPalette(id).withAccent(settings.accent), stringResource(DARK_NAMES.getValue(id)), id) }, settings.darkTheme) { id ->
-        vm.updateSettings { it.copy(darkTheme = id) }
-    }
+    ThemeGrid(
+        DarkThemeId.entries.map { id ->
+            ThemeTile(
+                darkPalette(id).withAccent(settings.accent),
+                stringResource(DARK_NAMES.getValue(id)),
+                ThemeChoice.cardState(settings, dark = true, chosen = settings.darkTheme == id, systemDark = systemDark),
+                stringResource(R.string.theme_standby_dark),
+            ) { vm.updateSettings { ThemeChoice.pickDark(it, id, systemDark) } }
+        },
+    )
 
     SettingsSection(stringResource(R.string.theme_light_title))
-    ThemeGrid(LightThemeId.entries.map { id -> Triple(lightPalette(id).withAccent(settings.accent), stringResource(LIGHT_NAMES.getValue(id)), id) }, settings.lightTheme) { id ->
-        vm.updateSettings { it.copy(lightTheme = id) }
-    }
+    ThemeGrid(
+        LightThemeId.entries.map { id ->
+            ThemeTile(
+                lightPalette(id).withAccent(settings.accent),
+                stringResource(LIGHT_NAMES.getValue(id)),
+                ThemeChoice.cardState(settings, dark = false, chosen = settings.lightTheme == id, systemDark = systemDark),
+                stringResource(R.string.theme_standby_light),
+            ) { vm.updateSettings { ThemeChoice.pickLight(it, id, systemDark) } }
+        },
+    )
 
     SettingsSection(stringResource(R.string.accent_title))
     AccentPicker(settings.accent) { accent -> vm.updateSettings { it.copy(accent = accent) } }
@@ -409,14 +447,30 @@ private fun LookPage(vm: MainViewModel) {
     Text(stringResource(R.string.look_device_hint), style = MaterialTheme.typography.bodySmall, color = p.ink2)
 }
 
+/** Карточка темы для сетки: как выглядит, название, выделение, подпись запасной и нажатие. */
+private class ThemeTile(
+    val palette: Palette,
+    val name: String,
+    val state: ThemeCardState,
+    val standbyNote: String,
+    val onClick: () -> Unit,
+)
+
 /** Карточки тем по три в ряд. */
 @Composable
-private fun <T> ThemeGrid(themes: List<Triple<Palette, String, T>>, selected: T, onPick: (T) -> Unit) {
+private fun ThemeGrid(tiles: List<ThemeTile>) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (row in themes.chunked(3)) {
+        for (row in tiles.chunked(3)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((palette, name, id) in row) {
-                    ThemeCard(palette, name, selected = id == selected, onClick = { onPick(id) }, modifier = Modifier.weight(1f))
+                for (tile in row) {
+                    ThemeCard(
+                        tile.palette,
+                        tile.name,
+                        tile.state,
+                        note = tile.standbyNote.takeIf { tile.state == ThemeCardState.STANDBY },
+                        onClick = tile.onClick,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }

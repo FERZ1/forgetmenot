@@ -563,8 +563,10 @@
     <string name="theme_light">Светлая</string>
     <string name="theme_light_title">Светлая тема</string>
     <string name="theme_mint">Graphite Mint</string>
-    <string name="theme_mode_hint">«Как в системе» — вслед за телефоном: тёмная тема, когда в системе тёмная, и светлая — когда светлая.</string>
+    <string name="theme_mode_hint">«Как в системе» — вслед за телефоном: тёмная тема, когда в системе тёмная, и светлая — когда светлая. Нажатие на тему сразу её включает.</string>
     <string name="theme_oled">OLED Black</string>
+    <string name="theme_standby_dark">Когда система тёмная</string>
+    <string name="theme_standby_light">Когда система светлая</string>
     <string name="theme_system">Как в системе</string>
     <string name="undo">Отменить</string>
     <string name="unit_days">%1$d дн</string>

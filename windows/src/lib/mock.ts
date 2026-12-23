@@ -317,8 +317,8 @@ let telegram: TelegramState = {
 // Обновление по кнопке (0.9.0): ?mock=update — на сервере уже лежит версия новее.
 let update: UpdateState = {
   stage: scenario === "update" ? "available" : "latest",
-  version: scenario === "update" ? "0.10.1" : null,
-  notes: scenario === "update" ? "0.10.1: правки календаря и карточек" : null,
+  version: scenario === "update" ? "0.10.2" : null,
+  notes: scenario === "update" ? "0.10.2: правки календаря и карточек" : null,
   size: 7 * 1024 * 1024,
   received: 0,
   total: null,
@@ -364,7 +364,7 @@ function snapshot(): Snapshot {
         ? [{ id: conflictItem.id, server: { item: { ...conflictItem, title: "Ответить клиенту по сборке на 4070 Super", updatedAt: now - 20 * MINUTE }, updatedBy: "Samsung SM-S916B" }, detail: "title" }]
         : [],
     unsent: scenario === "offline" ? 3 : 0,
-    version: "0.10.0",
+    version: "0.10.1",
     build: "512",
     update,
     pinned,

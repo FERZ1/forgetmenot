@@ -135,7 +135,12 @@ jobs:
             *) echo "::error::Переменная FMN_SERVER должна быть ровно адресом сервера, например https://forgetmenot.example.com — без пробелов и других знаков в начале."; exit 1 ;;
           esac
           version=$(grep -m1 'versionName = ' app/build.gradle.kts | sed -E 's/.*"(.*)".*/\1/')
-          notes=$(git log -1 --format=%s)
+          # «Что нового» — заголовок коммита этой версии («0.10.1: …»), а не последнего:
+          # правка одной сборки не должна подменять описание выпуска. Файлом — как
+          # у Windows, где строка команды curl не в UTF-8.
+          notes=$(git log -1 --format=%s --grep="^${version}:")
+          [ -n "$notes" ] || notes=$(git log -1 --format=%s)
+          printf '%s' "$notes" > "$RUNNER_TEMP/release-notes"
           # Токен — в файле заголовков, а не в строке команды.
           printf 'Authorization: Bearer %s\n' "$FMN_RELEASE_TOKEN" > "$RUNNER_TEMP/release-headers"
           # Повтор — только при сбоях связи и 5xx; ответ сервера разбирается ниже.
@@ -143,7 +148,7 @@ jobs:
             --output "$RUNNER_TEMP/release-response" --write-out '%{http_code}' \
             -X PUT -H @"$RUNNER_TEMP/release-headers" \
             -H "Content-Type: application/vnd.android.package-archive" \
-            --url-query "version=${version}" --url-query "build=${FMN_VERSION_CODE}" --url-query "notes=${notes}" \
+            --url-query "version=${version}" --url-query "build=${FMN_VERSION_CODE}" --url-query "notes@$RUNNER_TEMP/release-notes" \
             --data-binary @"../dist/forgetmenot-${version}-${FMN_VERSION_CODE}.apk" \
             "${FMN_SERVER%/}/api/v1/releases/android") || status="нет ответа"
           cat "$RUNNER_TEMP/release-response" 2>/dev/null || true
@@ -170,7 +175,7 @@ jobs:
 
       - name: Токен выкладки удаляется с машины сборки
         if: always()
-        run: rm -f "$RUNNER_TEMP/release-headers" "$RUNNER_TEMP/release-response"
+        run: rm -f "$RUNNER_TEMP/release-headers" "$RUNNER_TEMP/release-response" "$RUNNER_TEMP/release-notes"
 
       - name: Отчёт lint, если что-то не так
         if: failure()

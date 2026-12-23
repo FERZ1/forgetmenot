@@ -123,6 +123,42 @@ export function isDark(look: Pick<LookSettings, "theme">, systemDark: boolean): 
   return look.theme === "dark" || (look.theme === "system" && systemDark);
 }
 
+/** Семейство темы: тёмные или светлые. */
+export type ThemeFamily = "dark" | "light";
+
+/**
+ * Нажатие на карточку темы (0.10.1): тема включается сразу. Если на экране сейчас
+ * другое семейство, режим переключается на семейство этой темы; «Как в системе»
+ * остаётся, только если система и так показывает это семейство.
+ */
+export function pickTheme(
+  look: Pick<LookSettings, "theme">,
+  family: ThemeFamily,
+  id: DarkThemeId | LightThemeId,
+  systemDark: boolean,
+): Partial<LookSettings> {
+  const patch: Partial<LookSettings> = family === "dark" ? { darkTheme: id as DarkThemeId } : { lightTheme: id as LightThemeId };
+  if (isDark(look, systemDark) !== (family === "dark")) patch.theme = family;
+  return patch;
+}
+
+/**
+ * Как показать карточку темы: «active» — она на экране; «standby» — выбрана для
+ * другого оформления системы и включится сама (только в режиме «Как в системе»);
+ * null — не выбрана или сейчас не действует.
+ */
+export function themeCardState(
+  look: Omit<LookSettings, "accent">,
+  family: ThemeFamily,
+  id: DarkThemeId | LightThemeId,
+  systemDark: boolean,
+): "active" | "standby" | null {
+  const chosen = family === "dark" ? look.darkTheme === id : look.lightTheme === id;
+  if (!chosen) return null;
+  if (isDark(look, systemDark) === (family === "dark")) return "active";
+  return look.theme === "system" ? "standby" : null;
+}
+
 /** Палитра окна: тёмная или светлая тема по режиму, свой цвет поверх. */
 export function paletteFor(look: LookSettings, systemDark: boolean): Palette {
   const base = isDark(look, systemDark) ? DARK_THEMES[look.darkTheme] ?? DARK_THEMES.blue : LIGHT_THEMES[look.lightTheme] ?? LIGHT_THEMES.classic;

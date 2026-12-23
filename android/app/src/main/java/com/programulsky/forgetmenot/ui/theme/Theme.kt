@@ -13,7 +13,6 @@ import androidx.compose.ui.graphics.Color
 import com.programulsky.forgetmenot.data.DarkThemeId
 import com.programulsky.forgetmenot.data.LightThemeId
 import com.programulsky.forgetmenot.data.SettingsState
-import com.programulsky.forgetmenot.data.ThemeMode
 import com.programulsky.forgetmenot.domain.Urgency
 
 /**
@@ -57,11 +56,7 @@ val DarkPalette: Palette = darkPalette(DarkThemeId.BLUE)
 
 /** Палитра по настройкам: тёмная или светлая тема по режиму, свой цвет поверх. */
 fun paletteFor(settings: SettingsState, systemDark: Boolean): Palette {
-    val dark = when (settings.theme) {
-        ThemeMode.SYSTEM -> systemDark
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
-    }
+    val dark = ThemeChoice.isDark(settings.theme, systemDark)
     val base = if (dark) darkPalette(settings.darkTheme) else lightPalette(settings.lightTheme)
     return base.withAccent(settings.accent)
 }

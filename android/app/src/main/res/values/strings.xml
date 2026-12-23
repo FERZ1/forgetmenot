@@ -564,8 +564,10 @@
     <string name="theme_light">Light</string>
     <string name="theme_light_title">Light theme</string>
     <string name="theme_mint">Graphite Mint</string>
-    <string name="theme_mode_hint">“System” follows the phone: the dark theme when the system is dark, the light one when it is light.</string>
+    <string name="theme_mode_hint">“System” follows the phone: the dark theme when the system is dark, the light one when it is light. Tapping a theme turns it on right away.</string>
     <string name="theme_oled">OLED Black</string>
+    <string name="theme_standby_dark">When the system is dark</string>
+    <string name="theme_standby_light">When the system is light</string>
     <string name="theme_system">System</string>
     <string name="undo">Undo</string>
     <string name="unit_days">%1$d d</string>

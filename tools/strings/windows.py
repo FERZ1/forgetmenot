@@ -19,7 +19,9 @@ TARGET = Path(__file__).resolve().parents[2] / "windows" / "src" / "lib" / "stri
 
 # Тексты про телефон — на компьютере говорят о компьютере.
 OVERRIDES = {
- "theme_mode_hint": ("“System” follows Windows: the dark theme when Windows is dark, the light one when it is light.", "«Как в системе» — вслед за Windows: тёмная тема, когда в Windows тёмная, и светлая — когда светлая."),
+ "theme_mode_hint": ("“System” follows Windows: the dark theme when Windows is dark, the light one when it is light. Clicking a theme turns it on right away.", "«Как в системе» — вслед за Windows: тёмная тема, когда в Windows тёмная, и светлая — когда светлая. Щелчок по теме сразу её включает."),
+ "theme_standby_dark": ("When Windows is dark", "Когда Windows тёмная"),
+ "theme_standby_light": ("When Windows is light", "Когда Windows светлая"),
  "settings_general_hint": ("Language, sections, panel and startup", "Язык, разделы, панель и автозапуск"),
  "settings_notifications_hint": ("Sound, ringing and quiet hours", "Звук, звонок и тихие часы"),
  "settings_integrations_hint": ("Calendar feed, moving from the payments bot", "Лента календаря, перенос из платёжного бота"),

@@ -3227,6 +3227,19 @@ body.dragging * {
   font-weight: 500;
 }
 
+/* Выбрана для другого оформления Windows («Как в системе»): включится сама. */
+.theme-card.standby {
+  border-style: dashed;
+  border-color: var(--ink3);
+}
+
+.theme-note {
+  margin-top: -4px;
+  padding: 0 2px 2px;
+  font-size: 11px;
+  color: var(--ink3);
+}
+
 .swatches {
   display: flex;
   flex-wrap: wrap;

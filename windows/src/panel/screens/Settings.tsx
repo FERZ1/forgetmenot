@@ -6,7 +6,7 @@ import { call, errorText } from "../../lib/backend";
 import * as F from "../../lib/format";
 import { t } from "../../lib/i18n";
 import type { StringKey } from "../../lib/strings";
-import { normalizeHex, paletteFor, withAccent, type DarkThemeId, type LightThemeId, type Palette } from "../../lib/themes";
+import { normalizeHex, paletteFor, pickTheme, themeCardState, withAccent, type DarkThemeId, type LightThemeId, type Palette } from "../../lib/themes";
 import { ACCENT_PRESETS, DARK_THEME_IDS, DARK_THEMES, LIGHT_THEME_IDS, LIGHT_THEMES } from "../../lib/themes.gen";
 import { dayOf } from "../../lib/time";
 import type { Corner, FeedState, ImportResult, Settings, Snapshot, TelegramSettings, TelegramState } from "../../lib/types";
@@ -615,7 +615,35 @@ function GeneralSection() {
 }
 
 /** Карточка темы: как выглядят фон, строка и акцент — со своим цветом, если он задан. */
-function ThemeCard({ palette, label, on, onClick }: { palette: Palette; label: string; on: boolean; onClick: () => void }) {
+/** Тёмное ли сейчас оформление Windows — и смена его на ходу. */
+function useSystemDark(): boolean {
+  const [dark, setDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const changed = () => setDark(media.matches);
+    media.addEventListener("change", changed);
+    return () => media.removeEventListener("change", changed);
+  }, []);
+  return dark;
+}
+
+/**
+ * Карточка темы: «active» — тема на экране (выделена цветом), «standby» — выбрана
+ * для другого оформления Windows в режиме «Как в системе» (пунктир и подпись).
+ */
+function ThemeCard({
+  palette,
+  label,
+  state,
+  note,
+  onClick,
+}: {
+  palette: Palette;
+  label: string;
+  state: "active" | "standby" | null;
+  note?: string;
+  onClick: () => void;
+}) {
   const vars = {
     "--tc-paper": palette.paper,
     "--tc-surface": palette.surface,
@@ -625,7 +653,13 @@ function ThemeCard({ palette, label, on, onClick }: { palette: Palette; label: s
     "--tc-accent": palette.accent,
   } as CSSProperties;
   return (
-    <button className={on ? "theme-card on" : "theme-card"} onClick={onClick} aria-pressed={on} style={vars}>
+    <button
+      className={state === "active" ? "theme-card on" : state === "standby" ? "theme-card standby" : "theme-card"}
+      onClick={onClick}
+      aria-pressed={state === "active"}
+      title={note}
+      style={vars}
+    >
       <span className="theme-preview" aria-hidden>
         <span className="tp-card">
           <span className="tp-line" />
@@ -634,6 +668,7 @@ function ThemeCard({ palette, label, on, onClick }: { palette: Palette; label: s
         <span className="tp-accent" />
       </span>
       <span className="theme-name">{label}</span>
+      {note && <span className="theme-note">{note}</span>}
     </button>
   );
 }
@@ -650,7 +685,8 @@ function LookSection() {
     if (s.accent) setOwn(true);
   }, [s.accent]);
 
-  const current = paletteFor(s, window.matchMedia("(prefers-color-scheme: dark)").matches);
+  const systemDark = useSystemDark();
+  const current = paletteFor(s, systemDark);
   const adjusted = s.accent !== null && current.accent !== normalizeHex(s.accent);
   const setAccent = (value: string | null) => {
     setBad(false);
@@ -676,16 +712,37 @@ function LookSection() {
 
       <div className="label">{t("theme_dark_title")}</div>
       <div className="theme-grid">
-        {DARK_THEME_IDS.map((id) => (
-          <ThemeCard key={id} palette={withAccent(DARK_THEMES[id], s.accent)} label={t(DARK_NAMES[id])} on={s.darkTheme === id} onClick={() => update({ darkTheme: id })} />
-        ))}
+        {/* Нажатие сразу включает тему (0.10.1): если на экране светлая — режим станет «Тёмная». */}
+        {DARK_THEME_IDS.map((id) => {
+          const state = themeCardState(s, "dark", id, systemDark);
+          return (
+            <ThemeCard
+              key={id}
+              palette={withAccent(DARK_THEMES[id], s.accent)}
+              label={t(DARK_NAMES[id])}
+              state={state}
+              note={state === "standby" ? t("theme_standby_dark") : undefined}
+              onClick={() => update(pickTheme(s, "dark", id, systemDark))}
+            />
+          );
+        })}
       </div>
 
       <div className="label">{t("theme_light_title")}</div>
       <div className="theme-grid">
-        {LIGHT_THEME_IDS.map((id) => (
-          <ThemeCard key={id} palette={withAccent(LIGHT_THEMES[id], s.accent)} label={t(LIGHT_NAMES[id])} on={s.lightTheme === id} onClick={() => update({ lightTheme: id })} />
-        ))}
+        {LIGHT_THEME_IDS.map((id) => {
+          const state = themeCardState(s, "light", id, systemDark);
+          return (
+            <ThemeCard
+              key={id}
+              palette={withAccent(LIGHT_THEMES[id], s.accent)}
+              label={t(LIGHT_NAMES[id])}
+              state={state}
+              note={state === "standby" ? t("theme_standby_light") : undefined}
+              onClick={() => update(pickTheme(s, "light", id, systemDark))}
+            />
+          );
+        })}
       </div>
 
       <div className="label">{t("accent_title")}</div>
