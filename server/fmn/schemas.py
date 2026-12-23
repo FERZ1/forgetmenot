@@ -425,6 +425,9 @@ class SyncItemIn(BaseModel):
     ai: Optional[AiRequest] = None
     # Поле этапа 8. Сервер: поля нет — устройство о серверах не знает, null — это не сервер.
     server: Optional[ServerInfo] = None
+    # Поле 0.10.0. Закреплена ли запись наверху списков — на всех устройствах. Поля нет —
+    # устройство о закреплении не знает (сервер оставляет как есть), null — не закреплена.
+    pinned: Optional[bool] = None
 
     @field_validator("reminders")
     @classmethod
@@ -603,6 +606,7 @@ class SyncItemOut(BaseModel):
     ai: Optional[AiRequest] = None
     ai_result: Optional[AiResult] = None
     server: Optional[ServerInfo] = None
+    pinned: bool = False
 
 
 SyncOutcome = Literal["ok", "merged", "conflict", "gone", "rejected"]

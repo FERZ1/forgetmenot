@@ -57,6 +57,7 @@ function item(title: string, partial: Partial<Item> = {}): Item {
     ai: null,
     aiResult: null,
     server: null,
+    pinned: false,
     ...partial,
   };
 }
@@ -190,7 +191,7 @@ function sample(): Item[] {
     }),
     item("Обновить прайс в группе", { deadlineAt: atLocal(today, 21, 0) > now ? atLocal(today, 21, 0) : now + 5 * HOUR, status: "active", categoryIds: ["cat-shop", "cat-work"] }),
     item("Забрать комплектующие с почты", { deadlineAt: atLocal(today + 1, 10, 0) }),
-    item("Продлить домен programulsky.com", { deadlineAt: atLocal(today + 3, 12, 0), priority: "low" }),
+    item("Продлить домен programulsky.com", { deadlineAt: atLocal(today + 3, 12, 0), priority: "low", pinned: true }),
     item("Купить подарок к Новому году", { deadlineAt: atLocal(today + 6, 18, 0) }),
     item("Проверить бэкапы серверов", {
       deadlineAt: atLocal(today + 2, 9, 0),
@@ -281,6 +282,9 @@ const items: Item[] = sample();
 
 let settings: Settings = {
   theme: (params.get("theme") as Settings["theme"]) ?? "light",
+  darkTheme: (params.get("dark") as Settings["darkTheme"]) ?? "blue",
+  lightTheme: (params.get("light") as Settings["lightTheme"]) ?? "classic",
+  accent: params.get("accent") ? `#${params.get("accent")}` : null,
   language: (params.get("lang") as Settings["language"]) ?? "ru",
   soundMode: "default",
   soundPath: null,
@@ -313,8 +317,8 @@ let telegram: TelegramState = {
 // Обновление по кнопке (0.9.0): ?mock=update — на сервере уже лежит версия новее.
 let update: UpdateState = {
   stage: scenario === "update" ? "available" : "latest",
-  version: scenario === "update" ? "0.9.1" : null,
-  notes: scenario === "update" ? "0.9.1: правки календаря и карточек" : null,
+  version: scenario === "update" ? "0.10.1" : null,
+  notes: scenario === "update" ? "0.10.1: правки календаря и карточек" : null,
   size: 7 * 1024 * 1024,
   received: 0,
   total: null,
@@ -360,7 +364,7 @@ function snapshot(): Snapshot {
         ? [{ id: conflictItem.id, server: { item: { ...conflictItem, title: "Ответить клиенту по сборке на 4070 Super", updatedAt: now - 20 * MINUTE }, updatedBy: "Samsung SM-S916B" }, detail: "title" }]
         : [],
     unsent: scenario === "offline" ? 3 : 0,
-    version: "0.9.0",
+    version: "0.10.0",
     build: "512",
     update,
     pinned,
@@ -565,6 +569,10 @@ export async function call<T>(cmd: string, args: Record<string, unknown> = {}): 
         return null;
       case "set_status":
         if (it) Object.assign(it, { status: args.status, completedAt: args.status === "done" ? Date.now() : null });
+        changed();
+        return null;
+      case "set_pinned":
+        if (it) Object.assign(it, { pinned: Boolean(args.pinned), updatedAt: Date.now() });
         changed();
         return null;
       case "postpone_day":

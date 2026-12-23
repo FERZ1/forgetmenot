@@ -1,5 +1,7 @@
 // Типы данных, которые присылает приложение (src-tauri/src/state.rs, ring.rs и ядро).
 
+import type { DarkThemeId, LightThemeId } from "./themes.gen";
+
 export type Status = "planned" | "active" | "done" | "cancelled";
 export type Priority = "low" | "normal" | "high" | "critical";
 export const PRIORITIES: Priority[] = ["low", "normal", "high", "critical"];
@@ -34,6 +36,8 @@ export interface Item {
   aiResult: AiResult | null;
   /** Запись-сервер (этап 8): поля сервера; оплата — обычные money, срок и повтор. */
   server: ServerInfo | null;
+  /** Закреплена наверху списков (0.10.0) — на всех устройствах. */
+  pinned: boolean;
 }
 
 /** Запись-сервер (этап 8). Пустые поля допустимы: сервер — уже то, что поле есть. */
@@ -259,6 +263,10 @@ export const RING_CHOICES = [30, 60, 120, 300];
 
 export interface Settings {
   theme: Theme;
+  /** Темы для тёмного и светлого режима и свой акцент «#RRGGBB» (0.10.0) — свои у компьютера. */
+  darkTheme: DarkThemeId;
+  lightTheme: LightThemeId;
+  accent: string | null;
   language: Language;
   soundMode: SoundMode;
   soundPath: string | null;

@@ -526,6 +526,16 @@ impl Repo {
         self.modify(id, |i| Item { deleted_at: Some(now), snooze_at: None, updated_at: now, ..i.clone() })
     }
 
+    /// Закрепить запись наверху списков или открепить (0.10.0) — на всех устройствах.
+    pub fn set_pinned(&self, id: &str, pinned: bool, now: i64) -> Result<Option<(Item, Item)>> {
+        self.modify(id, |i| {
+            let mut next = i.clone();
+            next.content.pinned = pinned;
+            next.updated_at = now;
+            next
+        })
+    }
+
     pub fn restore(&self, id: &str, now: i64) -> Result<Option<(Item, Item)>> {
         self.modify(id, |i| Item { deleted_at: None, updated_at: now, ..i.clone() })
     }
@@ -669,6 +679,8 @@ impl Repo {
             ai_result: server.ai_result.clone().or_else(|| local.ai_result.clone()),
             // Сервер (этап 8) — свой, если завели уже после обновления; иначе — серверный.
             server: local.server.clone().or_else(|| server.server.clone()),
+            // Закрепление (0.10.0): закрепили здесь после обновления или на другом устройстве.
+            pinned: local.pinned || server.pinned,
         }
         .cleaned();
         if merged == local {
@@ -1188,6 +1200,25 @@ mod tests {
         let other = Content { ai: Some(AiRequest { id: "чужой".into(), ..mine.clone() }), ..Content::default() };
         assert!(!r.merge_content_from_server(&item.id, &other).unwrap());
         assert_eq!(r.get(&item.id).unwrap().unwrap().content.ai.unwrap().id, mine.id);
+    }
+
+    #[test]
+    fn pinning_is_an_edit_and_survives_the_upgrade() {
+        let (r, _rx) = repo();
+        let item = r.create("Отчёт", "", None, Priority::Normal, &[], &Content::default(), 1).unwrap();
+        r.mark_synced(&item.id, 2, item.updated_at).unwrap();
+        r.set_pinned(&item.id, true, 5).unwrap();
+        let row = r.raw(&item.id).unwrap().unwrap();
+        assert!(row.item.content.pinned && row.dirty, "закрепление — правка, она уйдёт на сервер");
+        assert_eq!(row.item.updated_at, 5);
+        r.set_pinned(&item.id, false, 6).unwrap();
+        assert!(!r.get(&item.id).unwrap().unwrap().content.pinned);
+
+        // Переход на 0.10.0: закрепили на другом устройстве — закреплена и здесь.
+        let other = r.create("Счёт", "", None, Priority::Normal, &[], &Content::default(), 1).unwrap();
+        let server = Content { pinned: true, ..Content::default() };
+        assert!(r.merge_content_from_server(&other.id, &server).unwrap());
+        assert!(r.get(&other.id).unwrap().unwrap().content.pinned);
     }
 
     #[test]

@@ -118,13 +118,16 @@ export function QuickAdd({ categoryId }: { categoryId?: string }) {
 
 export function TodayList({ items }: { items: Item[] }) {
   const { now, push } = useApp();
-  const state = D.today(items, now);
+  // Закреплённые (0.10.0) — наверху, со сроком или без; в остальных разделах их нет.
+  const pinned = D.pinnedOpen(items);
+  const state = D.today(D.unpinned(items), now);
   const more = state.notesTotal - state.latestNotes.length;
   return (
     <>
+      <Section title={t("section_pinned")} items={pinned} />
       <Section title={t("section_overdue")} items={state.overdue} />
       <Section title={t("section_today")} items={state.today} />
-      {state.isEmptyDay && (
+      {D.today(items, now).isEmptyDay && (
         <>
           <div className="empty">
             <h3>{t("empty_day_title")}</h3>
@@ -152,11 +155,14 @@ export function TodayList({ items }: { items: Item[] }) {
 
 export function DaysList({ items, days, showNotes }: { items: Item[]; days?: number; showNotes: boolean }) {
   const { now } = useApp();
-  const state = D.byDays(items, now, days);
+  // «Все» — с закреплёнными наверху; «7 дней» — по дням, как календарь.
+  const pinned = days === undefined ? D.pinnedOpen(items) : [];
+  const state = D.byDays(days === undefined ? D.unpinned(items) : items, now, days);
   const today = dayOf(now);
-  const empty = state.overdue.length === 0 && state.days.length === 0 && (!showNotes || state.notes.length === 0);
+  const empty = pinned.length === 0 && state.overdue.length === 0 && state.days.length === 0 && (!showNotes || state.notes.length === 0);
   return (
     <>
+      <Section title={t("section_pinned")} items={pinned} />
       <Section title={t("section_overdue")} items={state.overdue} />
       {state.days.map((d) => (
         <Section key={d.day} title={F.dayTitle(d.day, today)} items={d.items} />

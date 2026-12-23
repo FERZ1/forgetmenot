@@ -1,10 +1,14 @@
 package com.programulsky.forgetmenot.ui
 
 import android.content.Intent
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -12,6 +16,7 @@ import com.programulsky.forgetmenot.alarm.Intents
 import com.programulsky.forgetmenot.alarm.ReminderActions
 import com.programulsky.forgetmenot.container
 import com.programulsky.forgetmenot.ui.theme.ForgetMeNotTheme
+import com.programulsky.forgetmenot.ui.theme.paletteFor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
@@ -26,7 +31,15 @@ class MainActivity : ComponentActivity() {
         val c = container()
         setContent {
             val settings by c.settings.state.collectAsStateWithLifecycle()
-            ForgetMeNotTheme(settings.theme) {
+            // Значки строки состояния — по теме приложения, а не системы: тёмная тема на
+            // светлой системе иначе получила бы тёмные значки на тёмном фоне.
+            val dark = paletteFor(settings, isSystemInDarkTheme()).dark
+            LaunchedEffect(dark) {
+                val style = if (dark) SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                else SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+            ForgetMeNotTheme(settings) {
                 val vm: MainViewModel = viewModel { MainViewModel(c) }
                 AppNav(vm, openRequests)
             }

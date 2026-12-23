@@ -57,10 +57,11 @@ import com.programulsky.forgetmenot.ui.components.TaskRow
 import com.programulsky.forgetmenot.ui.components.UpdateBanner
 import com.programulsky.forgetmenot.ui.components.WarningBanner
 import com.programulsky.forgetmenot.ui.components.showUndo
+import com.programulsky.forgetmenot.ui.components.withMenu
 import com.programulsky.forgetmenot.ui.rememberResumeTick
 import com.programulsky.forgetmenot.ui.theme.LocalPalette
-import kotlinx.coroutines.launch
 import java.time.Instant
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,7 +99,7 @@ fun HomeScreen(vm: MainViewModel, nav: Navigator) {
                 scope.launch { snackbar.showUndo(message, undo) { vm.put(item) } }
             }
         },
-    )
+    ).withMenu(vm, nav, context, scope, snackbar)
 
     Scaffold(
         topBar = {
@@ -134,7 +135,7 @@ fun HomeScreen(vm: MainViewModel, nav: Navigator) {
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             if (warn) {
-                WarningBanner(stringResource(R.string.banner_permissions), onClick = { nav.settings() })
+                WarningBanner(stringResource(R.string.banner_permissions), onClick = { nav.settings(SettingsPage.NOTIFY) })
             }
             UpdateBanner(
                 update,
@@ -162,9 +163,17 @@ fun HomeScreen(vm: MainViewModel, nav: Navigator) {
                 Box(Modifier.fillMaxSize())
             } else {
                 when (tab) {
-                    0 -> TodayList(Lists.today(list, now), now, actions, onAllNotes = { nav.notes() })
-                    1 -> DaysList(Lists.byDays(list, now, days = Lists.WEEK_DAYS), now, actions, showNotes = false)
-                    else -> DaysList(Lists.byDays(list, now), now, actions, showNotes = true)
+                    // Закреплённые (0.10.0) — наверху «Сегодня» и «Все»; «7 дней» — по дням, как календарь.
+                    0 -> TodayList(
+                        state = Lists.today(Lists.unpinned(list), now),
+                        pinned = Lists.pinned(list),
+                        emptyDay = Lists.today(list, now).isEmptyDay,
+                        now = now,
+                        actions = actions,
+                        onAllNotes = { nav.notes() },
+                    )
+                    1 -> DaysList(Lists.byDays(list, now, days = Lists.WEEK_DAYS), emptyList(), now, actions, showNotes = false)
+                    else -> DaysList(Lists.byDays(Lists.unpinned(list), now), Lists.pinned(list), now, actions, showNotes = true)
                 }
             }
         }
@@ -174,13 +183,21 @@ fun HomeScreen(vm: MainViewModel, nav: Navigator) {
 private val LIST_PADDING = PaddingValues(bottom = 96.dp)
 
 @Composable
-private fun TodayList(state: TodayState, now: Instant, actions: RowActions, onAllNotes: () -> Unit) {
+private fun TodayList(
+    state: TodayState,
+    pinned: List<Item>,
+    emptyDay: Boolean,
+    now: Instant,
+    actions: RowActions,
+    onAllNotes: () -> Unit,
+) {
     val context = LocalContext.current
     val p = LocalPalette.current
     LazyColumn(Modifier.fillMaxSize(), contentPadding = LIST_PADDING) {
+        section("h-pinned", context.getString(R.string.section_pinned), pinned, now, actions)
         section("h-overdue", context.getString(R.string.section_overdue), state.overdue, now, actions)
         section("h-today", context.getString(R.string.section_today), state.today, now, actions)
-        if (state.isEmptyDay) {
+        if (emptyDay) {
             item(key = "empty") {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp)) {
                     Text(stringResource(R.string.empty_day_title), style = MaterialTheme.typography.headlineSmall, color = p.ink)
@@ -212,11 +229,12 @@ private fun TodayList(state: TodayState, now: Instant, actions: RowActions, onAl
 }
 
 @Composable
-private fun DaysList(state: AllState, now: Instant, actions: RowActions, showNotes: Boolean) {
+private fun DaysList(state: AllState, pinned: List<Item>, now: Instant, actions: RowActions, showNotes: Boolean) {
     val context = LocalContext.current
     val p = LocalPalette.current
     val today = Lists.localDate(now)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = LIST_PADDING) {
+        section("h-pinned", context.getString(R.string.section_pinned), pinned, now, actions)
         section("h-overdue", context.getString(R.string.section_overdue), state.overdue, now, actions)
         for (day in state.days) {
             section("h-${day.date}", Format.dayTitle(context, day.date, today), day.items, now, actions)
@@ -224,7 +242,7 @@ private fun DaysList(state: AllState, now: Instant, actions: RowActions, showNot
         if (showNotes) {
             section("h-notes", context.getString(R.string.section_notes), state.notes, now, actions)
         }
-        if (state.overdue.isEmpty() && state.days.isEmpty() && (!showNotes || state.notes.isEmpty())) {
+        if (pinned.isEmpty() && state.overdue.isEmpty() && state.days.isEmpty() && (!showNotes || state.notes.isEmpty())) {
             item(key = "empty") {
                 Text(
                     stringResource(R.string.empty_list),

@@ -130,7 +130,7 @@ fun hasContentMarks(item: Item): Boolean =
     item.categoryIds.isNotEmpty() || item.tags.isNotEmpty() || item.checklist.isNotEmpty() || item.attachments.isNotEmpty() ||
         item.repeat != null
 
-/** Метки строки списка: повтор, категории (не больше двух), теги, «чек-лист 1/3», вложения. Кладутся в строку меток. */
+/** Метки строки списка: повтор, категории (не больше двух), теги, прогресс чек-листа, вложения. Кладутся в строку меток. */
 @Composable
 fun ContentMarks(item: Item) {
     val p = LocalPalette.current
@@ -148,8 +148,20 @@ fun ContentMarks(item: Item) {
     if (cats.size > 2) Text("+${cats.size - 2}", style = style, color = p.ink3)
     for (tag in item.tags.take(2)) Text("#$tag", style = style, color = p.ink3, maxLines = 1)
     if (item.checklist.isNotEmpty()) {
+        // 0.10.0: «2 из 3» и полоска.
         val (done, total) = ContentRules.progress(item)
-        Text(stringResource(R.string.checklist_progress, done, total), style = style, color = p.ink3)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.checklist_of, done, total), style = style, color = p.ink3)
+            Spacer(Modifier.width(6.dp))
+            Box(Modifier.width(36.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(p.line)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(if (total == 0) 0f else done.toFloat() / total)
+                        .fillMaxHeight()
+                        .background(if (done == total) p.ok else p.accent),
+                )
+            }
+        }
     }
     if (item.attachments.isNotEmpty()) Text("📎 ${item.attachments.size}", style = style, color = p.ink3)
 }

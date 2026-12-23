@@ -316,6 +316,10 @@ class ItemsRepository(
     suspend fun restore(id: String, now: Instant = Instant.now()) =
         modify(id) { it.copy(deletedAt = null, updatedAt = now) }
 
+    /** Закрепить наверху списков или открепить (0.10.0) — на всех устройствах. Звонок не глушит. */
+    suspend fun setPinned(id: String, pinned: Boolean) =
+        modify(id, silence = false) { it.copy(pinned = pinned, updatedAt = later(it.updatedAt)) }
+
     /** Удалить навсегда по действию человека. Сервер узнает об этом при синхронизации. */
     suspend fun deleteForever(id: String) {
         val rev = withContext(Dispatchers.IO) {

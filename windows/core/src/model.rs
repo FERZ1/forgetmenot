@@ -373,6 +373,9 @@ pub struct Content {
     pub ai_result: Option<AiResult>,
     #[serde(default)]
     pub server: Option<ServerInfo>,
+    /// Закреплена наверху списков (0.10.0) — на всех устройствах: поле записи.
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 /// Строка без управляющих символов и лишних пробелов.
@@ -434,6 +437,7 @@ impl Content {
             ai: self.ai.as_ref().and_then(AiRequest::cleaned),
             ai_result: self.ai_result.clone(),
             server: self.server.as_ref().map(ServerInfo::cleaned),
+            pinned: self.pinned,
         }
     }
 

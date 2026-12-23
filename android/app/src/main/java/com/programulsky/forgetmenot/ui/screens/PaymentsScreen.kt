@@ -67,13 +67,14 @@ import com.programulsky.forgetmenot.ui.components.RowActions
 import com.programulsky.forgetmenot.ui.components.SectionHeader
 import com.programulsky.forgetmenot.ui.components.TaskRow
 import com.programulsky.forgetmenot.ui.components.showUndo
+import com.programulsky.forgetmenot.ui.components.withMenu
 import com.programulsky.forgetmenot.ui.theme.LocalPalette
-import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 private const val HISTORY = 30
 
@@ -111,7 +112,7 @@ fun PaymentsScreen(vm: MainViewModel, nav: Navigator) {
                 scope.launch { snackbar.showUndo(message, undo) { vm.put(item) } }
             }
         },
-    )
+    ).withMenu(vm, nav, context, scope, snackbar)
     val today = now.atZone(AppTime.ZONE).toLocalDate()
     val month = today.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault()) + " " + today.year
     // Строки — здесь, а не внутри LazyColumn: её построитель не @Composable.

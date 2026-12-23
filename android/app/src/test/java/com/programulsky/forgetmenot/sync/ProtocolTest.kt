@@ -118,6 +118,22 @@ class ProtocolTest {
     }
 
     @Test
+    fun pinnedGoesOutAndComesBack() {
+        val item = Item(
+            id = "abc2bb03-3977-44bb-b5a7-9c6f6136dca2",
+            title = "Сдать отчёт",
+            createdAt = Instant.parse("2026-12-17T10:15:30.123Z"),
+            pinned = true,
+        )
+        val json = Protocol.itemJson(item)
+        assertTrue(json.getBoolean("pinned"))
+        assertFalse(Protocol.itemJson(item.copy(pinned = false)).getBoolean("pinned"))
+        assertTrue(Protocol.contentOf(json).pinned)
+        // Сервер до 0.10.0 поля не присылает — не закреплена.
+        assertFalse(Protocol.contentOf(JSONObject("""{"title":"x"}""")).pinned)
+    }
+
+    @Test
     fun moneyAndAlertGoOutAndComeBack() {
         val item = Item(
             id = "p",

@@ -217,6 +217,8 @@ def _from_in(item: SyncItemIn) -> dict[str, Any]:
         "money": money,
         "ai": ai,
         "server": server,
+        # None — устройство о закреплении не знает (приложение до 0.10.0), см. fill_missing.
+        "pinned": bool(item.pinned) if "pinned" in item.model_fields_set else None,
         "alert": item.alert,
         "history": None if item.history is None else [
             {"at": h.at, "done": h.done, "when": h.when} for h in item.history
@@ -253,6 +255,7 @@ def _from_row(dk: DataKey, row: dict[str, Any], children: dict[str, list]) -> di
         "alert": content.get("alert") or "ring",
         "ai": _ai_from_payload(content.get("ai")),
         "server": dict(content.get("server") or {}),
+        "pinned": bool(content.get("pinned")),
         "title": content["title"],
         "body": content.get("body", ""),
         "deadline_at": row["deadline_at"],
@@ -435,6 +438,7 @@ def _out(dk: DataKey, row: dict[str, Any], device: Optional[str], children: dict
         ai=AiRequest(**content["ai"]) if content.get("ai") else None,
         ai_result=_ai_result_out(content.get("ai_result")),
         server=_server_out(content.get("server")),
+        pinned=bool(content.get("pinned")),
     )
 
 
@@ -456,6 +460,7 @@ def _insert(conn, dk: DataKey, caller: Caller, item_id: UUID, data: dict[str, An
         "repeat": _repeat_to_payload(data["repeat"]), "history": _history_to_payload(data["history"]),
         "money": _money_to_payload(data["money"]), "alert": data["alert"], "ai": _ai_to_payload(data.get("ai") or {}),
         "server": _server_to_payload(data.get("server")),
+        "pinned": bool(data.get("pinned")),
     }
     if data.get("ai_result") is not None:
         content["ai_result"] = data["ai_result"]
@@ -484,6 +489,8 @@ def _update(conn, dk: DataKey, caller: Caller, row: dict[str, Any], data: dict[s
         content["ai"] = _ai_to_payload(data["ai"])
     if "server" in data:
         content["server"] = _server_to_payload(data["server"])
+    if data.get("pinned") is not None:
+        content["pinned"] = bool(data["pinned"])
     if "ai_result" in data:
         # Состояние запроса к ИИ меняет только сервер; без ключа — остаётся как было.
         if data["ai_result"] is None:

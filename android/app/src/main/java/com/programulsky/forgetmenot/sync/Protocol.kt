@@ -66,10 +66,11 @@ data class ServerItem(
     val ai: AiRequest? = null,
     val aiResult: AiResult? = null,
     val server: ServerInfo? = null,
+    val pinned: Boolean = false,
 ) {
     /** Содержимое записи по версии сервера. */
     val content: ContentParts
-        get() = ContentParts(categoryIds, tags, checklist, attachments, repeat, history, money, alert, ai, aiResult, server)
+        get() = ContentParts(categoryIds, tags, checklist, attachments, repeat, history, money, alert, ai, aiResult, server, pinned)
 
     /** Задача на телефоне по версии сервера; повтор звонка — только местный, он сохраняется. */
     fun toItem(local: Item?): Item = Item(
@@ -96,6 +97,7 @@ data class ServerItem(
         ai = ai,
         aiResult = aiResult,
         server = server,
+        pinned = pinned,
     )
 }
 
@@ -242,6 +244,8 @@ object Protocol {
             // Этап 8: null — «не сервер». Поле шлётся всегда: без него сервер считает,
             // что телефон о серверах не знает, и оставляет их как были.
             .put("server", nullable(clean.server?.let(ContentCodec::serverJson)))
+            // 0.10.0: закреплена ли запись — шлётся всегда, как и сервер.
+            .put("pinned", clean.pinned)
     }
 
     fun aiJson(request: AiRequest): JSONObject = JSONObject()
@@ -485,6 +489,8 @@ object Protocol {
         ai = aiOf(o.optJSONObject("ai")),
         aiResult = aiResultOf(o.optJSONObject("ai_result")),
         server = ContentCodec.serverOf(o.optJSONObject("server")),
+        // Нет поля — сервер до 0.10.0: не закреплена.
+        pinned = o.optBoolean("pinned", false),
     )
 
     fun parseCategory(o: JSONObject): Category? {
@@ -529,6 +535,7 @@ object Protocol {
                 ai = content.ai,
                 aiResult = content.aiResult,
                 server = content.server,
+                pinned = content.pinned,
             )
         }
     }

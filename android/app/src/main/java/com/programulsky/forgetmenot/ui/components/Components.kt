@@ -1,8 +1,10 @@
 package com.programulsky.forgetmenot.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,12 +18,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -35,7 +41,10 @@ import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,16 +64,22 @@ import com.programulsky.forgetmenot.domain.Urgency
 import com.programulsky.forgetmenot.domain.UrgencyScale
 import com.programulsky.forgetmenot.ui.Format
 import com.programulsky.forgetmenot.ui.theme.LocalPalette
+import java.time.Instant
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.time.Instant
 
-/** Что можно сделать со строкой списка. */
+/**
+ * Что можно сделать со строкой списка. Закрепить, изменить и в корзину (0.10.0) —
+ * в меню по долгому нажатию; нет действия — нет и пункта.
+ */
 class RowActions(
     val open: (Item) -> Unit,
     val done: (Item) -> Unit,
     val postpone: (Item) -> Unit,
+    val pin: ((Item) -> Unit)? = null,
+    val edit: ((Item) -> Unit)? = null,
+    val trash: ((Item) -> Unit)? = null,
 )
 
 @Composable
@@ -82,10 +97,21 @@ fun SectionHeader(title: String, count: Int? = null, modifier: Modifier = Modifi
     }
 }
 
-/** Строка записи: полоса срочности слева, заголовок, срок и метки (категории, теги, чек-лист, вложения). */
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Строка записи (0.10.0): полоса срочности и кружок «выполнить» слева, в первой
+ * строке — заголовок и срок справа, во второй — сумма, приоритет, статус,
+ * категории и прогресс чек-листа. Закреплённая — со значком перед заголовком.
+ */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
-fun ItemRow(item: Item, now: Instant, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun ItemRow(
+    item: Item,
+    now: Instant,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onDone: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+) {
     val p = LocalPalette.current
     val context = LocalContext.current
     val urgency = UrgencyScale.of(item, now)
@@ -94,7 +120,7 @@ fun ItemRow(item: Item, now: Instant, onClick: () -> Unit, modifier: Modifier = 
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
             .background(p.surface)
-            .clickable(onClick = onClick),
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
         Box(
             Modifier
@@ -102,39 +128,57 @@ fun ItemRow(item: Item, now: Instant, onClick: () -> Unit, modifier: Modifier = 
                 .fillMaxHeight()
                 .background(if (item.isOpen) p.urgency(urgency) else Color.Transparent),
         )
-        Column(Modifier.weight(1f).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)) {
-            Text(
-                item.title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (item.isOpen) p.ink else p.ink3,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+        DoneCircle(item, onDone)
+        Column(Modifier.weight(1f).padding(start = 2.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)) {
             val deadline = item.deadlineAt
+            Row(verticalAlignment = Alignment.Top) {
+                if (item.isOpen && item.pinned) {
+                    Icon(
+                        FmnIcons.Pin,
+                        contentDescription = stringResource(R.string.pinned_mark),
+                        tint = p.accent,
+                        modifier = Modifier.padding(top = 3.dp, end = 5.dp).size(14.dp),
+                    )
+                }
+                Text(
+                    item.title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (item.isOpen) p.ink else p.ink3,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (item.isOpen && deadline != null) {
+                    Text(
+                        Format.deadline(context, deadline, now),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (urgency == Urgency.OVERDUE) p.overdue else p.ink2,
+                        fontWeight = if (urgency == Urgency.OVERDUE) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        modifier = Modifier.padding(start = 10.dp, top = 2.dp),
+                    )
+                }
+            }
             val status = Lists.effectiveStatus(item, now)
             val showStatus = item.isOpen && item.status == Status.ACTIVE
             val marks = item.isOpen && hasContentMarks(item)
             val money = item.money
-            if (deadline != null || item.priority != Priority.NORMAL || showStatus || marks || money != null) {
+            val spent = money != null && item.status == Status.DONE
+            if (item.priority != Priority.NORMAL || showStatus || marks || money != null || (!item.isOpen && deadline != null)) {
                 FlowRow(
                     Modifier.padding(top = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    if (money != null && item.status == Status.DONE) {
+                    if (spent) {
                         // Трата: когда потрачено.
-                        val spent = item.completedAt ?: item.updatedAt
                         Text(
-                            context.getString(R.string.card_spent_on, Format.deadline(context, spent, now)),
+                            context.getString(R.string.card_spent_on, Format.deadline(context, item.completedAt ?: item.updatedAt, now)),
                             style = MaterialTheme.typography.bodyMedium,
                             color = p.ink2,
                         )
-                    } else if (deadline != null) {
-                        Text(
-                            Format.deadline(context, deadline, now),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (urgency == Urgency.OVERDUE) p.overdue else p.ink2,
-                        )
+                    } else if (!item.isOpen && deadline != null) {
+                        Text(Format.deadline(context, deadline, now), style = MaterialTheme.typography.bodyMedium, color = p.ink3)
                     }
                     if (money != null) {
                         Text(
@@ -151,6 +195,29 @@ fun ItemRow(item: Item, now: Instant, onClick: () -> Unit, modifier: Modifier = 
                     if (marks) ContentMarks(item)
                 }
             }
+        }
+    }
+}
+
+/** Кружок «выполнить» слева в строке; у закрытой записи — отмеченный, у сервера без оплаты — место. */
+@Composable
+private fun DoneCircle(item: Item, onDone: (() -> Unit)?) {
+    val p = LocalPalette.current
+    val label = stringResource(if (item.money != null) R.string.action_paid else R.string.mark_done)
+    val done = !item.isOpen && item.status == Status.DONE && item.deletedAt == null
+    Box(Modifier.padding(start = 12.dp, end = 10.dp, top = 12.dp).size(24.dp), contentAlignment = Alignment.Center) {
+        when {
+            item.isOpen && onDone != null -> Box(
+                Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .border(1.6.dp, p.ink3, CircleShape)
+                    .clickable(onClickLabel = label, onClick = onDone),
+            )
+            done -> Box(Modifier.size(22.dp).clip(CircleShape).background(p.ok), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+            }
+            else -> Unit
         }
     }
 }
@@ -248,8 +315,61 @@ fun TaskRow(item: Item, now: Instant, actions: RowActions) {
     } else {
         { actions.done(item) }
     }
+    var menu by remember { mutableStateOf(false) }
     SwipeRow(onSwipeRight = done, onSwipeLeft = postpone) {
-        ItemRow(item, now, onClick = { actions.open(item) })
+        Box {
+            ItemRow(item, now, onClick = { actions.open(item) }, onDone = done, onLongClick = if (item.isOpen) ({ menu = true }) else null)
+            RowMenu(item, now, actions, expanded = menu, done = done, postpone = postpone) { menu = false }
+        }
+    }
+}
+
+/** Меню строки по долгому нажатию (0.10.0): открыть, изменить, на завтра, закрепить, выполнить, в корзину. */
+@Composable
+private fun RowMenu(
+    item: Item,
+    now: Instant,
+    actions: RowActions,
+    expanded: Boolean,
+    done: (() -> Unit)?,
+    postpone: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        fun pick(action: () -> Unit) {
+            onDismiss()
+            action()
+        }
+        DropdownMenuItem(text = { Text(stringResource(R.string.action_open)) }, onClick = { pick { actions.open(item) } })
+        actions.edit?.let { edit ->
+            DropdownMenuItem(text = { Text(stringResource(R.string.action_edit)) }, onClick = { pick { edit(item) } })
+        }
+        val deadline = item.deadlineAt
+        if (postpone != null && deadline != null) {
+            val tomorrow = !Lists.localDate(deadline).isAfter(Lists.localDate(now))
+            DropdownMenuItem(
+                text = { Text(stringResource(if (tomorrow) R.string.action_tomorrow else R.string.action_day_later)) },
+                onClick = { pick(postpone) },
+            )
+        }
+        actions.pin?.let { pin ->
+            DropdownMenuItem(
+                text = { Text(stringResource(if (item.pinned) R.string.item_unpin else R.string.item_pin)) },
+                onClick = { pick { pin(item) } },
+            )
+        }
+        if (done != null) {
+            DropdownMenuItem(
+                text = { Text(stringResource(if (item.money != null) R.string.action_paid else R.string.mark_done)) },
+                onClick = { pick(done) },
+            )
+        }
+        actions.trash?.let { trash ->
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.action_trash), color = LocalPalette.current.burning) },
+                onClick = { pick { trash(item) } },
+            )
+        }
     }
 }
 

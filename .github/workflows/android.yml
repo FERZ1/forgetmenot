@@ -12,12 +12,14 @@ on:
     paths:
       - "android/**"
       - "tools/strings/**"
+      - "tools/themes/**"
       - "tools/recurrence/**"
       - ".github/workflows/android.yml"
   pull_request:
     paths:
       - "android/**"
       - "tools/strings/**"
+      - "tools/themes/**"
       - "tools/recurrence/**"
       - ".github/workflows/android.yml"
   workflow_dispatch:
@@ -64,6 +66,13 @@ jobs:
         run: python3 ../tools/strings/android.py --check
         env:
           # Вывод по-русски: в Windows без этого Python пишет в кодировке cp1252 и падает.
+          PYTHONUTF8: "1"
+
+      # Палитры тем (0.10.0) общие с компьютером (tools/themes): сгенерированный
+      # файл должен совпадать с источником.
+      - name: Темы совпадают с общим источником
+        run: python3 ../tools/themes/gen.py --check
+        env:
           PYTHONUTF8: "1"
 
       - name: Проверки логики

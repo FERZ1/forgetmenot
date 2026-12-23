@@ -511,6 +511,33 @@ async fn two_devices_against_real_server() {
     ok!(fmn_core::protocol::newer_version(env!("CARGO_PKG_VERSION"), &release.version), "и он новее этой версии");
     cli(&["release-token", "--revoke"]);
 
+    // 10у. Закрепление (0.10.0): отметка едет на другие устройства; снятие на одном и
+    // правка на другом — не конфликт; переход с версии без закрепления его не снимает.
+    let pin = pc.repo.create("Продлить домен", "", Some(deadline), Priority::Normal, &[0], &none(), now_ms()).unwrap();
+    pc.repo.set_pinned(&pin.id, true, now_ms()).unwrap();
+    pc.sync.sync_now().await;
+    phone.sync.sync_now().await;
+    ok!(get(&phone, &pin.id).unwrap().content.pinned, "закрепление доехало до телефона");
+    let mut old = phone.repo.raw(&pin.id).unwrap().unwrap();
+    old.item.content.pinned = false;
+    phone.store.upsert(&old).unwrap();
+    phone.store.kv_set("content_version", "9").unwrap();
+    edit(&phone, &pin.id, |i| i.body = "до 1 февраля".into());
+    phone.sync.sync_now().await;
+    pc.sync.sync_now().await;
+    let on_pc = get(&pc, &pin.id).unwrap();
+    ok!(on_pc.body == "до 1 февраля" && on_pc.content.pinned, "правка после перехода не сняла закрепление");
+    ok!(get(&phone, &pin.id).unwrap().content.pinned, "закрепление вернулось на телефон");
+    phone.repo.set_pinned(&pin.id, false, now_ms()).unwrap();
+    edit(&pc, &pin.id, |i| i.title = "Продлить домен programulsky.com".into());
+    phone.sync.sync_now().await;
+    pc.sync.sync_now().await;
+    phone.sync.sync_now().await;
+    let (on_pc, on_phone) = (get(&pc, &pin.id).unwrap(), get(&phone, &pin.id).unwrap());
+    ok!(conflicts(&pc).is_empty() && conflicts(&phone).is_empty(), "снятие на телефоне и правка на компьютере — без конфликта");
+    ok!(!on_pc.content.pinned && !on_phone.content.pinned && on_phone.title == "Продлить домен programulsky.com",
+        "снятие и правка сошлись на обоих");
+
     // 11. Компьютер отключили: «нужен вход», после входа всё на месте.
     let pc_device = pc.account.current().unwrap().state.device_id;
     ok!(phone.sync.revoke_device(&pc_device).await, "отключение устройства");

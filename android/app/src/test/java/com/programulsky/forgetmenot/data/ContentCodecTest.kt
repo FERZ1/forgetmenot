@@ -14,6 +14,7 @@ import com.programulsky.forgetmenot.domain.Repeat
 import com.programulsky.forgetmenot.domain.ServerInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 
@@ -158,5 +159,17 @@ class ContentCodecTest {
         val server = ContentParts(server = info)
         assertEquals(info, mergeContent(server, ContentParts.EMPTY).server)
         assertEquals("NL-2", mergeContent(server, ContentParts(server = info.copy(group = "NL-2"))).server?.group)
+    }
+
+    @Test
+    fun pinnedIsStoredAndMergedOnUpgrade() {
+        val parts = ContentParts(pinned = true)
+        assertEquals(parts, ContentCodec.decode(ContentCodec.encode(parts)))
+        assertFalse(parts.isEmpty)
+        assertFalse(ContentCodec.decode("""{"tags":["x"]}""").pinned)
+        // Переход на 0.10.0: закрепили здесь или на другом устройстве — закреплена.
+        assertTrue(mergeContent(ContentParts(pinned = true), ContentParts.EMPTY).pinned)
+        assertTrue(mergeContent(ContentParts.EMPTY, ContentParts(pinned = true)).pinned)
+        assertFalse(mergeContent(ContentParts.EMPTY, ContentParts.EMPTY).pinned)
     }
 }

@@ -1,17 +1,22 @@
-// Настройки: сервер, звонок, тихие часы, панель, оформление.
+// Настройки (0.10.0 — по разделам): общие, оформление, уведомления, ИИ, Telegram,
+// синхронизация, интеграции, горячие клавиши, о приложении.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { call, errorText } from "../../lib/backend";
 import * as F from "../../lib/format";
 import { t } from "../../lib/i18n";
+import type { StringKey } from "../../lib/strings";
+import { normalizeHex, paletteFor, withAccent, type DarkThemeId, type LightThemeId, type Palette } from "../../lib/themes";
+import { ACCENT_PRESETS, DARK_THEME_IDS, DARK_THEMES, LIGHT_THEME_IDS, LIGHT_THEMES } from "../../lib/themes.gen";
 import { dayOf } from "../../lib/time";
-import type { Corner, FeedState, ImportResult, Settings, TelegramSettings, TelegramState } from "../../lib/types";
+import type { Corner, FeedState, ImportResult, Settings, Snapshot, TelegramSettings, TelegramState } from "../../lib/types";
 import { CORNERS, RING_CHOICES } from "../../lib/types";
 import * as U from "../../lib/update";
 import { nextZoom } from "../../lib/zoom";
 import { useApp } from "../App";
 import { AiSettingsSection, useAiState } from "../ai";
 import { Chip, Confirm, Switch, TopBar, installUpdate, serverHost, syncStatusText } from "../components";
+import { IconBell, IconChevron, IconCloud, IconGear, IconInfo, IconKeyboard, IconLink, IconPalette, IconSend, IconSparkle } from "../icons";
 import { isServer, serversVisible } from "../../lib/servers";
 import { formatTime, parseTime, TimeField } from "../picker";
 
@@ -436,12 +441,421 @@ function UpdateSection() {
   );
 }
 
-export function SettingsScreen() {
-  const { snap, now, push, run } = useApp();
+// ------------------------------------------------------------------ разделы (0.10.0)
+
+export type SettingsSection = "general" | "look" | "notify" | "ai" | "telegram" | "sync" | "integrations" | "hotkeys" | "about";
+
+interface Entry {
+  id: SettingsSection;
+  title: string;
+  hint: string;
+  icon: ReactNode;
+  /** Раздел работает только с сервером — без него ведёт в «Синхронизацию». */
+  needsAccount?: boolean;
+}
+
+const DARK_NAMES: Record<DarkThemeId, StringKey> = {
+  blue: "theme_blue",
+  mint: "theme_mint",
+  lavender: "theme_lavender",
+  oled: "theme_oled",
+  coffee: "theme_coffee",
+};
+const LIGHT_NAMES: Record<LightThemeId, StringKey> = { classic: "theme_classic", ivory: "theme_ivory" };
+
+/** «Как в системе · Graphite Mint / Ivory · свой цвет». */
+function lookHint(s: Settings): string {
+  const themes =
+    s.theme === "dark" ? t(DARK_NAMES[s.darkTheme]) : s.theme === "light" ? t(LIGHT_NAMES[s.lightTheme]) : `${t(DARK_NAMES[s.darkTheme])} / ${t(LIGHT_NAMES[s.lightTheme])}`;
+  return [t(`theme_${s.theme}` as const), themes, s.accent ? t("accent_own").toLowerCase() : null].filter(Boolean).join(" · ");
+}
+
+function entries(snap: Snapshot): Entry[] {
   const s = snap.settings;
+  const about = [t("about_version_pc", snap.version), snap.update.stage === "available" ? t("update_available", snap.update.version ?? "") : null]
+    .filter(Boolean)
+    .join(" · ");
+  return [
+    { id: "general", title: t("settings_general"), hint: t("settings_general_hint"), icon: <IconGear /> },
+    { id: "look", title: t("settings_appearance"), hint: lookHint(s), icon: <IconPalette /> },
+    { id: "notify", title: t("settings_notifications"), hint: t("settings_notifications_hint"), icon: <IconBell /> },
+    { id: "ai", title: t("ai_settings"), hint: t("settings_ai_hint"), icon: <IconSparkle />, needsAccount: true },
+    { id: "telegram", title: t("tg_title"), hint: t("settings_tg_hint"), icon: <IconSend />, needsAccount: true },
+    {
+      id: "sync",
+      title: t("settings_sync"),
+      hint: snap.account ? t("account_connected", snap.account.login, serverHost(snap.account.server)) : t("sync_not_connected"),
+      icon: <IconCloud />,
+    },
+    { id: "integrations", title: t("settings_integrations"), hint: t("settings_integrations_hint"), icon: <IconLink />, needsAccount: true },
+    { id: "hotkeys", title: t("settings_hotkeys"), hint: s.hotkey ? `${s.hotkey} · ${t("settings_hotkeys_hint")}` : t("settings_hotkeys_hint"), icon: <IconKeyboard /> },
+    { id: "about", title: t("settings_about"), hint: about, icon: <IconInfo /> },
+  ];
+}
 
-  const update = (patch: Partial<Settings>) => run<Settings>("update_settings", { settings: { ...s, ...patch } });
+/** Настройки: список разделов, у каждого — своя страница. */
+export function SettingsScreen({ section }: { section?: SettingsSection }) {
+  const { snap, push } = useApp();
+  if (section) return <SectionPage section={section} />;
+  return (
+    <>
+      <TopBar title={t("nav_settings")} />
+      <div className="content padded">
+        <nav className="settings-index">
+          {entries(snap).map((e) => {
+            const locked = e.needsAccount && !snap.account;
+            return (
+              <button
+                key={e.id}
+                className={locked ? "settings-entry locked" : "settings-entry"}
+                onClick={() => push({ name: "settings", section: locked ? "sync" : e.id })}
+              >
+                <span className="settings-icon">{e.icon}</span>
+                <span className="settings-entry-text">
+                  <span className="settings-entry-title">{e.title}</span>
+                  <span className="settings-entry-hint">{locked ? t("settings_needs_account") : e.hint}</span>
+                </span>
+                <span className="settings-chevron">
+                  <IconChevron />
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+    </>
+  );
+}
 
+function SectionPage({ section }: { section: SettingsSection }) {
+  const { snap } = useApp();
+  const entry = entries(snap).find((e) => e.id === section)!;
+  const locked = entry.needsAccount && !snap.account;
+  return (
+    <>
+      <TopBar title={entry.title} />
+      <div className="content padded settings-page">
+        {locked ? (
+          <div className="hint">{t("settings_needs_account")}</div>
+        ) : section === "general" ? (
+          <GeneralSection />
+        ) : section === "look" ? (
+          <LookSection />
+        ) : section === "notify" ? (
+          <NotifySection />
+        ) : section === "ai" ? (
+          <AiSettingsSection />
+        ) : section === "telegram" ? (
+          <TelegramSection />
+        ) : section === "sync" ? (
+          <SyncSection />
+        ) : section === "integrations" ? (
+          <>
+            <Section title={t("feed_title")} />
+            <FeedSection />
+            <Section title={t("import_title")} />
+            <ImportSection />
+          </>
+        ) : section === "hotkeys" ? (
+          <HotkeysSection />
+        ) : (
+          <AboutSection />
+        )}
+      </div>
+    </>
+  );
+}
+
+/** Сохранить правку настроек; ошибку покажет подтверждение внизу. */
+function useUpdate() {
+  const { snap, run } = useApp();
+  return (patch: Partial<Settings>) => run<Settings>("update_settings", { settings: { ...snap.settings, ...patch } });
+}
+
+function GeneralSection() {
+  const { snap } = useApp();
+  const s = snap.settings;
+  const update = useUpdate();
+  return (
+    <>
+      <div className="label" style={{ marginTop: 0 }}>
+        {t("language")}
+      </div>
+      <div className="chips">
+        {(["system", "ru", "en"] as const).map((language) => (
+          <Chip key={language} label={t(`language_${language}` as const)} on={s.language === language} onClick={() => update({ language })} />
+        ))}
+      </div>
+
+      {/* Разделы: серверы (этап 8) — кому не нужно, тот их не видит */}
+      <Section title={t("settings_sections")} />
+      <div className="settings-row">
+        <span className="grow">{t("servers_setting")}</span>
+        <Switch
+          label={t("servers_setting")}
+          on={serversVisible(s.servers, snap.items)}
+          onChange={(v) => (v || !snap.items.some(isServer)) && update({ servers: v })}
+        />
+      </div>
+      <div className="hint">{snap.items.some(isServer) ? t("servers_setting_kept") : t("servers_setting_hint")}</div>
+
+      <Section title={t("settings_panel")} />
+      <div className="settings-row">
+        <span className="grow">{t("hot_edge")}</span>
+        <Switch label={t("hot_edge")} on={s.hotEdge} onChange={(v) => update({ hotEdge: v })} />
+      </div>
+      <div className="hint">{t("hot_edge_hint")}</div>
+      <div className="settings-row" style={{ marginTop: 12 }}>
+        <span className="grow">{t("autostart")}</span>
+        <Switch label={t("autostart")} on={s.autostart} onChange={(v) => update({ autostart: v })} />
+      </div>
+      <div className="hint">{t("autostart_hint")}</div>
+    </>
+  );
+}
+
+/** Карточка темы: как выглядят фон, строка и акцент — со своим цветом, если он задан. */
+function ThemeCard({ palette, label, on, onClick }: { palette: Palette; label: string; on: boolean; onClick: () => void }) {
+  const vars = {
+    "--tc-paper": palette.paper,
+    "--tc-surface": palette.surface,
+    "--tc-line": palette.line,
+    "--tc-ink": palette.ink,
+    "--tc-ink3": palette.ink3,
+    "--tc-accent": palette.accent,
+  } as CSSProperties;
+  return (
+    <button className={on ? "theme-card on" : "theme-card"} onClick={onClick} aria-pressed={on} style={vars}>
+      <span className="theme-preview" aria-hidden>
+        <span className="tp-card">
+          <span className="tp-line" />
+          <span className="tp-line short" />
+        </span>
+        <span className="tp-accent" />
+      </span>
+      <span className="theme-name">{label}</span>
+    </button>
+  );
+}
+
+function LookSection() {
+  const { snap } = useApp();
+  const s = snap.settings;
+  const update = useUpdate();
+  const [own, setOwn] = useState(s.accent !== null);
+  const [hex, setHex] = useState(s.accent ?? "");
+  const [bad, setBad] = useState(false);
+  useEffect(() => {
+    setHex(s.accent ?? "");
+    if (s.accent) setOwn(true);
+  }, [s.accent]);
+
+  const current = paletteFor(s, window.matchMedia("(prefers-color-scheme: dark)").matches);
+  const adjusted = s.accent !== null && current.accent !== normalizeHex(s.accent);
+  const setAccent = (value: string | null) => {
+    setBad(false);
+    update({ accent: value });
+  };
+  const commitHex = () => {
+    const value = normalizeHex(hex);
+    if (value) setAccent(value);
+    else setBad(hex.trim() !== "");
+  };
+
+  return (
+    <>
+      <div className="label" style={{ marginTop: 0 }}>
+        {t("look_mode")}
+      </div>
+      <div className="chips">
+        {(["system", "light", "dark"] as const).map((theme) => (
+          <Chip key={theme} label={t(`theme_${theme}` as const)} on={s.theme === theme} onClick={() => update({ theme })} />
+        ))}
+      </div>
+      <div className="hint">{t("theme_mode_hint")}</div>
+
+      <div className="label">{t("theme_dark_title")}</div>
+      <div className="theme-grid">
+        {DARK_THEME_IDS.map((id) => (
+          <ThemeCard key={id} palette={withAccent(DARK_THEMES[id], s.accent)} label={t(DARK_NAMES[id])} on={s.darkTheme === id} onClick={() => update({ darkTheme: id })} />
+        ))}
+      </div>
+
+      <div className="label">{t("theme_light_title")}</div>
+      <div className="theme-grid">
+        {LIGHT_THEME_IDS.map((id) => (
+          <ThemeCard key={id} palette={withAccent(LIGHT_THEMES[id], s.accent)} label={t(LIGHT_NAMES[id])} on={s.lightTheme === id} onClick={() => update({ lightTheme: id })} />
+        ))}
+      </div>
+
+      <div className="label">{t("accent_title")}</div>
+      <div className="chips">
+        <Chip
+          label={t("accent_theme")}
+          on={!own}
+          onClick={() => {
+            setOwn(false);
+            setAccent(null);
+          }}
+        />
+        <Chip
+          label={t("accent_own")}
+          on={own}
+          onClick={() => {
+            setOwn(true);
+            if (!s.accent) setAccent(ACCENT_PRESETS[0]);
+          }}
+        />
+      </div>
+      {own && (
+        <>
+          <div className="swatches">
+            {ACCENT_PRESETS.map((c) => (
+              <button
+                key={c}
+                className={s.accent === c ? "swatch on" : "swatch"}
+                style={{ background: c }}
+                title={c}
+                aria-label={c}
+                aria-pressed={s.accent === c}
+                onClick={() => setAccent(c)}
+              />
+            ))}
+          </div>
+          <div className="accent-row">
+            <label className="muted" htmlFor="accent-hex">
+              {t("accent_hex")}
+            </label>
+            <input
+              id="accent-hex"
+              className={bad ? "field accent-hex bad" : "field accent-hex"}
+              value={hex}
+              maxLength={9}
+              placeholder="#17654F"
+              spellCheck={false}
+              onChange={(e) => {
+                setHex(e.target.value);
+                setBad(false);
+              }}
+              onBlur={commitHex}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commitHex();
+                }
+              }}
+            />
+            <label className="btn small accent-pick">
+              {t("accent_pick")}
+              <input type="color" value={(s.accent ?? current.accent).toLowerCase()} onChange={(e) => setAccent(normalizeHex(e.target.value))} />
+            </label>
+          </div>
+          <div className={bad ? "hint error" : "hint"}>{bad ? t("accent_hex_hint") : adjusted ? t("accent_adjusted") : t("accent_hex_hint")}</div>
+        </>
+      )}
+
+      <div className="label">{t("zoom_title")}</div>
+      <div className="zoom-row">
+        <button className="icon-btn" disabled={s.zoom <= 80} onClick={() => call("set_zoom", { zoom: nextZoom(s.zoom, -1) })} title={t("zoom_out")} aria-label={t("zoom_out")}>
+          −
+        </button>
+        <span className="zoom-value">{s.zoom} %</span>
+        <button className="icon-btn" disabled={s.zoom >= 250} onClick={() => call("set_zoom", { zoom: nextZoom(s.zoom, 1) })} title={t("zoom_in")} aria-label={t("zoom_in")}>
+          +
+        </button>
+        {s.zoom !== 100 && (
+          <button className="btn small" onClick={() => call("set_zoom", { zoom: 100 })}>
+            {t("zoom_reset")}
+          </button>
+        )}
+      </div>
+      <div className="hint">{t("zoom_hint")}</div>
+      <div className="hint">{t("look_device_hint")}</div>
+    </>
+  );
+}
+
+function NotifySection() {
+  const { snap, run } = useApp();
+  const s = snap.settings;
+  const update = useUpdate();
+  return (
+    <>
+      <div className="label" style={{ marginTop: 0 }}>
+        {t("settings_ring")}
+      </div>
+      <label className="radio">
+        <input type="radio" checked={s.soundMode === "default"} onChange={() => update({ soundMode: "default" })} />
+        {t("sound_windows")}
+      </label>
+      <label className="radio">
+        <input type="radio" checked={s.soundMode === "custom"} onChange={() => run("pick_sound")} />
+        <span onClick={(e) => (e.preventDefault(), run("pick_sound"))}>
+          {s.soundMode === "custom" && s.soundTitle ? t("sound_file_named", s.soundTitle) : t("sound_file")}
+        </span>
+      </label>
+      <label className="radio">
+        <input type="radio" checked={s.soundMode === "silent"} onChange={() => update({ soundMode: "silent" })} />
+        {t("sound_silent")}
+      </label>
+      <div className="hint">{t("sound_hint")}</div>
+
+      <div className="label">{t("ring_duration")}</div>
+      <div className="chips">
+        {RING_CHOICES.map((sec) => (
+          <Chip key={sec} label={durationLabel(sec)} on={s.ringSeconds === sec} onClick={() => update({ ringSeconds: sec })} />
+        ))}
+      </div>
+      <div className="hint">{t("ring_duration_hint", 20)}</div>
+      <div className="spacer" />
+      <button className="btn" onClick={() => run("test_ring")}>
+        {t("ring_test")}
+      </button>
+
+      <div className="label">{t("reminder_corner")}</div>
+      <div className="chips">
+        {CORNERS.map((c: Corner) => (
+          <Chip key={c} label={t(`corner_${c}` as const)} on={s.reminderCorner === c} onClick={() => update({ reminderCorner: c })} />
+        ))}
+      </div>
+
+      <Section title={t("settings_quiet")} />
+      <div className="settings-row">
+        <span className="grow">{t("quiet_enabled")}</span>
+        <Switch label={t("quiet_enabled")} on={s.quiet.enabled} onChange={(v) => update({ quiet: { ...s.quiet, enabled: v } })} />
+      </div>
+      {s.quiet.enabled && (
+        <div className="settings-row">
+          <span className="muted">{t("quiet_from")}</span>
+          <TimeField label={t("quiet_from")} value={parseTime(s.quiet.from) ?? 23 * 60} onChange={(m) => update({ quiet: { ...s.quiet, from: formatTime(m) } })} />
+          <span className="muted">{t("quiet_to")}</span>
+          <TimeField label={t("quiet_to")} value={parseTime(s.quiet.to) ?? 8 * 60} onChange={(m) => update({ quiet: { ...s.quiet, to: formatTime(m) } })} />
+        </div>
+      )}
+      <div className="hint">{t("quiet_hint")}</div>
+      {snap.account && <div className="hint">{t("quiet_shared")}</div>}
+    </>
+  );
+}
+
+function SyncSection() {
+  const { snap, now, push } = useApp();
+  return (
+    <div className="panel-row" onClick={() => push({ name: "account" })} role="button">
+      <div className="grow">
+        <div>{snap.account ? t("account_connected", snap.account.login, serverHost(snap.account.server)) : t("sync_not_connected")}</div>
+        <div className="small" style={{ color: snap.sync.state === "needsLogin" ? "var(--burning)" : "var(--ink2)" }}>
+          {syncStatusText(snap.sync, now)}
+        </div>
+      </div>
+      <button className="btn text">{snap.account ? t("action_open") : t("sync_connect")}</button>
+    </div>
+  );
+}
+
+function HotkeysSection() {
+  const { snap } = useApp();
+  const s = snap.settings;
   const saveHotkey = async (hotkey: string): Promise<string | null> => {
     try {
       await call<Settings>("update_settings", { settings: { ...s, hotkey } });
@@ -450,173 +864,46 @@ export function SettingsScreen() {
       return errorText(e).startsWith("hotkey:") ? t("hotkey_taken") : errorText(e);
     }
   };
-
+  const keys: [StringKey, string][] = [
+    ["hotkey_new", "Ctrl+N"],
+    ["hotkey_search", "Ctrl+F"],
+    ["hotkey_close", "Esc"],
+    ["hotkey_save", "Ctrl+Enter"],
+    ["hotkey_zoom", t("hotkey_zoom_keys")],
+  ];
   return (
     <>
-      <TopBar title={t("nav_settings")} />
-      <div className="content padded">
-        {/* ——— Синхронизация */}
-        <Section title={t("settings_sync")} />
-        <div className="panel-row" onClick={() => push({ name: "account" })} role="button">
-          <div className="grow">
-            <div>{snap.account ? t("account_connected", snap.account.login, serverHost(snap.account.server)) : t("sync_not_connected")}</div>
-            <div className="small" style={{ color: snap.sync.state === "needsLogin" ? "var(--burning)" : "var(--ink2)" }}>
-              {syncStatusText(snap.sync, now)}
-            </div>
+      <HotkeyRow value={s.hotkey} onSave={saveHotkey} />
+      <Section title={t("hotkeys_window")} />
+      <div className="keys">
+        {keys.map(([label, combo]) => (
+          <div key={label} className="keys-row">
+            <span className="grow">{t(label)}</span>
+            <kbd>{combo}</kbd>
           </div>
-          <button className="btn text">{snap.account ? t("action_open") : t("sync_connect")}</button>
-        </div>
+        ))}
+      </div>
+    </>
+  );
+}
 
-        {snap.account && (
-          <>
-            <Section title={t("ai_settings")} />
-            <AiSettingsSection />
-            <Section title={t("tg_title")} />
-            <TelegramSection />
-            <Section title={t("feed_title")} />
-            <FeedSection />
-            <Section title={t("import_title")} />
-            <ImportSection />
-          </>
-        )}
-
-        {/* ——— Разделы: серверы (этап 8) — кому не нужно, тот их не видит */}
-        <Section title={t("settings_sections")} />
-        <div className="settings-row">
-          <span className="grow">{t("servers_setting")}</span>
-          <Switch
-            label={t("servers_setting")}
-            on={serversVisible(s.servers, snap.items)}
-            onChange={(v) => (v || !snap.items.some(isServer)) && update({ servers: v })}
-          />
-        </div>
-        <div className="hint">{snap.items.some(isServer) ? t("servers_setting_kept") : t("servers_setting_hint")}</div>
-
-        {/* ——— Звонок */}
-
-        <Section title={t("settings_ring")} />
-        <label className="radio">
-          <input type="radio" checked={s.soundMode === "default"} onChange={() => update({ soundMode: "default" })} />
-          {t("sound_windows")}
-        </label>
-        <label className="radio">
-          <input type="radio" checked={s.soundMode === "custom"} onChange={() => run("pick_sound")} />
-          <span onClick={(e) => (e.preventDefault(), run("pick_sound"))}>
-            {s.soundMode === "custom" && s.soundTitle ? t("sound_file_named", s.soundTitle) : t("sound_file")}
-          </span>
-        </label>
-        <label className="radio">
-          <input type="radio" checked={s.soundMode === "silent"} onChange={() => update({ soundMode: "silent" })} />
-          {t("sound_silent")}
-        </label>
-        <div className="hint">{t("sound_hint")}</div>
-
-        <div className="label">{t("ring_duration")}</div>
-        <div className="chips">
-          {RING_CHOICES.map((sec) => (
-            <Chip key={sec} label={durationLabel(sec)} on={s.ringSeconds === sec} onClick={() => update({ ringSeconds: sec })} />
-          ))}
-        </div>
-        <div className="hint">{t("ring_duration_hint", 20)}</div>
-        <div className="spacer" />
-        <button className="btn" onClick={() => run("test_ring")}>
-          {t("ring_test")}
-        </button>
-
-        {/* ——— Тихие часы */}
-        <Section title={t("settings_quiet")} />
-        <div className="settings-row">
-          <span className="grow">{t("quiet_enabled")}</span>
-          <Switch label={t("quiet_enabled")} on={s.quiet.enabled} onChange={(v) => update({ quiet: { ...s.quiet, enabled: v } })} />
-        </div>
-        {s.quiet.enabled && (
-          <div className="settings-row">
-            <span className="muted">{t("quiet_from")}</span>
-            <TimeField
-              label={t("quiet_from")}
-              value={parseTime(s.quiet.from) ?? 23 * 60}
-              onChange={(m) => update({ quiet: { ...s.quiet, from: formatTime(m) } })}
-            />
-            <span className="muted">{t("quiet_to")}</span>
-            <TimeField
-              label={t("quiet_to")}
-              value={parseTime(s.quiet.to) ?? 8 * 60}
-              onChange={(m) => update({ quiet: { ...s.quiet, to: formatTime(m) } })}
-            />
-          </div>
-        )}
-        <div className="hint">{t("quiet_hint")}</div>
-        {snap.account && <div className="hint">{t("quiet_shared")}</div>}
-
-        {/* ——— Панель */}
-        <Section title={t("settings_panel")} />
-        <HotkeyRow value={s.hotkey} onSave={saveHotkey} />
-        <div className="settings-row" style={{ marginTop: 10 }}>
-          <span className="grow">{t("hot_edge")}</span>
-          <Switch label={t("hot_edge")} on={s.hotEdge} onChange={(v) => update({ hotEdge: v })} />
-        </div>
-        <div className="hint">{t("hot_edge_hint")}</div>
-        <div className="label">{t("reminder_corner")}</div>
-        <div className="chips">
-          {CORNERS.map((c: Corner) => (
-            <Chip key={c} label={t(`corner_${c}` as const)} on={s.reminderCorner === c} onClick={() => update({ reminderCorner: c })} />
-          ))}
-        </div>
-        <div className="settings-row" style={{ marginTop: 12 }}>
-          <span className="grow">{t("autostart")}</span>
-          <Switch label={t("autostart")} on={s.autostart} onChange={(v) => update({ autostart: v })} />
-        </div>
-        <div className="hint">{t("autostart_hint")}</div>
-
-        {/* ——— Оформление */}
-        <Section title={t("settings_appearance")} />
-        <div className="label" style={{ marginTop: 0 }}>
-          {t("theme")}
-        </div>
-        <div className="chips">
-          {(["system", "light", "dark"] as const).map((theme) => (
-            <Chip key={theme} label={t(`theme_${theme}` as const)} on={s.theme === theme} onClick={() => update({ theme })} />
-          ))}
-        </div>
-        <div className="label">{t("language")}</div>
-        <div className="chips">
-          {(["system", "ru", "en"] as const).map((language) => (
-            <Chip key={language} label={t(`language_${language}` as const)} on={s.language === language} onClick={() => update({ language })} />
-          ))}
-        </div>
-        <div className="label">{t("zoom_title")}</div>
-        <div className="zoom-row">
-          <button className="icon-btn" disabled={s.zoom <= 80} onClick={() => call("set_zoom", { zoom: nextZoom(s.zoom, -1) })} title={t("zoom_out")} aria-label={t("zoom_out")}>
-            −
-          </button>
-          <span className="zoom-value">{s.zoom} %</span>
-          <button className="icon-btn" disabled={s.zoom >= 250} onClick={() => call("set_zoom", { zoom: nextZoom(s.zoom, 1) })} title={t("zoom_in")} aria-label={t("zoom_in")}>
-            +
-          </button>
-          {s.zoom !== 100 && (
-            <button className="btn small" onClick={() => call("set_zoom", { zoom: 100 })}>
-              {t("zoom_reset")}
-            </button>
-          )}
-        </div>
-        <div className="hint">{t("zoom_hint")}</div>
-
-        {/* ——— О приложении */}
-        <Section title={t("settings_about")} />
-        <div className="muted">
-          {t("about_version_pc", snap.version)}
-          {snap.build ? ` · ${t("about_build", snap.build)}` : ""}
-        </div>
-        <UpdateSection />
-        <div className="muted small" style={{ marginTop: 4 }}>
-          {t("about_timezone")}
-        </div>
-        <div className="muted small" style={{ marginTop: 4 }}>
-          {t("about_offline")}
-        </div>
-        <div className="muted small" style={{ marginTop: 4 }}>
-          {t("about_data_pc")}
-        </div>
+function AboutSection() {
+  const { snap } = useApp();
+  return (
+    <>
+      <div className="muted">
+        {t("about_version_pc", snap.version)}
+        {snap.build ? ` · ${t("about_build", snap.build)}` : ""}
+      </div>
+      <UpdateSection />
+      <div className="muted small" style={{ marginTop: 4 }}>
+        {t("about_timezone")}
+      </div>
+      <div className="muted small" style={{ marginTop: 4 }}>
+        {t("about_offline")}
+      </div>
+      <div className="muted small" style={{ marginTop: 4 }}>
+        {t("about_data_pc")}
       </div>
     </>
   );

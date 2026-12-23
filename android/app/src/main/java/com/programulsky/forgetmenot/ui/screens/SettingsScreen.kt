@@ -18,8 +18,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -29,14 +31,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -63,20 +72,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.programulsky.forgetmenot.BuildConfig
 import com.programulsky.forgetmenot.R
+import com.programulsky.forgetmenot.alarm.AlarmActivity
 import com.programulsky.forgetmenot.alarm.RingRequest
 import com.programulsky.forgetmenot.alarm.RingService
-import com.programulsky.forgetmenot.alarm.AlarmActivity
 import com.programulsky.forgetmenot.data.AccountState
+import com.programulsky.forgetmenot.data.DarkThemeId
+import com.programulsky.forgetmenot.data.LightThemeId
 import com.programulsky.forgetmenot.data.SettingsState
 import com.programulsky.forgetmenot.data.SoundMode
 import com.programulsky.forgetmenot.data.ThemeMode
@@ -88,6 +102,7 @@ import com.programulsky.forgetmenot.domain.FireKind
 import com.programulsky.forgetmenot.domain.Lists
 import com.programulsky.forgetmenot.domain.Priority
 import com.programulsky.forgetmenot.domain.ServerRules
+import com.programulsky.forgetmenot.domain.UpdateRules
 import com.programulsky.forgetmenot.sync.FeedState
 import com.programulsky.forgetmenot.sync.SyncStatus
 import com.programulsky.forgetmenot.sync.TelegramSettings
@@ -101,45 +116,79 @@ import com.programulsky.forgetmenot.ui.MainViewModel
 import com.programulsky.forgetmenot.ui.Navigator
 import com.programulsky.forgetmenot.ui.Permissions
 import com.programulsky.forgetmenot.ui.components.Chip
+import com.programulsky.forgetmenot.ui.components.FmnIcons
 import com.programulsky.forgetmenot.ui.components.UpdateSettings
 import com.programulsky.forgetmenot.ui.components.serverHost
 import com.programulsky.forgetmenot.ui.components.syncStatusText
 import com.programulsky.forgetmenot.ui.rememberResumeTick
+import com.programulsky.forgetmenot.ui.theme.ACCENT_PRESETS
+import com.programulsky.forgetmenot.ui.theme.Accent
 import com.programulsky.forgetmenot.ui.theme.LocalPalette
-import kotlinx.coroutines.launch
+import com.programulsky.forgetmenot.ui.theme.Palette
+import com.programulsky.forgetmenot.ui.theme.colorOf
+import com.programulsky.forgetmenot.ui.theme.darkPalette
+import com.programulsky.forgetmenot.ui.theme.lightPalette
+import com.programulsky.forgetmenot.ui.theme.rgb
+import com.programulsky.forgetmenot.ui.theme.withAccent
 import java.time.Instant
 import java.time.LocalTime
+import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-fun SettingsScreen(vm: MainViewModel, nav: Navigator) {
-    val settings by vm.settings.collectAsStateWithLifecycle()
-    val items by vm.items.collectAsStateWithLifecycle()
-    val hasServers = items.orEmpty().any(ServerRules::isServer)
-    val account by vm.account.collectAsStateWithLifecycle()
-    val syncStatus by vm.syncStatus.collectAsStateWithLifecycle()
-    val now by vm.now.collectAsStateWithLifecycle()
-    val update by vm.update.collectAsStateWithLifecycle()
-    val resumeTick = rememberResumeTick()
-    LaunchedEffect(resumeTick) { vm.updateResumed() }
-    val context = LocalContext.current
-    val p = LocalPalette.current
+/** Разделы настроек (0.10.0): у каждого — своя страница. */
+enum class SettingsPage(val key: String, val needsAccount: Boolean = false) {
+    GENERAL("general"),
+    LOOK("look"),
+    NOTIFY("notify"),
+    AI("ai", needsAccount = true),
+    TELEGRAM("telegram", needsAccount = true),
+    SYNC("sync"),
+    INTEGRATIONS("integrations", needsAccount = true),
+    ABOUT("about"),
+    ;
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val data = result.data
-        if (result.resultCode == Activity.RESULT_OK && data != null) {
-            val uri = IntentCompat.getParcelableExtra(data, RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
-            if (uri != null) {
-                val title = runCatching { RingtoneManager.getRingtone(context, uri)?.getTitle(context) }.getOrNull()
-                vm.updateSettings { it.copy(soundMode = SoundMode.CUSTOM, soundUri = uri.toString(), soundTitle = title) }
-            }
-        }
+    companion object {
+        fun of(key: String?): SettingsPage? = entries.firstOrNull { it.key == key }
     }
+}
 
+private val DARK_NAMES = mapOf(
+    DarkThemeId.BLUE to R.string.theme_blue,
+    DarkThemeId.MINT to R.string.theme_mint,
+    DarkThemeId.LAVENDER to R.string.theme_lavender,
+    DarkThemeId.OLED to R.string.theme_oled,
+    DarkThemeId.COFFEE to R.string.theme_coffee,
+)
+private val LIGHT_NAMES = mapOf(LightThemeId.CLASSIC to R.string.theme_classic, LightThemeId.IVORY to R.string.theme_ivory)
+
+/** «Как в системе · Graphite Mint / Ivory · свой». */
+private fun lookHint(context: Context, s: SettingsState): String {
+    val dark = context.getString(DARK_NAMES.getValue(s.darkTheme))
+    val light = context.getString(LIGHT_NAMES.getValue(s.lightTheme))
+    val mode = context.getString(
+        when (s.theme) {
+            ThemeMode.SYSTEM -> R.string.theme_system
+            ThemeMode.LIGHT -> R.string.theme_light
+            ThemeMode.DARK -> R.string.theme_dark
+        },
+    )
+    val themes = when (s.theme) {
+        ThemeMode.DARK -> dark
+        ThemeMode.LIGHT -> light
+        ThemeMode.SYSTEM -> "$dark / $light"
+    }
+    return listOfNotNull(mode, themes, if (s.accent != null) context.getString(R.string.accent_own).lowercase() else null).joinToString(" · ")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(vm: MainViewModel, nav: Navigator, page: SettingsPage? = null) {
+    val account by vm.account.collectAsStateWithLifecycle()
+    val title = page?.let { stringResource(pageTitle(it)) } ?: stringResource(R.string.nav_settings)
+    val locked = page != null && page.needsAccount && account == null
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.nav_settings)) },
+                title = { Text(title) },
                 navigationIcon = {
                     IconButton(onClick = { nav.back() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
@@ -155,148 +204,408 @@ fun SettingsScreen(vm: MainViewModel, nav: Navigator) {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp),
         ) {
-            // ——— Синхронизация
-            SettingsSection(stringResource(R.string.settings_sync))
-            SyncRow(account, syncStatus, now, onClick = { nav.account() })
-
-            // ——— ИИ, Telegram и ссылка для календаря (.ics) — только с сервером: их обслуживает он.
-            if (account != null) {
-                SettingsSection(stringResource(R.string.ai_settings))
-                AiSection(vm)
-                SettingsSection(stringResource(R.string.tg_title))
-                TelegramSection(vm)
-                SettingsSection(stringResource(R.string.feed_title))
-                FeedSection(vm)
-            }
-
-            // ——— Разделы: серверы (этап 8) — кому не нужно, тот их не видит
-            SettingsSection(stringResource(R.string.settings_sections))
-            SwitchRow(
-                stringResource(R.string.servers_setting),
-                checked = settings.servers || hasServers,
-                // Пока серверы есть, раздел виден и так — выключить его нельзя.
-                enabled = !hasServers,
-            ) { on -> vm.updateSettings { it.copy(servers = on) } }
-            Text(
-                stringResource(if (hasServers) R.string.servers_setting_kept else R.string.servers_setting_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = p.ink2,
-            )
-
-            // ——— Звонок
-            SettingsSection(stringResource(R.string.settings_ring))
-            SoundOption(stringResource(R.string.sound_default), settings.soundMode == SoundMode.DEFAULT) {
-                vm.updateSettings { it.copy(soundMode = SoundMode.DEFAULT) }
-            }
-            SoundOption(
-                if (settings.soundMode == SoundMode.CUSTOM && settings.soundTitle != null) {
-                    stringResource(R.string.sound_custom_named, settings.soundTitle.orEmpty())
-                } else {
-                    stringResource(R.string.sound_custom)
-                },
-                settings.soundMode == SoundMode.CUSTOM,
-            ) { openRingtonePicker(context, settings) { picker.launch(it) } }
-            SoundOption(stringResource(R.string.sound_vibrate_only), settings.soundMode == SoundMode.VIBRATE_ONLY) {
-                vm.updateSettings { it.copy(soundMode = SoundMode.VIBRATE_ONLY) }
-            }
-            SwitchRow(
-                stringResource(R.string.vibrate),
-                checked = settings.vibrate || settings.soundMode == SoundMode.VIBRATE_ONLY,
-                enabled = settings.soundMode != SoundMode.VIBRATE_ONLY,
-            ) { on -> vm.updateSettings { it.copy(vibrate = on) } }
-
-            Spacer(Modifier.height(10.dp))
-            Text(stringResource(R.string.ring_duration), style = MaterialTheme.typography.bodyLarge, color = p.ink)
-            Spacer(Modifier.height(8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (seconds in SettingsState.RING_CHOICES) {
-                    Chip(
-                        durationLabel(context, seconds),
-                        selected = settings.ringSeconds == seconds,
-                        onClick = { vm.updateSettings { it.copy(ringSeconds = seconds) } },
-                    )
+            when {
+                page == null -> SettingsIndex(vm, nav)
+                locked -> {
+                    Spacer(Modifier.height(12.dp))
+                    Text(stringResource(R.string.settings_needs_account), style = MaterialTheme.typography.bodyMedium, color = LocalPalette.current.ink2)
                 }
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                stringResource(R.string.ring_duration_hint, SettingsState.PRE_REMINDER_SECONDS),
-                style = MaterialTheme.typography.bodySmall,
-                color = p.ink2,
-            )
-            Spacer(Modifier.height(12.dp))
-            OutlinedButton(onClick = { testRing(context) }) { Text(stringResource(R.string.ring_test)) }
-
-            // ——— Тихие часы
-            SettingsSection(stringResource(R.string.settings_quiet))
-            SwitchRow(stringResource(R.string.quiet_enabled), checked = settings.quiet.enabled) { on ->
-                vm.updateSettings { it.copy(quiet = it.quiet.copy(enabled = on)) }
-            }
-            if (settings.quiet.enabled) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.quiet_from), color = p.ink2)
-                    Chip(Format.time(settings.quiet.from), selected = false, onClick = {
-                        pickTime(context, settings.quiet.from) { t -> vm.updateSettings { it.copy(quiet = it.quiet.copy(from = t)) } }
-                    })
-                    Spacer(Modifier.width(4.dp))
-                    Text(stringResource(R.string.quiet_to), color = p.ink2)
-                    Chip(Format.time(settings.quiet.to), selected = false, onClick = {
-                        pickTime(context, settings.quiet.to) { t -> vm.updateSettings { it.copy(quiet = it.quiet.copy(to = t)) } }
-                    })
+                page == SettingsPage.GENERAL -> GeneralPage(vm)
+                page == SettingsPage.LOOK -> LookPage(vm)
+                page == SettingsPage.NOTIFY -> NotifyPage(vm)
+                page == SettingsPage.AI -> AiSection(vm)
+                page == SettingsPage.TELEGRAM -> TelegramSection(vm)
+                page == SettingsPage.SYNC -> SyncPage(vm, nav)
+                page == SettingsPage.INTEGRATIONS -> {
+                    SettingsSection(stringResource(R.string.feed_title))
+                    FeedSection(vm)
                 }
+                else -> AboutPage(vm)
             }
-            Spacer(Modifier.height(6.dp))
-            Text(stringResource(R.string.quiet_hint), style = MaterialTheme.typography.bodySmall, color = p.ink2)
-            if (account != null) {
-                Spacer(Modifier.height(4.dp))
-                Text(stringResource(R.string.quiet_shared), style = MaterialTheme.typography.bodySmall, color = p.ink2)
-            }
-
-            // ——— Разрешения
-            SettingsSection(stringResource(R.string.settings_permissions))
-            PermissionsPanel()
-
-            // ——— Оформление
-            SettingsSection(stringResource(R.string.settings_appearance))
-            Text(stringResource(R.string.theme), style = MaterialTheme.typography.bodyLarge, color = p.ink)
-            Spacer(Modifier.height(8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val themes = listOf(
-                    ThemeMode.SYSTEM to R.string.theme_system,
-                    ThemeMode.LIGHT to R.string.theme_light,
-                    ThemeMode.DARK to R.string.theme_dark,
-                )
-                for ((mode, label) in themes) {
-                    Chip(stringResource(label), selected = settings.theme == mode, onClick = {
-                        vm.updateSettings { it.copy(theme = mode) }
-                    })
-                }
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                Spacer(Modifier.height(16.dp))
-                LanguagePicker()
-            }
-
-            // ——— О приложении
-            SettingsSection(stringResource(R.string.settings_about))
-            Text(
-                stringResource(R.string.about_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
-                style = MaterialTheme.typography.bodyMedium,
-                color = p.ink2,
-            )
-            // Обновление по кнопке (0.9.0).
-            UpdateSettings(
-                update,
-                onCheck = { vm.checkUpdate() },
-                onInstall = { vm.installUpdate() },
-                onPermission = { runCatching { context.startActivity(vm.updatePermissionIntent()) } },
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(stringResource(R.string.about_timezone), style = MaterialTheme.typography.bodyMedium, color = p.ink2)
-            Spacer(Modifier.height(4.dp))
-            Text(stringResource(R.string.about_offline), style = MaterialTheme.typography.bodyMedium, color = p.ink2)
             Spacer(Modifier.height(40.dp))
         }
     }
+}
+
+private fun pageTitle(page: SettingsPage): Int = when (page) {
+    SettingsPage.GENERAL -> R.string.settings_general
+    SettingsPage.LOOK -> R.string.settings_appearance
+    SettingsPage.NOTIFY -> R.string.settings_notifications
+    SettingsPage.AI -> R.string.ai_settings
+    SettingsPage.TELEGRAM -> R.string.tg_title
+    SettingsPage.SYNC -> R.string.settings_sync
+    SettingsPage.INTEGRATIONS -> R.string.settings_integrations
+    SettingsPage.ABOUT -> R.string.settings_about
+}
+
+private fun pageIcon(page: SettingsPage): ImageVector = when (page) {
+    SettingsPage.GENERAL -> Icons.Filled.Settings
+    SettingsPage.LOOK -> FmnIcons.Palette
+    SettingsPage.NOTIFY -> Icons.Filled.Notifications
+    SettingsPage.AI -> FmnIcons.Sparkle
+    SettingsPage.TELEGRAM -> Icons.AutoMirrored.Filled.Send
+    SettingsPage.SYNC -> FmnIcons.Cloud
+    SettingsPage.INTEGRATIONS -> FmnIcons.Link
+    SettingsPage.ABOUT -> Icons.Filled.Info
+}
+
+@Composable
+private fun SettingsIndex(vm: MainViewModel, nav: Navigator) {
+    val context = LocalContext.current
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val account by vm.account.collectAsStateWithLifecycle()
+    val update by vm.update.collectAsStateWithLifecycle()
+    Spacer(Modifier.height(8.dp))
+    for (page in SettingsPage.entries) {
+        val locked = page.needsAccount && account == null
+        val hint = when {
+            locked -> stringResource(R.string.settings_needs_account)
+            page == SettingsPage.GENERAL -> stringResource(R.string.settings_general_hint)
+            page == SettingsPage.LOOK -> lookHint(context, settings)
+            page == SettingsPage.NOTIFY -> stringResource(R.string.settings_notifications_hint)
+            page == SettingsPage.AI -> stringResource(R.string.settings_ai_hint)
+            page == SettingsPage.TELEGRAM -> stringResource(R.string.settings_tg_hint)
+            page == SettingsPage.SYNC -> account?.let { stringResource(R.string.account_connected, it.login, serverHost(it.server)) }
+                ?: stringResource(R.string.sync_not_connected)
+            page == SettingsPage.INTEGRATIONS -> stringResource(R.string.settings_integrations_hint)
+            else -> listOfNotNull(
+                stringResource(R.string.about_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
+                update.release?.takeIf { UpdateRules.bannerVisible(update) }?.let { stringResource(R.string.update_available, it.version) },
+            ).joinToString(" · ")
+        }
+        SettingsEntry(pageIcon(page), stringResource(pageTitle(page)), hint, locked) {
+            nav.settings(if (locked) SettingsPage.SYNC else page)
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun SettingsEntry(icon: ImageVector, title: String, hint: String, locked: Boolean, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .border(1.dp, p.line, shape)
+            .background(p.surface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(if (locked) p.surface2 else p.accentSoft),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = if (locked) p.ink3 else p.accent, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = p.ink, fontWeight = FontWeight.SemiBold)
+            Text(hint, style = MaterialTheme.typography.bodySmall, color = p.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = p.ink3)
+    }
+}
+
+@Composable
+private fun GeneralPage(vm: MainViewModel) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val items by vm.items.collectAsStateWithLifecycle()
+    val hasServers = items.orEmpty().any(ServerRules::isServer)
+    val p = LocalPalette.current
+    // ——— Разделы: серверы (этап 8) — кому не нужно, тот их не видит
+    SettingsSection(stringResource(R.string.settings_sections))
+    SwitchRow(
+        stringResource(R.string.servers_setting),
+        checked = settings.servers || hasServers,
+        // Пока серверы есть, раздел виден и так — выключить его нельзя.
+        enabled = !hasServers,
+    ) { on -> vm.updateSettings { it.copy(servers = on) } }
+    Text(
+        stringResource(if (hasServers) R.string.servers_setting_kept else R.string.servers_setting_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = p.ink2,
+    )
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Spacer(Modifier.height(16.dp))
+        LanguagePicker()
+    }
+}
+
+/** Карточка темы: фон, строка и акцент — как они будут выглядеть, со своим цветом поверх. */
+@Composable
+private fun ThemeCard(palette: Palette, name: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val p = LocalPalette.current
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier
+            .clip(shape)
+            .border(if (selected) 2.dp else 1.dp, if (selected) p.accent else p.line, shape)
+            .background(p.surface)
+            .clickable(onClick = onClick)
+            .padding(6.dp),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(palette.paper)
+                .border(1.dp, palette.line, RoundedCornerShape(8.dp))
+                .padding(8.dp),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth(0.72f)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(palette.surface)
+                    .padding(7.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(palette.ink))
+                Box(Modifier.fillMaxWidth(0.6f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(palette.ink3))
+            }
+            Box(Modifier.align(Alignment.BottomEnd).size(16.dp).clip(CircleShape).background(palette.accent))
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(name, style = MaterialTheme.typography.labelLarge, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LookPage(vm: MainViewModel) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val p = LocalPalette.current
+    val modes = listOf(ThemeMode.SYSTEM to R.string.theme_system, ThemeMode.LIGHT to R.string.theme_light, ThemeMode.DARK to R.string.theme_dark)
+
+    SettingsSection(stringResource(R.string.look_mode))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for ((mode, label) in modes) {
+            Chip(stringResource(label), selected = settings.theme == mode, onClick = { vm.updateSettings { it.copy(theme = mode) } })
+        }
+    }
+    Spacer(Modifier.height(6.dp))
+    Text(stringResource(R.string.theme_mode_hint), style = MaterialTheme.typography.bodySmall, color = p.ink2)
+
+    SettingsSection(stringResource(R.string.theme_dark_title))
+    ThemeGrid(DarkThemeId.entries.map { id -> Triple(darkPalette(id).withAccent(settings.accent), stringResource(DARK_NAMES.getValue(id)), id) }, settings.darkTheme) { id ->
+        vm.updateSettings { it.copy(darkTheme = id) }
+    }
+
+    SettingsSection(stringResource(R.string.theme_light_title))
+    ThemeGrid(LightThemeId.entries.map { id -> Triple(lightPalette(id).withAccent(settings.accent), stringResource(LIGHT_NAMES.getValue(id)), id) }, settings.lightTheme) { id ->
+        vm.updateSettings { it.copy(lightTheme = id) }
+    }
+
+    SettingsSection(stringResource(R.string.accent_title))
+    AccentPicker(settings.accent) { accent -> vm.updateSettings { it.copy(accent = accent) } }
+    Spacer(Modifier.height(10.dp))
+    Text(stringResource(R.string.look_device_hint), style = MaterialTheme.typography.bodySmall, color = p.ink2)
+}
+
+/** Карточки тем по три в ряд. */
+@Composable
+private fun <T> ThemeGrid(themes: List<Triple<Palette, String, T>>, selected: T, onPick: (T) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (row in themes.chunked(3)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((palette, name, id) in row) {
+                    ThemeCard(palette, name, selected = id == selected, onClick = { onPick(id) }, modifier = Modifier.weight(1f))
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AccentPicker(accent: Int?, onChange: (Int?) -> Unit) {
+    val p = LocalPalette.current
+    var own by rememberSaveable { mutableStateOf(accent != null) }
+    var text by rememberSaveable(accent) { mutableStateOf(accent?.let(Accent::hex) ?: "") }
+    var bad by rememberSaveable { mutableStateOf(false) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Chip(stringResource(R.string.accent_theme), selected = !own, onClick = {
+            own = false
+            onChange(null)
+        })
+        Chip(stringResource(R.string.accent_own), selected = own, onClick = {
+            own = true
+            if (accent == null) onChange(ACCENT_PRESETS.first())
+        })
+    }
+    if (!own) return
+    Spacer(Modifier.height(12.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        for (preset in ACCENT_PRESETS) {
+            val selected = accent == preset
+            Box(
+                Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .border(if (selected) 3.dp else 1.dp, if (selected) p.ink else p.line, CircleShape)
+                    .padding(if (selected) 4.dp else 0.dp)
+                    .clip(CircleShape)
+                    .background(colorOf(preset))
+                    .clickable { onChange(preset) },
+            )
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    OutlinedTextField(
+        value = text,
+        onValueChange = {
+            text = it.take(9)
+            bad = false
+            Accent.parse(text)?.let(onChange)
+        },
+        label = { Text(stringResource(R.string.accent_hex)) },
+        singleLine = true,
+        isError = bad,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(4.dp))
+    val current = LocalPalette.current
+    val adjusted = accent != null && current.accent.rgb() != accent
+    Text(
+        stringResource(if (adjusted) R.string.accent_adjusted else R.string.accent_hex_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = p.ink2,
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NotifyPage(vm: MainViewModel) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val account by vm.account.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val p = LocalPalette.current
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            val uri = IntentCompat.getParcelableExtra(data, RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
+            if (uri != null) {
+                val title = runCatching { RingtoneManager.getRingtone(context, uri)?.getTitle(context) }.getOrNull()
+                vm.updateSettings { it.copy(soundMode = SoundMode.CUSTOM, soundUri = uri.toString(), soundTitle = title) }
+            }
+        }
+    }
+
+    // ——— Звонок
+    SettingsSection(stringResource(R.string.settings_ring))
+    SoundOption(stringResource(R.string.sound_default), settings.soundMode == SoundMode.DEFAULT) {
+        vm.updateSettings { it.copy(soundMode = SoundMode.DEFAULT) }
+    }
+    SoundOption(
+        if (settings.soundMode == SoundMode.CUSTOM && settings.soundTitle != null) {
+            stringResource(R.string.sound_custom_named, settings.soundTitle.orEmpty())
+        } else {
+            stringResource(R.string.sound_custom)
+        },
+        settings.soundMode == SoundMode.CUSTOM,
+    ) { openRingtonePicker(context, settings) { picker.launch(it) } }
+    SoundOption(stringResource(R.string.sound_vibrate_only), settings.soundMode == SoundMode.VIBRATE_ONLY) {
+        vm.updateSettings { it.copy(soundMode = SoundMode.VIBRATE_ONLY) }
+    }
+    SwitchRow(
+        stringResource(R.string.vibrate),
+        checked = settings.vibrate || settings.soundMode == SoundMode.VIBRATE_ONLY,
+        enabled = settings.soundMode != SoundMode.VIBRATE_ONLY,
+    ) { on -> vm.updateSettings { it.copy(vibrate = on) } }
+
+    Spacer(Modifier.height(10.dp))
+    Text(stringResource(R.string.ring_duration), style = MaterialTheme.typography.bodyLarge, color = p.ink)
+    Spacer(Modifier.height(8.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (seconds in SettingsState.RING_CHOICES) {
+            Chip(
+                durationLabel(context, seconds),
+                selected = settings.ringSeconds == seconds,
+                onClick = { vm.updateSettings { it.copy(ringSeconds = seconds) } },
+            )
+        }
+    }
+    Spacer(Modifier.height(6.dp))
+    Text(
+        stringResource(R.string.ring_duration_hint, SettingsState.PRE_REMINDER_SECONDS),
+        style = MaterialTheme.typography.bodySmall,
+        color = p.ink2,
+    )
+    Spacer(Modifier.height(12.dp))
+    OutlinedButton(onClick = { testRing(context) }) { Text(stringResource(R.string.ring_test)) }
+
+    // ——— Тихие часы
+    SettingsSection(stringResource(R.string.settings_quiet))
+    SwitchRow(stringResource(R.string.quiet_enabled), checked = settings.quiet.enabled) { on ->
+        vm.updateSettings { it.copy(quiet = it.quiet.copy(enabled = on)) }
+    }
+    if (settings.quiet.enabled) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.quiet_from), color = p.ink2)
+            Chip(Format.time(settings.quiet.from), selected = false, onClick = {
+                pickTime(context, settings.quiet.from) { t -> vm.updateSettings { it.copy(quiet = it.quiet.copy(from = t)) } }
+            })
+            Spacer(Modifier.width(4.dp))
+            Text(stringResource(R.string.quiet_to), color = p.ink2)
+            Chip(Format.time(settings.quiet.to), selected = false, onClick = {
+                pickTime(context, settings.quiet.to) { t -> vm.updateSettings { it.copy(quiet = it.quiet.copy(to = t)) } }
+            })
+        }
+    }
+    Spacer(Modifier.height(6.dp))
+    Text(stringResource(R.string.quiet_hint), style = MaterialTheme.typography.bodySmall, color = p.ink2)
+    if (account != null) {
+        Spacer(Modifier.height(4.dp))
+        Text(stringResource(R.string.quiet_shared), style = MaterialTheme.typography.bodySmall, color = p.ink2)
+    }
+
+    // ——— Разрешения
+    SettingsSection(stringResource(R.string.settings_permissions))
+    PermissionsPanel()
+}
+
+@Composable
+private fun SyncPage(vm: MainViewModel, nav: Navigator) {
+    val account by vm.account.collectAsStateWithLifecycle()
+    val syncStatus by vm.syncStatus.collectAsStateWithLifecycle()
+    val now by vm.now.collectAsStateWithLifecycle()
+    Spacer(Modifier.height(12.dp))
+    SyncRow(account, syncStatus, now, onClick = { nav.account() })
+}
+
+@Composable
+private fun AboutPage(vm: MainViewModel) {
+    val update by vm.update.collectAsStateWithLifecycle()
+    val resumeTick = rememberResumeTick()
+    LaunchedEffect(resumeTick) { vm.updateResumed() }
+    val context = LocalContext.current
+    val p = LocalPalette.current
+    Spacer(Modifier.height(12.dp))
+    Text(
+        stringResource(R.string.about_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
+        style = MaterialTheme.typography.bodyMedium,
+        color = p.ink2,
+    )
+    // Обновление по кнопке (0.9.0).
+    UpdateSettings(
+        update,
+        onCheck = { vm.checkUpdate() },
+        onInstall = { vm.installUpdate() },
+        onPermission = { runCatching { context.startActivity(vm.updatePermissionIntent()) } },
+    )
+    Spacer(Modifier.height(12.dp))
+    Text(stringResource(R.string.about_timezone), style = MaterialTheme.typography.bodyMedium, color = p.ink2)
+    Spacer(Modifier.height(4.dp))
+    Text(stringResource(R.string.about_offline), style = MaterialTheme.typography.bodyMedium, color = p.ink2)
 }
 
 /** Подпись момента для ленты: «17 дек, 12:00». */

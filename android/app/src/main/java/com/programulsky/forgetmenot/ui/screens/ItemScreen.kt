@@ -39,6 +39,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -81,6 +82,7 @@ import com.programulsky.forgetmenot.ui.components.AttachmentsBlock
 import com.programulsky.forgetmenot.ui.components.ChecklistBlock
 import com.programulsky.forgetmenot.ui.components.ConflictBlock
 import com.programulsky.forgetmenot.ui.components.ContentPills
+import com.programulsky.forgetmenot.ui.components.FmnIcons
 import com.programulsky.forgetmenot.ui.components.MarkdownText
 import com.programulsky.forgetmenot.ui.components.PriorityLabel
 import com.programulsky.forgetmenot.ui.components.ProgressLine
@@ -193,6 +195,25 @@ fun ItemScreen(vm: MainViewModel, id: String, nav: Navigator) {
                 },
                 actions = {
                     if (item != null && !item.inTrash) {
+                        // Закрепить наверху списков (0.10.0) — на всех устройствах.
+                        if (item.isOpen) {
+                            IconButton(onClick = {
+                                val pinned = !item.pinned
+                                vm.setPinned(item.id, pinned)
+                                scope.launch {
+                                    snackbar.showUndo(
+                                        context.getString(if (pinned) R.string.snack_pinned else R.string.snack_unpinned),
+                                        context.getString(R.string.undo),
+                                    ) { vm.setPinned(item.id, !pinned) }
+                                }
+                            }) {
+                                Icon(
+                                    if (item.pinned) FmnIcons.Pin else FmnIcons.PinOutline,
+                                    contentDescription = stringResource(if (item.pinned) R.string.item_unpin else R.string.item_pin),
+                                    tint = if (item.pinned) LocalPalette.current.accent else LocalContentColor.current,
+                                )
+                            }
+                        }
                         IconButton(onClick = { if (item.server != null) nav.editServer(item.id) else nav.edit(item.id) }) {
                             Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.edit))
                         }

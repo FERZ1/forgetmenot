@@ -19,6 +19,10 @@ TARGET = Path(__file__).resolve().parents[2] / "windows" / "src" / "lib" / "stri
 
 # Тексты про телефон — на компьютере говорят о компьютере.
 OVERRIDES = {
+ "theme_mode_hint": ("“System” follows Windows: the dark theme when Windows is dark, the light one when it is light.", "«Как в системе» — вслед за Windows: тёмная тема, когда в Windows тёмная, и светлая — когда светлая."),
+ "settings_general_hint": ("Language, sections, panel and startup", "Язык, разделы, панель и автозапуск"),
+ "settings_notifications_hint": ("Sound, ringing and quiet hours", "Звук, звонок и тихие часы"),
+ "settings_integrations_hint": ("Calendar feed, moving from the payments bot", "Лента календаря, перенос из платёжного бота"),
  "about_offline": ("Tasks live on this computer and work without internet. The server keeps them on all your devices.", "Задачи хранятся на компьютере и работают без интернета. Сервер нужен, чтобы они были на всех ваших устройствах."),
  "account_intro": ("Connect your forgetmenot server to have your tasks on all your devices. Either way, tasks stay on this computer and ring without internet.", "Подключите свой сервер forgetmenot, чтобы задачи были на всех ваших устройствах. Задачи в любом случае остаются на компьютере и звонят без интернета."),
  "account_device_hint": ("This is how the computer will appear in the list of devices.", "Так компьютер будет подписан в списке устройств."),
@@ -112,6 +116,24 @@ DESKTOP = {
  "import_too_big": ("The file is too big for a bot export.", "Файл слишком большой для выгрузки бота."),
  "import_unreadable": ("Could not read the file.", "Не удалось прочитать файл."),
  "update_off": ("This build has no one-click updates: install new versions manually.", "В этой сборке нет обновления по кнопке — новые версии ставьте вручную."),
+ # 0.10.0
+ "settings_hotkeys": ("Keyboard shortcuts", "Горячие клавиши"),
+ "settings_hotkeys_hint": ("The panel key and the window keys", "Клавиша панели и клавиши окна"),
+ "hotkeys_window": ("In the main window", "В главном окне"),
+ "hotkey_new": ("New entry", "Новая запись"),
+ "hotkey_search": ("Search", "Поиск"),
+ "hotkey_close": ("Close the card", "Закрыть карточку"),
+ "hotkey_save": ("Save in the editor", "Сохранить в редакторе"),
+ "hotkey_zoom": ("Zoom", "Масштаб"),
+ "hotkey_zoom_keys": ("Ctrl + wheel, Ctrl+plus / minus, Ctrl+0", "Ctrl + колесо, Ctrl+плюс / минус, Ctrl+0"),
+ "accent_pick": ("Pick…", "Выбрать…"),
+ "summary_done_today": ("Done %1$d of %2$d today", "Сегодня сделано %1$d из %2$d"),
+ "summary_nothing_today": ("Nothing is due today", "На сегодня сроков нет"),
+ "summary_tomorrow_none": ("Nothing planned for tomorrow yet", "На завтра пока ничего"),
+ "summary_payments_total": ("%1$s within 30 days", "%1$s за 30 дней"),
+ "summary_payments_none": ("No payments within 30 days", "Платежей в ближайшие 30 дней нет"),
+ "summary_hint": ("Choose an entry in the list to see its card.", "Выберите запись в списке — здесь откроется её карточка."),
+ "summary_next_none": ("No deadlines ahead", "Впереди сроков нет"),
 }
 S.update(OVERRIDES)
 for k, v in DESKTOP.items():

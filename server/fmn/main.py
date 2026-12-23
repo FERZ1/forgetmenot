@@ -14,7 +14,7 @@ from .api import releases as releases_api
 from .config import settings
 from .crypto import DecryptionError, MasterKeyError
 
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 
 logging.basicConfig(
     level=logging.INFO,

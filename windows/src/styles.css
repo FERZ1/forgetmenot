@@ -1,5 +1,7 @@
-/* Цвета — из Theme.kt телефона: светлая и тёмная палитры. Цвет срочности
-   говорит только о времени; приоритет показан отдельной меткой. */
+/* Цвета — общие с телефоном палитры tools/themes (0.10.0): окно ставит их
+   переменными по выбранной теме (lib/themes.ts), здесь — нынешние светлая и
+   тёмная до первой отрисовки. Цвет срочности говорит только о времени;
+   приоритет показан отдельной меткой. */
 :root,
 :root[data-theme="light"] {
   --paper: #f2f5fa;
@@ -11,6 +13,7 @@
   --line: #dce3ed;
   --accent: #2f5fc4;
   --accent-soft: #dee8fa;
+  --on-accent: #ffffff;
   --calm: #8fb4e8;
   --soon: #d9a422;
   --pressing: #d97a1e;
@@ -24,15 +27,16 @@
 }
 
 :root[data-theme="dark"] {
-  --paper: #0c111a;
+  --paper: #0b1018;
   --surface: #131b26;
   --surface2: #1a2431;
   --ink: #e3e9f2;
   --ink2: #a0aec2;
   --ink3: #74839a;
   --line: #242f3d;
-  --accent: #77a5f2;
+  --accent: #77a6f2;
   --accent-soft: #1a2943;
+  --on-accent: #0b1018;
   --calm: #5c86c9;
   --soon: #e3b848;
   --pressing: #e8923e;
@@ -300,7 +304,109 @@ button {
 .row .body {
   flex: 1;
   min-width: 0;
-  padding: 10px 14px 10px 14px;
+  padding: 10px 14px 10px 4px;
+}
+
+/* 0.10.0: кружок «выполнить» всегда на виду, заголовок и срок — в одной строке. */
+.row-check,
+.row-check-space {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 11px 8px 0 10px;
+}
+
+.row-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1.6px solid var(--ink3);
+  border-radius: 50%;
+  background: transparent;
+  color: transparent;
+  cursor: pointer;
+}
+
+.row-check svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 3;
+}
+
+.row-check:hover {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.row-check.checked {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: #fff;
+  cursor: default;
+}
+
+.row-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.row-head .title {
+  flex: 1;
+  min-width: 0;
+}
+
+.row .when {
+  flex: none;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink2);
+  white-space: nowrap;
+}
+
+.row .when.overdue {
+  color: var(--overdue);
+  font-weight: 600;
+}
+
+.row .pin-mark {
+  display: inline-flex;
+  vertical-align: -2px;
+  margin-right: 5px;
+  color: var(--accent);
+}
+
+.row .pin-mark svg {
+  width: 13px;
+  height: 13px;
+}
+
+.check-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink3);
+}
+
+.check-progress .bar {
+  position: relative;
+  width: 38px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.check-progress .bar i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.check-progress.full .bar i {
+  background: var(--ok);
 }
 
 .row .title {
@@ -336,7 +442,8 @@ button {
   padding-right: 8px;
 }
 
-.row:hover .actions {
+.row:hover .actions,
+.row .actions:focus-within {
   display: flex;
 }
 
@@ -517,11 +624,7 @@ button {
 .btn.primary {
   border-color: var(--accent);
   background: var(--accent);
-  color: #fff;
-}
-
-:root[data-theme="dark"] .btn.primary {
-  color: #0c111a;
+  color: var(--on-accent);
 }
 
 .btn.ok {
@@ -1493,7 +1596,7 @@ body.reminder-body {
   padding: 6px 10px;
   border-radius: 8px;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-size: 12.5px;
   font-weight: 500;
   white-space: nowrap;
@@ -1804,6 +1907,11 @@ body.dragging * {
   grid-template-columns: 236px minmax(0, 1fr) clamp(360px, 36%, 480px);
   flex: 1;
   min-height: 0;
+}
+
+/* Месяц с названиями в клетках (0.10.0): сетке — больше места, список дня справа уже. */
+.main-window.calendar {
+  grid-template-columns: 236px minmax(0, 1fr) clamp(320px, 28%, 400px);
 }
 
 /* ——— Своя полоса заголовка главного окна (0.5.1) вместо белой системной */
@@ -2288,7 +2396,7 @@ body.dragging * {
 .weekday-toggles .wd.on {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-weight: 500;
 }
 
@@ -2379,17 +2487,34 @@ body.dragging * {
   color: var(--ink2);
 }
 
-.cal-day.today {
-  background: var(--accent);
-  color: #fff;
-  font-weight: 600;
+/* 0.10.0: сегодня — компактно, кружком вокруг числа; выбранный день — рамкой;
+   выходные — оттенком. */
+.cal-day .num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 4px;
+  border-radius: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .cal-day.today .num {
-  color: #fff;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
 }
 
-.cal-day.on:not(.today) {
+.cal-day.weekend {
+  background: color-mix(in srgb, var(--surface2) 55%, transparent);
+}
+
+.cal-wd.weekend {
+  color: var(--ink2);
+}
+
+.cal-day.on {
   border-color: var(--accent);
 }
 
@@ -2422,9 +2547,6 @@ body.dragging * {
   background: transparent;
 }
 
-.cal-day.today .cal-dots i {
-  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85);
-}
 
 .cal-dots b {
   font-size: 11px;
@@ -2952,4 +3074,541 @@ body.dragging * {
   color: var(--accent);
   font-size: 12px;
   font-weight: 600;
+}
+
+/* ——— 0.10.0: настройки по разделам */
+.settings-index {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.settings-entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 10px 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-entry:hover {
+  background: color-mix(in srgb, var(--surface) 90%, var(--accent));
+}
+
+.settings-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.settings-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.settings-entry-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-entry-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.settings-entry-hint {
+  font-size: 12.5px;
+  color: var(--ink2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-entry.locked .settings-icon {
+  background: var(--surface2);
+  color: var(--ink3);
+}
+
+.settings-chevron {
+  display: inline-flex;
+  color: var(--ink3);
+}
+
+.settings-chevron svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* Карточки тем: фон, строка и акцент темы — как они будут выглядеть. */
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 8px;
+}
+
+.theme-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border: 1.5px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+  text-align: left;
+}
+
+.theme-card.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.theme-preview {
+  position: relative;
+  display: block;
+  height: 58px;
+  padding: 9px;
+  border-radius: 8px;
+  background: var(--tc-paper);
+  border: 1px solid var(--tc-line);
+}
+
+.tp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 72%;
+  padding: 7px;
+  border-radius: 6px;
+  background: var(--tc-surface);
+}
+
+.tp-line {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--tc-ink);
+  opacity: 0.85;
+}
+
+.tp-line.short {
+  width: 60%;
+  background: var(--tc-ink3);
+}
+
+.tp-accent {
+  position: absolute;
+  right: 9px;
+  bottom: 9px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--tc-accent);
+}
+
+.theme-name {
+  padding: 0 2px 2px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.swatch {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15);
+  cursor: pointer;
+}
+
+.swatch.on {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 2px var(--surface);
+}
+
+.accent-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.field.accent-hex {
+  width: 110px;
+  font-family: ui-monospace, Consolas, monospace;
+}
+
+.field.bad {
+  border-color: var(--burning);
+}
+
+.accent-pick {
+  position: relative;
+  overflow: hidden;
+}
+
+.accent-pick input[type="color"] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.keys {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.keys-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.keys-row:last-child {
+  border-bottom: 0;
+}
+
+.keys kbd {
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface2);
+  font: 12px ui-monospace, Consolas, monospace;
+  color: var(--ink2);
+  white-space: nowrap;
+}
+
+/* ——— 0.10.0: месяц в главном окне — сетка с названиями в клетках */
+.cal-grid.wide {
+  gap: 0;
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.cal-grid.wide .cal-wd {
+  padding: 6px 0;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.cal-grid.wide .cal-day {
+  aspect-ratio: auto;
+  min-height: 92px;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 2px;
+  padding: 4px 4px 5px;
+  border: 0;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.cal-grid.wide .cal-day.weekend {
+  background: color-mix(in srgb, var(--surface) 35%, var(--surface2));
+}
+
+.cal-grid.wide .cal-day:hover {
+  background: color-mix(in srgb, var(--surface) 88%, var(--accent));
+}
+
+.cal-grid.wide .cal-day.on {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.cal-grid.wide .cal-day .num {
+  align-self: flex-start;
+  font-size: 12.5px;
+}
+
+.cal-entries {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.cal-entry {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 1px 3px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--ink);
+  cursor: grab;
+  touch-action: none;
+}
+
+.cal-entry:hover {
+  background: var(--surface2);
+}
+
+.cal-entry i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.cal-entry i.future {
+  border: 1.5px solid;
+  background: transparent;
+}
+
+.cal-entry.future {
+  color: var(--ink2);
+  cursor: pointer;
+}
+
+.cal-entry .at {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink2);
+}
+
+.cal-entry .what {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cal-more {
+  padding: 0 3px;
+  font-size: 11px;
+  color: var(--ink3);
+}
+
+.cal-day.out .cal-entry {
+  opacity: 0.8;
+}
+
+.cal-day-pane {
+  height: 100%;
+  overflow: auto;
+  padding: 14px 16px;
+}
+
+/* ——— 0.10.0: сводка справа */
+.summary {
+  height: 100%;
+  overflow: auto;
+  padding: 22px 20px 18px;
+}
+
+.summary-date {
+  font-size: 19px;
+  font-weight: 600;
+}
+
+.summary-day {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 6px;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.summary-bar {
+  position: relative;
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.summary-bar i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+.summary-bar.full i {
+  background: var(--ok);
+}
+
+.summary-overdue {
+  margin-top: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--overdue);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.summary-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 22px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink2);
+}
+
+.summary-title .aside {
+  margin-left: auto;
+  font-weight: 500;
+  color: var(--ink3);
+}
+
+.summary-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.summary-line:hover {
+  background: var(--surface2);
+}
+
+.summary-line .dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.summary-line .when {
+  flex: none;
+  min-width: 44px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink2);
+}
+
+.summary-line .when.overdue {
+  color: var(--overdue);
+}
+
+.summary-line .what {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.summary-line .right {
+  flex: none;
+  font-weight: 600;
+}
+
+.summary-line .pin-mark {
+  display: inline-flex;
+  vertical-align: -2px;
+  margin-right: 4px;
+  color: var(--accent);
+}
+
+.summary-line .pin-mark svg {
+  width: 12px;
+  height: 12px;
+}
+
+.summary-empty {
+  padding: 4px 8px;
+  font-size: 13px;
+  color: var(--ink3);
+}
+
+.summary-hint {
+  margin-top: 26px;
+  font-size: 12px;
+  color: var(--ink3);
+}
+
+/* ——— 0.10.0: редактор по видам записи */
+.content.padded > .segmented {
+  margin: 0 0 10px;
+}
+
+.more-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin: 20px 0 4px;
+  padding: 9px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.more-toggle:hover {
+  background: var(--accent-soft);
+}
+
+.more-toggle .chev {
+  margin-left: auto;
+  font-size: 18px;
+  line-height: 1;
+  transform: rotate(90deg);
+  transition: transform 0.12s;
+}
+
+.more-toggle .chev.up {
+  transform: rotate(-90deg);
+}
+
+.more-block {
+  padding: 2px 0 6px;
 }

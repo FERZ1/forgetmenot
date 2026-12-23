@@ -26,7 +26,7 @@ import java.time.Instant
  * Содержимое одной записи — как оно лежит в базе (data/ContentDatabase.kt):
  * категории, теги, чек-лист, вложения (этап 4), повтор и история (этап 5),
  * сумма и способ напоминания (этап 6), запрос к ИИ и ответ на него (этап 7),
- * сведения о сервере (этап 8).
+ * сведения о сервере (этап 8), закрепление (0.10.0).
  */
 data class ContentParts(
     val categoryIds: List<String> = emptyList(),
@@ -40,11 +40,12 @@ data class ContentParts(
     val ai: AiRequest? = null,
     val aiResult: AiResult? = null,
     val server: ServerInfo? = null,
+    val pinned: Boolean = false,
 ) {
     val isEmpty: Boolean
         get() = categoryIds.isEmpty() && tags.isEmpty() && checklist.isEmpty() && attachments.isEmpty() &&
             repeat == null && history.isEmpty() && money == null && alert == Alert.RING && ai == null && aiResult == null &&
-            server == null
+            server == null && !pinned
 
     companion object {
         val EMPTY = ContentParts()
@@ -52,7 +53,7 @@ data class ContentParts(
 }
 
 fun Item.contentParts(): ContentParts =
-    ContentParts(categoryIds, tags, checklist, attachments, repeat, history, money, alert, ai, aiResult, server)
+    ContentParts(categoryIds, tags, checklist, attachments, repeat, history, money, alert, ai, aiResult, server, pinned)
 
 fun Item.withContent(parts: ContentParts): Item =
     copy(
@@ -67,6 +68,7 @@ fun Item.withContent(parts: ContentParts): Item =
         ai = parts.ai,
         aiResult = parts.aiResult,
         server = parts.server,
+        pinned = parts.pinned,
     )
 
 /** Сдвиг мест своих пунктов при объединении: они встают после серверных. */
@@ -97,6 +99,8 @@ fun mergeContent(server: ContentParts, local: ContentParts): ContentParts {
         aiResult = server.aiResult ?: local.aiResult,
         // Сервер (этап 8) — как сумма: заведённый здесь — свой, иначе — серверный.
         server = local.server ?: server.server,
+        // Закрепление (0.10.0): закрепили здесь после обновления или на другом устройстве.
+        pinned = local.pinned || server.pinned,
     )
 }
 
@@ -145,6 +149,7 @@ object ContentCodec {
         parts.ai?.let { o.put("ai", aiJson(it)) }
         parts.aiResult?.let { o.put("ai_result", aiResultJson(it)) }
         parts.server?.let { o.put("server", serverJson(it)) }
+        if (parts.pinned) o.put("pinned", true)
         val rule = parts.repeat
         if (rule != null) {
             o.put(
@@ -207,6 +212,7 @@ object ContentCodec {
                 ai = aiOf(o.optJSONObject("ai")),
                 aiResult = aiResultOf(o.optJSONObject("ai_result")),
                 server = serverOf(o.optJSONObject("server")),
+                pinned = o.optBoolean("pinned", false),
             )
         } catch (e: JSONException) {
             ContentParts.EMPTY

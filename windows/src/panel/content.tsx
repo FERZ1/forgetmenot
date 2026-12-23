@@ -8,7 +8,7 @@ import { parseBlocks, type Inline } from "../lib/markdown";
 import { plural, t } from "../lib/i18n";
 import { CATEGORY_COLORS, type Attachment, type Category, type ChecklistEntry, type Item } from "../lib/types";
 import { useApp } from "./App";
-import { Confirm } from "./components";
+import { ChecklistProgress, Confirm } from "./components";
 import { IconClose, IconGrip, IconRepeat } from "./icons";
 
 // ---------------------------------------------------------------- категории
@@ -36,9 +36,8 @@ export function CategoryMarks({ item }: { item: Item }) {
   );
 }
 
-/** Метки строки: категории, теги, «чек-лист 1/3», вложения. */
+/** Метки строки: категории, теги, прогресс чек-листа, вложения. */
 export function ContentMarks({ item }: { item: Item }) {
-  const done = item.checklist.filter((e) => e.done).length;
   return (
     <>
       <CategoryMarks item={item} />
@@ -47,7 +46,7 @@ export function ContentMarks({ item }: { item: Item }) {
           {tag}
         </span>
       ))}
-      {item.checklist.length > 0 && <span className="subhint">{t("checklist_progress", done, item.checklist.length)}</span>}
+      <ChecklistProgress item={item} />
       {item.attachments.length > 0 && <span className="subhint">📎 {item.attachments.length}</span>}
       {item.repeat !== null && item.deadlineAt !== null && (
         <span className="repeat-mark" title={F.repeatText(item.repeat)}>

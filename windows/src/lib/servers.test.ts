@@ -35,6 +35,7 @@ function server(id: string, info: Partial<ServerInfo>, extra: Partial<Item> = {}
     ai: null,
     aiResult: null,
     server: { ...S.EMPTY_SERVER, ...info },
+    pinned: false,
     ...extra,
   };
 }

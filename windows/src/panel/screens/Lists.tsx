@@ -10,10 +10,12 @@ import { Confirm, ItemRow, TopBar } from "../components";
 export function NotesBody() {
   const { snap } = useApp();
   const notes = D.notes(snap.items);
+  // Закреплённые заметки (0.10.0) — наверху.
+  const pinned = notes.filter((i) => i.pinned);
   return (
     <>
       {notes.length === 0 && <div className="empty">{t("empty_notes")}</div>}
-      {notes.map((i) => (
+      {[...pinned, ...notes.filter((i) => !i.pinned)].map((i) => (
         <ItemRow key={i.id} item={i} />
       ))}
     </>

@@ -10,8 +10,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,9 +44,10 @@ import com.programulsky.forgetmenot.ui.components.ItemRow
 import com.programulsky.forgetmenot.ui.components.RowActions
 import com.programulsky.forgetmenot.ui.components.TaskRow
 import com.programulsky.forgetmenot.ui.components.showUndo
+import com.programulsky.forgetmenot.ui.components.withMenu
 import com.programulsky.forgetmenot.ui.theme.LocalPalette
-import kotlinx.coroutines.launch
 import java.time.Instant
+import kotlinx.coroutines.launch
 
 /** Каркас простого списка: заголовок со стрелкой назад и содержимое. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -54,6 +57,7 @@ private fun ListScaffold(
     nav: Navigator,
     snackbar: SnackbarHostState? = null,
     actions: @Composable () -> Unit = {},
+    fab: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
     Scaffold(
@@ -69,6 +73,7 @@ private fun ListScaffold(
             )
         },
         snackbarHost = { if (snackbar != null) SnackbarHost(snackbar) },
+        floatingActionButton = fab,
         content = content,
     )
 }
@@ -90,6 +95,7 @@ fun NotesScreen(vm: MainViewModel, nav: Navigator) {
     val scope = rememberCoroutineScope()
     val undo = stringResource(R.string.undo)
     val doneMessage = stringResource(R.string.snack_done)
+    val context = LocalContext.current
     val actions = RowActions(
         open = { nav.open(it.id) },
         done = { item ->
@@ -97,13 +103,24 @@ fun NotesScreen(vm: MainViewModel, nav: Navigator) {
             scope.launch { snackbar.showUndo(doneMessage, undo) { vm.undoDone(item) } }
         },
         postpone = {},
-    )
-    ListScaffold(stringResource(R.string.nav_notes), nav, snackbar) { padding ->
-        val notes = items?.let { Lists.notes(it) }.orEmpty()
+    ).withMenu(vm, nav, context, scope, snackbar)
+    ListScaffold(
+        stringResource(R.string.nav_notes),
+        nav,
+        snackbar,
+        // Новая заметка — сразу без срока (0.10.0).
+        fab = {
+            FloatingActionButton(onClick = { nav.create(note = true) }) {
+                Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.note_new))
+            }
+        },
+    ) { padding ->
+        // Закреплённые заметки (0.10.0) — наверху.
+        val notes = items?.let { all -> Lists.notes(all).sortedByDescending { it.pinned } }.orEmpty()
         if (items != null && notes.isEmpty()) {
             EmptyText(stringResource(R.string.empty_notes), padding)
         } else {
-            LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+            LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
                 items(notes, key = { it.id }) { item -> TaskRow(item, now, actions) }
             }
         }
