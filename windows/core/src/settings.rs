@@ -103,6 +103,21 @@ pub enum Corner {
     TopLeft,
 }
 
+/// Что открывает главное окно при запуске программы (0.10.2). Своё у каждого
+/// компьютера. Незнакомое значение (из версии новее) — «Сегодня», а не сброс
+/// всех настроек; поэтому «Сегодня» — последним (так требует serde(other)).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StartScreen {
+    Calendar,
+    Notes,
+    Payments,
+    Servers,
+    #[default]
+    #[serde(other)]
+    Today,
+}
+
 pub const RING_CHOICES: [u32; 4] = [30, 60, 120, 300];
 /// Масштаб окон программы, проценты: шаги для Ctrl+колеса и Ctrl+плюс/минус.
 pub const ZOOM_STEPS: [u32; 9] = [80, 90, 100, 110, 125, 150, 175, 200, 250];
@@ -139,6 +154,8 @@ pub struct Settings {
     /// Раздел «Серверы» (этап 8). Выключен — раздел виден, только если серверы уже
     /// заведены (на другом устройстве): друзьям, которым он не нужен, он не мешает.
     pub servers: bool,
+    /// Экран главного окна при запуске (0.10.2).
+    pub start_screen: StartScreen,
 }
 
 impl Default for Settings {
@@ -160,6 +177,7 @@ impl Default for Settings {
             autostart: true,
             zoom: 100,
             servers: false,
+            start_screen: StartScreen::Today,
         }
     }
 }
@@ -307,6 +325,22 @@ mod tests {
         assert_eq!(x.quiet.to, "08:00");
         assert_eq!(x.sound_mode, SoundMode::Default);
         assert_eq!(x.ring_seconds_for(false), PRE_REMINDER_SECONDS);
+    }
+
+    #[test]
+    fn start_screen_is_kept_and_unknown_means_today() {
+        let old: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+        assert_eq!(old.start_screen, StartScreen::Today);
+        let s: Settings = serde_json::from_str(r#"{"startScreen":"payments","zoom":125}"#).unwrap();
+        assert_eq!(s.start_screen, StartScreen::Payments);
+        assert_eq!(serde_json::to_value(&s).unwrap()["startScreen"], "payments");
+        for (text, screen) in [("calendar", StartScreen::Calendar), ("notes", StartScreen::Notes), ("servers", StartScreen::Servers)] {
+            let s: Settings = serde_json::from_str(&format!(r#"{{"startScreen":"{text}"}}"#)).unwrap();
+            assert_eq!(s.start_screen, screen, "{text}");
+        }
+        // Значение из версии новее не сбрасывает остальные настройки.
+        let newer: Settings = serde_json::from_str(r#"{"startScreen":"week","zoom":150}"#).unwrap();
+        assert_eq!((newer.start_screen, newer.zoom), (StartScreen::Today, 150));
     }
 
     #[test]

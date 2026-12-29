@@ -472,7 +472,7 @@
     <string name="settings_ai_hint">Модели и ключи</string>
     <string name="settings_appearance">Оформление</string>
     <string name="settings_general">Общие</string>
-    <string name="settings_general_hint">Разделы и язык</string>
+    <string name="settings_general_hint">Экран при запуске, разделы и язык</string>
     <string name="settings_integrations">Интеграции</string>
     <string name="settings_integrations_hint">Лента календаря</string>
     <string name="settings_needs_account">Доступно после подключения к серверу.</string>
@@ -512,6 +512,8 @@
     <string name="spend_service">Услуги</string>
     <string name="spend_sub">Подписки</string>
     <string name="spend_telecom">Связь и интернет</string>
+    <string name="start_screen">Экран при запуске</string>
+    <string name="start_screen_hint">Что откроется первым при запуске приложения. «Назад» с него ведёт на «Сегодня», как из любого раздела.</string>
     <string name="stats_left">Осталось оплатить до конца месяца: %1$s</string>
     <string name="stats_overdue">Просрочено: %1$s</string>
     <string name="stats_previous">В прошлом месяце: %1$s</string>

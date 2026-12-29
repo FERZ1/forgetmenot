@@ -21,6 +21,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.programulsky.forgetmenot.data.StartScreen
+import com.programulsky.forgetmenot.domain.ServerRules
 import com.programulsky.forgetmenot.ui.components.LocalCategories
 import com.programulsky.forgetmenot.ui.screens.AccountScreen
 import com.programulsky.forgetmenot.ui.screens.ArchiveScreen
@@ -28,10 +30,10 @@ import com.programulsky.forgetmenot.ui.screens.CalendarScreen
 import com.programulsky.forgetmenot.ui.screens.CategoriesScreen
 import com.programulsky.forgetmenot.ui.screens.CategoryScreen
 import com.programulsky.forgetmenot.ui.screens.EditorScreen
+import com.programulsky.forgetmenot.ui.screens.ExpenseScreen
 import com.programulsky.forgetmenot.ui.screens.HomeScreen
 import com.programulsky.forgetmenot.ui.screens.ItemScreen
 import com.programulsky.forgetmenot.ui.screens.MoreScreen
-import com.programulsky.forgetmenot.ui.screens.ExpenseScreen
 import com.programulsky.forgetmenot.ui.screens.NotesScreen
 import com.programulsky.forgetmenot.ui.screens.PaymentsScreen
 import com.programulsky.forgetmenot.ui.screens.SearchScreen
@@ -41,16 +43,21 @@ import com.programulsky.forgetmenot.ui.screens.SettingsPage
 import com.programulsky.forgetmenot.ui.screens.SettingsScreen
 import com.programulsky.forgetmenot.ui.screens.TrashScreen
 import com.programulsky.forgetmenot.ui.screens.WelcomeScreen
-import kotlinx.coroutines.flow.MutableStateFlow
 import java.time.LocalDate
+import kotlinx.coroutines.flow.MutableStateFlow
 
 private const val FADE_MS = 200
 
-/** Что открыть, когда приложение позвали снаружи: задачу (уведомление, виджет) или новую запись (плюс виджета). */
+/**
+ * Что открыть, когда приложение позвали снаружи: задачу (уведомление, виджет),
+ * новую запись (плюс виджета) или — при обычном запуске — экран при запуске (0.10.2).
+ */
 sealed interface OpenRequest {
     data class OpenItem(val id: String) : OpenRequest
 
     data object NewEntry : OpenRequest
+
+    data object Start : OpenRequest
 }
 
 class Navigator(private val nav: NavHostController) {
@@ -118,6 +125,17 @@ class Navigator(private val nav: NavHostController) {
         if (page == null) nav.navigate("settings") { launchSingleTop = true } else nav.navigate("settings/${page.key}")
 
     fun account() = nav.navigate("account") { launchSingleTop = true }
+
+    /** Экран при запуске (0.10.2); «Назад» с него ведёт на «Сегодня», как из любого раздела. */
+    fun start(screen: StartScreen) {
+        when (screen) {
+            StartScreen.TODAY -> Unit
+            StartScreen.CALENDAR -> tab("calendar")
+            StartScreen.NOTES -> notes()
+            StartScreen.PAYMENTS -> payments()
+            StartScreen.SERVERS -> servers()
+        }
+    }
 }
 
 @Composable
@@ -131,14 +149,23 @@ fun AppNav(vm: MainViewModel, openRequests: MutableStateFlow<OpenRequest?>) {
     val welcomeSkipped by vm.welcomeSkipped.collectAsStateWithLifecycle()
     val showWelcome = account == null && !welcomeSkipped
 
-    // Открыть задачу из уведомления, окна напоминания или виджета; плюс виджета — новая запись.
-    // Пока виден стартовый экран, просьба ждёт: экранов задач ещё нет.
+    // Открыть задачу из уведомления, окна напоминания или виджета; плюс виджета — новая запись;
+    // обычный запуск — экран при запуске из настроек (0.10.2). Пока виден стартовый экран
+    // «Вход / Регистрация», просьба ждёт: экранов задач ещё нет.
     val request by openRequests.collectAsStateWithLifecycle()
-    LaunchedEffect(request, showWelcome) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val items by vm.items.collectAsStateWithLifecycle()
+    val itemsLoaded = items != null
+    LaunchedEffect(request, showWelcome, itemsLoaded) {
         if (showWelcome) return@LaunchedEffect
         when (val r = request ?: return@LaunchedEffect) {
             is OpenRequest.OpenItem -> nav.open(r.id)
             OpenRequest.NewEntry -> nav.create()
+            OpenRequest.Start -> {
+                // Виден ли раздел «Серверы», ясно, только когда записи загружены.
+                val all = items ?: return@LaunchedEffect
+                nav.start(settings.startScreen.effective(ServerRules.visible(settings.servers, all)))
+            }
         }
         openRequests.value = null
     }

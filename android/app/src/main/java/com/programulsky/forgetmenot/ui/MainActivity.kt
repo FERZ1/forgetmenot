@@ -26,7 +26,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) handleOpen(intent)
+        // Обычный запуск, а не ради записи из уведомления или виджета, — экран при запуске
+        // (0.10.2). После поворота и возврата из фона экран остаётся тем, где был.
+        if (savedInstanceState == null && !handleOpen(intent)) openRequests.value = OpenRequest.Start
 
         val c = container()
         setContent {
@@ -54,23 +56,25 @@ class MainActivity : ComponentActivity() {
     /**
      * Позвали снаружи. Виджет: плюс — новая запись, строка — карточка задачи.
      * «Открыть задачу» из уведомления: звонок по ней замолкает, открывается карточка.
+     * Возвращает, было ли что открыть.
      */
-    private fun handleOpen(intent: Intent?) {
-        if (intent == null) return
+    private fun handleOpen(intent: Intent?): Boolean {
+        if (intent == null) return false
         if (intent.getBooleanExtra(EXTRA_WIDGET_NEW, false)) {
             openRequests.value = OpenRequest.NewEntry
-            return
+            return true
         }
         val fromWidget = intent.getStringExtra(EXTRA_WIDGET_ITEM)
         if (fromWidget != null) {
             openRequests.value = OpenRequest.OpenItem(fromWidget)
-            return
+            return true
         }
-        val id = intent.getStringExtra(Intents.EXTRA_OPEN_ITEM) ?: return
+        val id = intent.getStringExtra(Intents.EXTRA_OPEN_ITEM) ?: return false
         val ringing = ReminderActions.ringingFor(id)
         val app = applicationContext
         container().appScope.launch { ReminderActions.opened(app, id, ringing) }
         openRequests.value = OpenRequest.OpenItem(id)
+        return true
     }
 
     companion object {

@@ -473,7 +473,7 @@
     <string name="settings_ai_hint">Models and keys</string>
     <string name="settings_appearance">Appearance</string>
     <string name="settings_general">General</string>
-    <string name="settings_general_hint">Sections and language</string>
+    <string name="settings_general_hint">Start screen, sections and language</string>
     <string name="settings_integrations">Integrations</string>
     <string name="settings_integrations_hint">Calendar feed</string>
     <string name="settings_needs_account">Available after connecting to the server.</string>
@@ -513,6 +513,8 @@
     <string name="spend_service">Services</string>
     <string name="spend_sub">Subscriptions</string>
     <string name="spend_telecom">Phone &amp; internet</string>
+    <string name="start_screen">Start screen</string>
+    <string name="start_screen_hint">What the app opens first. Back from it leads to Today, as from any section.</string>
     <string name="stats_left">Left to pay this month: %1$s</string>
     <string name="stats_overdue">Overdue: %1$s</string>
     <string name="stats_previous">Last month: %1$s</string>

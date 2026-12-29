@@ -260,6 +260,15 @@ export type SoundMode = "default" | "custom" | "silent";
 export type Corner = "bottom-right" | "top-right" | "bottom-left" | "top-left";
 export const CORNERS: Corner[] = ["bottom-right", "top-right", "bottom-left", "top-left"];
 export const RING_CHOICES = [30, 60, 120, 300];
+/** Экран главного окна при запуске (0.10.2) — свой у каждого компьютера. */
+export type StartScreen = "today" | "calendar" | "notes" | "payments" | "servers";
+export const START_SCREENS: StartScreen[] = ["today", "calendar", "notes", "payments", "servers"];
+
+/** С чего начать: выбранный экран, а «Серверы», когда раздел скрыт, — «Сегодня». */
+export function startView(screen: StartScreen | undefined, serversShown: boolean): StartScreen {
+  if (!screen || !START_SCREENS.includes(screen)) return "today";
+  return screen === "servers" && !serversShown ? "today" : screen;
+}
 
 export interface Settings {
   theme: Theme;
@@ -281,6 +290,8 @@ export interface Settings {
   zoom: number;
   /** Раздел «Серверы» (этап 8); выключен — виден, только если серверы уже есть. */
   servers: boolean;
+  /** Экран главного окна при запуске (0.10.2). */
+  startScreen: StartScreen;
 }
 
 export type SyncStatus =

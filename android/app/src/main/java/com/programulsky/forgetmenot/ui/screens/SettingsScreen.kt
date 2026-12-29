@@ -94,6 +94,7 @@ import com.programulsky.forgetmenot.data.DarkThemeId
 import com.programulsky.forgetmenot.data.LightThemeId
 import com.programulsky.forgetmenot.data.SettingsState
 import com.programulsky.forgetmenot.data.SoundMode
+import com.programulsky.forgetmenot.data.StartScreen
 import com.programulsky.forgetmenot.data.ThemeMode
 import com.programulsky.forgetmenot.domain.AiProvider
 import com.programulsky.forgetmenot.domain.AiProviderChange
@@ -315,12 +316,38 @@ private fun SettingsEntry(icon: ImageVector, title: String, hint: String, locked
     }
 }
 
+/** Подписи экранов при запуске — те же, что у разделов. */
+private fun startLabel(screen: StartScreen): Int = when (screen) {
+    StartScreen.TODAY -> R.string.nav_today
+    StartScreen.CALENDAR -> R.string.calendar
+    StartScreen.NOTES -> R.string.nav_notes
+    StartScreen.PAYMENTS -> R.string.payments_title
+    StartScreen.SERVERS -> R.string.servers_title
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GeneralPage(vm: MainViewModel) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val items by vm.items.collectAsStateWithLifecycle()
     val hasServers = items.orEmpty().any(ServerRules::isServer)
     val p = LocalPalette.current
+    // ——— Экран при запуске (0.10.2): «Серверы» — только пока раздел виден
+    val serversShown = ServerRules.visible(settings.servers, items.orEmpty())
+    SettingsSection(stringResource(R.string.start_screen))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (screen in StartScreen.entries) {
+            if (screen == StartScreen.SERVERS && !serversShown) continue
+            Chip(
+                stringResource(startLabel(screen)),
+                selected = settings.startScreen.effective(serversShown) == screen,
+                onClick = { vm.updateSettings { it.copy(startScreen = screen) } },
+            )
+        }
+    }
+    Spacer(Modifier.height(6.dp))
+    Text(stringResource(R.string.start_screen_hint), style = MaterialTheme.typography.bodySmall, color = p.ink2)
+
     // ——— Разделы: серверы (этап 8) — кому не нужно, тот их не видит
     SettingsSection(stringResource(R.string.settings_sections))
     SwitchRow(

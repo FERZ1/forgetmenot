@@ -9,8 +9,8 @@ import type { StringKey } from "../../lib/strings";
 import { normalizeHex, paletteFor, pickTheme, themeCardState, withAccent, type DarkThemeId, type LightThemeId, type Palette } from "../../lib/themes";
 import { ACCENT_PRESETS, DARK_THEME_IDS, DARK_THEMES, LIGHT_THEME_IDS, LIGHT_THEMES } from "../../lib/themes.gen";
 import { dayOf } from "../../lib/time";
-import type { Corner, FeedState, ImportResult, Settings, Snapshot, TelegramSettings, TelegramState } from "../../lib/types";
-import { CORNERS, RING_CHOICES } from "../../lib/types";
+import type { Corner, FeedState, ImportResult, Settings, Snapshot, StartScreen, TelegramSettings, TelegramState } from "../../lib/types";
+import { CORNERS, RING_CHOICES, START_SCREENS, startView } from "../../lib/types";
 import * as U from "../../lib/update";
 import { nextZoom } from "../../lib/zoom";
 import { useApp } from "../App";
@@ -572,10 +572,20 @@ function useUpdate() {
   return (patch: Partial<Settings>) => run<Settings>("update_settings", { settings: { ...snap.settings, ...patch } });
 }
 
+/** Подписи экранов при запуске — те же, что у разделов. */
+const START_LABEL: Record<StartScreen, StringKey> = {
+  today: "nav_today",
+  calendar: "calendar",
+  notes: "nav_notes",
+  payments: "payments_title",
+  servers: "servers_title",
+};
+
 function GeneralSection() {
   const { snap } = useApp();
   const s = snap.settings;
   const update = useUpdate();
+  const serversShown = serversVisible(s.servers, snap.items);
   return (
     <>
       <div className="label" style={{ marginTop: 0 }}>
@@ -586,6 +596,20 @@ function GeneralSection() {
           <Chip key={language} label={t(`language_${language}` as const)} on={s.language === language} onClick={() => update({ language })} />
         ))}
       </div>
+
+      {/* Экран при запуске (0.10.2): что откроет главное окно; панель — всегда «Сегодня». */}
+      <Section title={t("start_screen")} />
+      <div className="chips">
+        {START_SCREENS.filter((screen) => screen !== "servers" || serversShown).map((screen) => (
+          <Chip
+            key={screen}
+            label={t(START_LABEL[screen])}
+            on={startView(s.startScreen, serversShown) === screen}
+            onClick={() => update({ startScreen: screen })}
+          />
+        ))}
+      </div>
+      <div className="hint">{t("start_screen_hint")}</div>
 
       {/* Разделы: серверы (этап 8) — кому не нужно, тот их не видит */}
       <Section title={t("settings_sections")} />
@@ -614,7 +638,6 @@ function GeneralSection() {
   );
 }
 
-/** Карточка темы: как выглядят фон, строка и акцент — со своим цветом, если он задан. */
 /** Тёмное ли сейчас оформление Windows — и смена его на ходу. */
 function useSystemDark(): boolean {
   const [dark, setDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);

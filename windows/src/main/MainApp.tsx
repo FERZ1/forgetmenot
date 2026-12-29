@@ -10,7 +10,7 @@ import * as F from "../lib/format";
 import { t } from "../lib/i18n";
 import { categoryCounts } from "../lib/search";
 import { dayOf } from "../lib/time";
-import { isOpen } from "../lib/types";
+import { isOpen, startView } from "../lib/types";
 import { AppContext, routeItem, Screen, screenKey, useApp, useLook, useNow, useSnack, useSnapshot, useZoomKeys, type Ctx, type Route } from "../panel/App";
 import { Confirm, ConflictsBanner, StorageBanner, SyncIndicator, UpdateBanner } from "../panel/components";
 import { DropOverlay, useFileDrop } from "../panel/content";
@@ -282,6 +282,15 @@ export function MainApp() {
   const dirty = useRef(false);
   const viewRef = useRef(view);
   viewRef.current = view;
+  // Экран при запуске (0.10.2): из настроек, как только они пришли, — один раз за запуск.
+  // Закрытое крестиком окно только прячется и при новом показе остаётся, где было.
+  const started = useRef(false);
+  useEffect(() => {
+    if (!snap || started.current) return;
+    started.current = true;
+    const first = startView(snap.settings.startScreen, serversVisible(snap.settings.servers, snap.items));
+    if (first !== "today") setView({ kind: first });
+  }, [snap]);
   useLook(snap);
   useZoomKeys(snap);
 

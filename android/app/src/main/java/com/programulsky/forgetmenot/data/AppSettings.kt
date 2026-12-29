@@ -17,6 +17,22 @@ enum class LightThemeId(val key: String) { CLASSIC("classic"), IVORY("ivory") }
 
 enum class SoundMode { DEFAULT, CUSTOM, VIBRATE_ONLY }
 
+/**
+ * Что открывается первым при запуске приложения (0.10.2) — своё у каждого
+ * устройства. «Серверы», пока раздел скрыт, — «Сегодня».
+ */
+enum class StartScreen {
+    TODAY,
+    CALENDAR,
+    NOTES,
+    PAYMENTS,
+    SERVERS,
+    ;
+
+    /** С чего начать на самом деле: [serversShown] — виден ли раздел «Серверы». */
+    fun effective(serversShown: Boolean): StartScreen = if (this == SERVERS && !serversShown) TODAY else this
+}
+
 data class SettingsState(
     val theme: ThemeMode = ThemeMode.SYSTEM,
     /** Темы для тёмного и светлого режима и свой акцентный цвет (RGB) — у каждого устройства свои. */
@@ -37,6 +53,8 @@ data class SettingsState(
      * в учётной записи уже есть серверы, раздел виден и так (ServerRules.visible).
      */
     val servers: Boolean = false,
+    /** Экран при запуске (0.10.2). */
+    val startScreen: StartScreen = StartScreen.TODAY,
 ) {
     /** Предупреждение заранее — короткий сигнал, срок — полный звонок: это и есть эскалация. */
     fun ringSecondsFor(isDeadlineOrSnooze: Boolean): Int =
@@ -88,6 +106,7 @@ class AppSettings(context: Context) {
             ),
             permissionsIntroShown = prefs.getBoolean(KEY_INTRO, defaults.permissionsIntroShown),
             servers = prefs.getBoolean(KEY_SERVERS, defaults.servers),
+            startScreen = enumOr(prefs.getString(KEY_START_SCREEN, null), defaults.startScreen),
         )
     }
 
@@ -108,6 +127,7 @@ class AppSettings(context: Context) {
             .putInt(KEY_QUIET_TO, timeToMinutes(s.quiet.to))
             .putBoolean(KEY_INTRO, s.permissionsIntroShown)
             .putBoolean(KEY_SERVERS, s.servers)
+            .putString(KEY_START_SCREEN, s.startScreen.name)
             .apply()
     }
 
@@ -126,6 +146,7 @@ class AppSettings(context: Context) {
         const val KEY_QUIET_TO = "quiet_to"
         const val KEY_INTRO = "permissions_intro_shown"
         const val KEY_SERVERS = "servers_section"
+        const val KEY_START_SCREEN = "start_screen"
 
         inline fun <reified T : Enum<T>> enumOr(name: String?, fallback: T): T =
             enumValues<T>().firstOrNull { it.name == name } ?: fallback

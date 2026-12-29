@@ -7,6 +7,7 @@ import * as F from "./format";
 import { setLanguage } from "./i18n";
 import { atLocal, DAY, dayOf, fromLocalInput, HOUR, hhmm, MINUTE, parseHHMM, timeOf, toLocalInput } from "./time";
 import type { Item, Status } from "./types";
+import { startView } from "./types";
 
 /** Время в тестах пишется по Москве — так же, как его видит человек. */
 function msk(text: string): number {
@@ -307,5 +308,18 @@ describe("закреплённые (0.10.0)", () => {
     expect(D.toTomorrow(msk("2026-12-14T16:30"), NOW)).toBe(msk("2026-12-15T16:30"));
     // Просроченная вчерашняя — тоже на завтра, а не на сегодня.
     expect(D.toTomorrow(msk("2026-12-13T18:00"), NOW)).toBe(msk("2026-12-15T18:00"));
+  });
+});
+
+describe("экран при запуске (0.10.2)", () => {
+  // Те же случаи — у телефона (StartScreenTest.kt).
+  it("выбранный экран, а скрытые «Серверы» и незнакомое — «Сегодня»", () => {
+    expect(startView("payments", false)).toBe("payments");
+    expect(startView("calendar", false)).toBe("calendar");
+    expect(startView("notes", true)).toBe("notes");
+    expect(startView("servers", true)).toBe("servers");
+    expect(startView("servers", false)).toBe("today");
+    expect(startView(undefined, true)).toBe("today");
+    expect(startView("week" as never, true)).toBe("today");
   });
 });
